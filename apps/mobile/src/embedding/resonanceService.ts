@@ -1042,11 +1042,19 @@ async function resolveCanonicalWitnessTargets(
   const witnessMats = matrices.filter((m) => m.library === 'witness' && m.count > 0);
   if (witnessMats.length === 0) return [];
 
-  // Single batch-embed for all targeted theme queries
+  // Single batch-embed for all targeted theme queries, matching the active witness matrix space
+  const targetDim = witnessMats[0].dim;
   const themeQueries = targets.map((t) => t.themeQuery);
   let targetVecs: Array<Float32Array | null> = [];
   try {
-    targetVecs = await embedQueriesBatch(themeQueries, 'journal');
+    const res = await embedQueriesBatchWithSpace(themeQueries, 'journal');
+    if (res.vectors[0] && res.vectors[0].length === targetDim) {
+      targetVecs = res.vectors;
+    } else if (targetDim === EMBEDDING_DIM && isLocalEmbedderAvailable()) {
+      targetVecs = await embedQueriesBatchLocalOnly(themeQueries);
+    } else {
+      targetVecs = targets.map(() => fallbackQueryVec);
+    }
   } catch {
     targetVecs = targets.map(() => fallbackQueryVec);
   }
