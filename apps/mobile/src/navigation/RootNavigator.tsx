@@ -123,11 +123,13 @@ export { SettingsGear };
 export function RootNavigator(): ReactNode {
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const insets = useSafeAreaInsets();
-  const [onSettings, setOnSettings] = useState(false);
+  const [activeRouteName, setActiveRouteName] = useState<string>('Journal');
 
   const handleStateChange = useCallback(() => {
     const current = navigationRef.getCurrentRoute();
-    setOnSettings(current?.name === 'Settings');
+    if (current?.name) {
+      setActiveRouteName(current.name);
+    }
   }, [navigationRef]);
 
   const handleOpenBook = useCallback(
@@ -141,12 +143,25 @@ export function RootNavigator(): ReactNode {
     [navigationRef]
   );
 
-  // Sit cleanly above the bottom tab bar on Tabs, or just above the safe area on Settings.
-  const barBottomOffset = insets.bottom + (onSettings ? 12 : 66);
+  // Position cleanly above the bottom chrome on each screen:
+  //   - Settings: no tab bar (insets.bottom + 12)
+  //   - Journal: above tab bar (~54) + DiaryCaptureBar (bottom 14 + height 44) + 14px gap = 126
+  //   - Word / Patterns: above tab bar (~54) + 12px gap = 66
+  const barBottomOffset =
+    insets.bottom +
+    (activeRouteName === 'Settings'
+      ? 12
+      : activeRouteName === 'Journal'
+        ? 126
+        : 66);
 
   return (
     <View style={{ flex: 1 }}>
-      <NavigationContainer ref={navigationRef} onStateChange={handleStateChange}>
+      <NavigationContainer
+        ref={navigationRef}
+        onReady={handleStateChange}
+        onStateChange={handleStateChange}
+      >
         <Stack.Navigator
           screenOptions={{
             headerStyle: { backgroundColor: colors.background },
