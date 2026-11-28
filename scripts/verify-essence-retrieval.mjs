@@ -444,6 +444,8 @@ test('Non-blocking Stage 1 loading & separate Stage 2 background embedding invar
   assert.ok(barSrc.includes('pointerEvents="box-none"'), 'BackgroundActivityBar must never block touches on the rest of the app');
   assert.ok(barSrc.includes('Stage 1 of 2'), 'BackgroundActivityBar must clearly distinguish Stage 1 loading from Stage 2 embedding');
   assert.ok(barSrc.includes('useReembedStore'), 'BackgroundActivityBar must also surface active library re-embedding');
+  assert.ok(barSrc.includes('MinimizedProgressCircle'), 'BackgroundActivityBar must collapse into a compact circular progress indicator');
+  assert.ok(barSrc.includes('AUTO_MINIMIZE_DELAY_MS'), 'BackgroundActivityBar must auto-minimize long-running embedding so it never covers app content');
 });
 
 test('Android dataSync Foreground Service keep-alive plugin & uninterrupted background embedding invariants hold', () => {
