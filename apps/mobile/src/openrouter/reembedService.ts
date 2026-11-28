@@ -35,6 +35,12 @@ import {
 } from './openrouterClient';
 import { createWorkingPhotoDataUri } from '../diary/diaryMediaService';
 import { clearHighlightVectors, clearLibraryVectors } from '../embedding/resonanceService';
+import {
+  acquireBackgroundTask,
+  releaseBackgroundTask,
+  updateBackgroundTask,
+} from '../utils/backgroundKeepAlive';
+import { formatShortModelName } from './indexStatusService';
 
 export type ReembedScopeKey =
   | 'bible'
@@ -83,14 +89,94 @@ interface ReembedStoreState {
     modelId: string,
     selectedScopes: ReembedScopeKey[]
   ) => Promise<void>;
+  resumePendingReembed: () => Promise<void>;
   pauseReembed: () => void;
   clearError: () => void;
 }
 
 const BATCH_SIZE = 64;
 const CHARS_PER_TOKEN = 4;
+const KEY_PENDING_REEMBED = 'openrouter_reembed_pending_job_v1';
 
 let pauseRequested = false;
+
+async function savePendingReembedJob(
+  job: { modelId: string; scopes: ReembedScopeKey[] } | null
+): Promise<void> {
+  const db = getDatabase();
+  if (!db) return;
+  try {
+    if (!job) {
+      await db.runAsync(`DELETE FROM app_settings WHERE key = ?;`, [KEY_PENDING_REEMBED]);
+    } else {
+      await db.runAsync(
+        `INSERT INTO app_settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+        [KEY_PENDING_REEMBED, JSON.stringify(job)]
+      );
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function readPendingReembedJob(): Promise<{
+  modelId: string;
+  scopes: ReembedScopeKey[];
+} | null> {
+  const db = getDatabase();
+  if (!db) return null;
+  try {
+    const row = await db.getFirstAsync<{ value: string }>(
+      `SELECT value FROM app_settings WHERE key = ?;`,
+      [KEY_PENDING_REEMBED]
+    );
+    if (!row?.value) return null;
+    const parsed = JSON.parse(row.value) as {
+      modelId?: string;
+      scopes?: ReembedScopeKey[];
+    };
+    if (
+      typeof parsed.modelId === 'string' &&
+      parsed.modelId.length > 0 &&
+      Array.isArray(parsed.scopes) &&
+      parsed.scopes.length > 0
+    ) {
+      return { modelId: parsed.modelId, scopes: parsed.scopes };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function runWithTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (pauseRequested) {
+      throw new Error('Paused');
+    }
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (
+        err instanceof OpenRouterApiError &&
+        (err.code === 'insufficient_credits' ||
+          err.status === 401 ||
+          err.status === 402 ||
+          err.status === 400)
+      ) {
+        throw err;
+      }
+      if (pauseRequested || attempt + 1 >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+    }
+  }
+  throw lastErr;
+}
 
 /**
  * Clean up any pre-fix corrupted rows where a >512d OpenRouter vector was
@@ -403,11 +489,19 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
 
   pauseReembed() {
     pauseRequested = true;
+    void savePendingReembedJob(null);
     set({ paused: true });
   },
 
   clearError() {
     set({ error: null });
+  },
+
+  async resumePendingReembed() {
+    if (get().running) return;
+    const pending = await readPendingReembedJob();
+    if (!pending) return;
+    await get().startReembed(pending.modelId, pending.scopes);
   },
 
   async startReembed(modelId: string, selectedScopes: ReembedScopeKey[]) {
@@ -423,6 +517,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
     const grandTotal = chosen.reduce((sum, s) => sum + s.remainingItems, 0);
 
     if (grandTotal === 0) {
+      await savePendingReembedJob(null);
       set({
         running: false,
         paused: false,
@@ -435,6 +530,15 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
       return;
     }
 
+    const shortModel = formatShortModelName(modelId);
+    await savePendingReembedJob({ modelId, scopes: selectedScopes });
+    await acquireBackgroundTask('library_reembed', {
+      title: `Re-embedding · ${chosen[0]?.label ?? 'Library'}`,
+      text: `0 / ${grandTotal} items (0%) · ${shortModel}`,
+      progress: 0,
+      max: grandTotal,
+    });
+
     set({
       running: true,
       paused: false,
@@ -446,6 +550,17 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
     });
 
     let completed = 0;
+    const pushProgress = (scopeLabel: string) => {
+      const done = Math.min(completed, grandTotal);
+      const pct = Math.min(100, Math.round((done / Math.max(1, grandTotal)) * 100));
+      set({ completed: done, currentScopeLabel: scopeLabel });
+      updateBackgroundTask('library_reembed', {
+        title: `Re-embedding · ${scopeLabel}`,
+        text: `${done} / ${grandTotal} items (${pct}%) · ${shortModel}`,
+        progress: done,
+        max: grandTotal,
+      });
+    };
 
     try {
       const contextual = modelSupportsContextualEmbeddings(modelId);
@@ -455,7 +570,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
         label: string,
         whereSql: string
       ): Promise<void> => {
-        set({ currentScopeLabel: label });
+        pushProgress(label);
         while (!pauseRequested) {
           const rows = await db.getAllAsync<{
             id: number;
@@ -482,11 +597,13 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
             const ctx = [r.title, r.author, r.division].filter(Boolean).join(' · ');
             return ctx ? `[${ctx}]\n${r.text}` : r.text;
           });
-          const vecs = await embedTextsViaOpenRouter(texts, {
-            modelId,
-            inputType: 'document',
-            contextualDocumentChunks: contextual,
-          });
+          const vecs = await runWithTransientRetry(() =>
+            embedTextsViaOpenRouter(texts, {
+              modelId,
+              inputType: 'document',
+              contextualDocumentChunks: contextual,
+            })
+          );
           const ts = Date.now();
           for (let j = 0; j < Math.min(rows.length, vecs.length); j++) {
             const vec = vecs[j];
@@ -505,7 +622,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
             );
             completed++;
           }
-          set({ completed: Math.min(completed, grandTotal) });
+          pushProgress(label);
         }
       };
 
@@ -529,11 +646,10 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
 
       if (selectedScopes.includes('journal') && !pauseRequested) {
         const multimodal = modelSupportsMultimodalEmbeddings(modelId);
-        set({
-          currentScopeLabel: multimodal
-            ? 'Journal, Photos & Diary Memories'
-            : 'Journal & Diary Memories',
-        });
+        const journalLabel = multimodal
+          ? 'Journal, Photos & Diary Memories'
+          : 'Journal & Diary Memories';
+        pushProgress(journalLabel);
         const skippedSegmentIds = new Set<string>();
 
         while (!pauseRequested) {
@@ -601,11 +717,13 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
                 const info = await FileSystem.getInfoAsync(candidateUri);
                 if (info.exists) {
                   const imageDataUri = await createWorkingPhotoDataUri(candidateUri, 1024);
-                  const vec = await embedMultimodalViaOpenRouter({
-                    imageDataUri,
-                    text: trimmedText || null,
-                    modelId,
-                  });
+                  const vec = await runWithTransientRetry(() =>
+                    embedMultimodalViaOpenRouter({
+                      imageDataUri,
+                      text: trimmedText || null,
+                      modelId,
+                    })
+                  );
                   if (vec && vec.length > 0) {
                     await persistJournalVec(row.id, vec);
                     embeddedPhoto = true;
@@ -618,7 +736,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
                 // Fall back to text embedding below if local photo is unreadable
               }
               if (embeddedPhoto) {
-                set({ completed: Math.min(completed, grandTotal) });
+                pushProgress(journalLabel);
                 continue;
               }
             }
@@ -632,9 +750,11 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
           }
 
           if (textFallbackRows.length > 0 && !pauseRequested) {
-            const vecs = await embedTextsViaOpenRouter(
-              textFallbackRows.map((r) => r.text),
-              { modelId, inputType: 'query' }
+            const vecs = await runWithTransientRetry(() =>
+              embedTextsViaOpenRouter(
+                textFallbackRows.map((r) => r.text),
+                { modelId, inputType: 'query' }
+              )
             );
             for (let j = 0; j < Math.min(textFallbackRows.length, vecs.length); j++) {
               const vec = vecs[j];
@@ -646,13 +766,14 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
             }
           }
 
-          set({ completed: Math.min(completed, grandTotal) });
+          pushProgress(journalLabel);
           if (batchSaved === 0 && skippedSegmentIds.size >= rows.length) break;
         }
       }
 
       if (selectedScopes.includes('highlights') && !pauseRequested) {
-        set({ currentScopeLabel: 'Highlights & Notes' });
+        const hlLabel = 'Highlights & Notes';
+        pushProgress(hlLabel);
         while (!pauseRequested) {
           const rows = await db.getAllAsync<{
             id: string;
@@ -686,10 +807,12 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
               tags,
             });
           });
-          const vecs = await embedTextsViaOpenRouter(prompts, {
-            modelId,
-            inputType: 'document',
-          });
+          const vecs = await runWithTransientRetry(() =>
+            embedTextsViaOpenRouter(prompts, {
+              modelId,
+              inputType: 'document',
+            })
+          );
           const ts = Date.now();
           for (let j = 0; j < Math.min(rows.length, vecs.length); j++) {
             const vec = vecs[j];
@@ -715,10 +838,12 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
                 selectedText: rows[j].selected_text ?? '',
                 noteText: rows[j].note_text!,
               });
-              const [noteVec] = await embedTextsViaOpenRouter([notePrompt], {
-                modelId,
-                inputType: 'document',
-              });
+              const [noteVec] = await runWithTransientRetry(() =>
+                embedTextsViaOpenRouter([notePrompt], {
+                  modelId,
+                  inputType: 'document',
+                })
+              );
               if (noteVec && noteVec.length > 0) {
                 const nq = quantizeVectorInt8(noteVec, noteVec.length);
                 const nBlob = new Uint8Array(
@@ -745,12 +870,13 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
             }
             completed++;
           }
-          set({ completed: Math.min(completed, grandTotal) });
+          pushProgress(hlLabel);
         }
       }
 
       clearLibraryVectors();
       clearHighlightVectors();
+      await savePendingReembedJob(null);
 
       set({
         running: false,
@@ -761,6 +887,12 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
     } catch (err) {
       clearLibraryVectors();
       clearHighlightVectors();
+      const isFatalAuthOrCredits =
+        err instanceof OpenRouterApiError &&
+        (err.code === 'insufficient_credits' || err.status === 401 || err.status === 402);
+      if (pauseRequested || isFatalAuthOrCredits) {
+        await savePendingReembedJob(null);
+      }
       const msg =
         err instanceof OpenRouterApiError && err.code === 'insufficient_credits'
           ? 'Paused — OpenRouter credits exhausted. Top up credits and resume.'
@@ -770,8 +902,10 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
       set({
         running: false,
         paused: true,
-        error: msg,
+        error: pauseRequested ? null : msg,
       });
+    } finally {
+      void releaseBackgroundTask('library_reembed');
     }
   },
 }));

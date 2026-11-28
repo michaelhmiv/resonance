@@ -27,6 +27,7 @@ import {
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
 import { formatShortModelName } from '../openrouter/indexStatusService';
+import { useReembedStore } from '../openrouter/reembedService';
 
 interface BackgroundActivityBarProps {
   /** Bottom inset offset so the bar sits cleanly above the tab bar or screen bottom. */
@@ -53,6 +54,13 @@ export function BackgroundActivityBar({
   const pauseEmbeddingQueue = usePersonalLibraryStore((s) => s.pauseEmbeddingQueue);
   const processEmbeddingQueue = usePersonalLibraryStore((s) => s.processEmbeddingQueue);
   const clearEmbeddingError = usePersonalLibraryStore((s) => s.clearEmbeddingError);
+
+  const reembedRunning = useReembedStore((s) => s.running);
+  const reembedScope = useReembedStore((s) => s.currentScopeLabel);
+  const reembedCompleted = useReembedStore((s) => s.completed);
+  const reembedTotal = useReembedStore((s) => s.total);
+  const reembedModelId = useReembedStore((s) => s.targetModelId);
+  const pauseReembed = useReembedStore((s) => s.pauseReembed);
 
   const openRouterEmbedReady = useOpenRouterStore(
     (s) =>
@@ -266,6 +274,49 @@ export function BackgroundActivityBar({
           </View>
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${fillPct}%` }]} />
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  // ── 3b. Full-Library Re-Embedding (runs in background across tabs & outside app) ─
+  if (reembedRunning) {
+    const total = Math.max(1, reembedTotal);
+    const done = Math.min(total, reembedCompleted);
+    const pct = Math.min(100, Math.round((done / total) * 100));
+    const shortModel = reembedModelId
+      ? formatShortModelName(reembedModelId)
+      : activeShortModel;
+
+    return (
+      <View
+        pointerEvents="box-none"
+        style={[styles.overlay, { bottom: bottomOffset }]}
+      >
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <View style={styles.flexOne}>
+              <Text style={styles.title} numberOfLines={1}>
+                Re-embedding · {reembedScope ?? 'Library'}
+              </Text>
+              <Text style={styles.sub} numberOfLines={1}>
+                {done}/{total} items ({pct}%) · {shortModel} · runs in background
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => pauseReembed()}
+              style={styles.ghostBtn}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Pause library re-embedding"
+            >
+              <Text style={styles.ghostBtnText}>Pause</Text>
+            </Pressable>
+          </View>
+          <View style={styles.track}>
+            <View style={[styles.fill, { width: `${Math.max(4, pct)}%` }]} />
           </View>
         </View>
       </View>

@@ -9,6 +9,7 @@
  * built-in Library.
  */
 
+import { AppState } from 'react-native';
 import {
   Directory as ExpoDirectory,
   File as ExpoFile,
@@ -59,6 +60,7 @@ import {
 import {
   getActiveEmbeddingModelId,
   isOpenRouterEnabledForFeature,
+  useOpenRouterStore,
 } from '../openrouter/openrouterStore';
 import { clearLibraryVectors } from '../embedding/resonanceService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
@@ -66,6 +68,11 @@ import {
   AUTO_EMBED_PERSONAL_FILES_KEY,
   useSettingsStore,
 } from '../settings/settingsStore';
+import {
+  acquireBackgroundTask,
+  releaseBackgroundTask,
+  updateBackgroundTask,
+} from '../utils/backgroundKeepAlive';
 
 // ── Managed directories ─────────────────────────────────────────────────────
 
@@ -239,7 +246,8 @@ let batchCancelFlag = false;
 let activeScanRunId = 0;
 
 function yieldToUi(ms = 20): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  const delay = AppState.currentState === 'active' ? ms : Math.min(ms, 4);
+  return new Promise((resolve) => setTimeout(resolve, delay));
 }
 
 const MAX_SCAN_DEPTH = 6;
@@ -1350,6 +1358,15 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
     const totalInitial = queued.length;
     const firstIsCloud = Boolean(providerLabelFromUri(queued[0].uri));
+    void acquireBackgroundTask('personal_import', {
+      title:
+        totalInitial === 1
+          ? 'Loading book into Library'
+          : `Loading ${totalInitial} books into Library`,
+      text: queued[0].filename,
+      progress: 0,
+      max: 100,
+    });
     set({
       batchImporting: true,
       batchSummary: null,
@@ -1411,6 +1428,15 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             failed: failedCount,
           },
         });
+        updateBackgroundTask('personal_import', {
+          title:
+            total === 1
+              ? 'Loading book into Library'
+              : `Loading ${processedSoFar + 1} of ${total} books`,
+          text: `${isCloud ? 'Downloading' : 'Reading'} · ${file.filename}`,
+          progress: Math.round(((processedSoFar + 0.1) / Math.max(1, total)) * 100),
+          max: 100,
+        });
         await yieldToUi();
 
         try {
@@ -1442,6 +1468,17 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                     }
                   : s
               );
+              updateBackgroundTask('personal_import', {
+                title:
+                  total === 1
+                    ? 'Loading book into Library'
+                    : `Loading ${processedSoFar + 1} of ${total} books`,
+                text: `Extracting (${pct}%) · ${file.filename}`,
+                progress: Math.round(
+                  ((processedSoFar + 0.15 + (pct / 100) * 0.75) / Math.max(1, total)) * 100
+                ),
+                max: 100,
+              });
             },
           });
 
@@ -1573,9 +1610,14 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         batchImporting: false,
         batchProgress: null,
       });
-      // Always kick off / resume background auto-embedding once the batch finishes
-      // (respects the user's auto-embed setting and resumes any work paused at batch start).
-      void get().processEmbeddingQueue();
+      // Kick off Stage 2 embedding BEFORE releasing Stage 1 keep-alive so Android's
+      // dataSync foreground service transitions seamlessly without stopping if the
+      // user already left the app during Stage 1.
+      const embedPromise = get().processEmbeddingQueue();
+      setTimeout(() => {
+        void releaseBackgroundTask('personal_import');
+      }, 300);
+      void embedPromise;
     }
   },
 
@@ -1596,8 +1638,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       }
     }
 
-    // 2. Resume any pending/interrupted on-device book embeddings when auto-embed is on
-    if (!batchLoopRunning && (await isAutoEmbedEnabled())) {
+    // 2. Resume any pending/interrupted book embeddings when auto-embed is on
+    // (unless the user explicitly tapped Pause).
+    if (!batchLoopRunning && !get().embeddingPaused && (await isAutoEmbedEnabled())) {
       const works = await getPersonalWorks();
       const hasPending = works.some(
         (w) =>
@@ -1740,6 +1783,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     set({ embeddingPaused: false });
 
     let endedWithError = false;
+    let keepAliveAcquired = false;
 
     try {
       while (!embeddingPauseFlag) {
@@ -1785,6 +1829,16 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             break;
           }
 
+          if (!keepAliveAcquired) {
+            keepAliveAcquired = true;
+            await acquireBackgroundTask('personal_embed', {
+              title: `Preparing embedder · ${pending[0].title}`,
+              text: 'Loading Voyage-4-Nano in background…',
+              progress: 0,
+              max: 0,
+            });
+          }
+
           set({
             embeddingActiveBookId: pending[0].bookId,
             embeddingProgress: {
@@ -1822,6 +1876,19 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
           }
         }
 
+        if (!keepAliveAcquired) {
+          keepAliveAcquired = true;
+          await acquireBackgroundTask('personal_embed', {
+            title: `Embedding "${pending[0].title}"`,
+            text:
+              pending.length > 1
+                ? `Book 1 of ${pending.length} · running in background`
+                : 'Embedding passages in background…',
+            progress: pending[0].embeddedChunks,
+            max: Math.max(1, pending[0].totalChunks),
+          });
+        }
+
         for (let wIdx = 0; wIdx < pending.length; wIdx++) {
           const work = pending[wIdx];
           if (embeddingPauseFlag) break;
@@ -1851,6 +1918,14 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               totalChunks: passages.length,
               error: null,
             },
+          });
+          updateBackgroundTask('personal_embed', {
+            title: `Embedding "${work.title}"`,
+            text: `${embedded}/${passages.length} passages${
+              pending.length > 1 ? ` · Book ${wIdx + 1}/${pending.length}` : ''
+            }`,
+            progress: embedded,
+            max: Math.max(1, passages.length),
           });
 
           await updatePersonalEmbeddingState(work.bookId, {
@@ -1883,30 +1958,79 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                 .join(' — '),
             }));
 
-            const { modelId: usedModelId, vectors } = openRouterBooksEnabled
-              ? await embedPassagesBatch(batchInput, 'books')
-              : {
-                  modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
-                  vectors: [await embedPassage(batchInput[0].text, batchInput[0].titleContext, 'books')],
-                };
-
+            let usedModelId = openRouterBooksEnabled
+              ? activeBookModelId
+              : DEFAULT_LOCAL_EMBEDDING_MODEL;
+            let vectors: Array<Float32Array | null> = [];
             let batchFailed = false;
-            for (let j = 0; j < batch.length; j++) {
-              const vec = vectors[j];
-              if (!vec || vec.length === 0) {
-                batchFailed = true;
+
+            // Automatic transient retry (e.g. Wi-Fi <-> 5G switch or momentary 429/502)
+            // so background embedding keeps going without pausing on single network hiccups.
+            const maxAttempts = openRouterBooksEnabled ? 3 : 2;
+            for (let attempt = 0; attempt < maxAttempts; attempt++) {
+              if (embeddingPauseFlag) break;
+              try {
+                if (openRouterBooksEnabled) {
+                  const res = await embedPassagesBatch(batchInput, 'books');
+                  usedModelId = res.modelId;
+                  vectors = res.vectors;
+                } else {
+                  usedModelId = DEFAULT_LOCAL_EMBEDDING_MODEL;
+                  vectors = [
+                    await embedPassage(batchInput[0].text, batchInput[0].titleContext, 'books'),
+                  ];
+                }
+              } catch {
+                vectors = [];
+              }
+
+              const hasAllVectors =
+                vectors.length >= batch.length &&
+                batch.every((_, idx) => {
+                  const v = vectors[idx];
+                  return v !== null && v !== undefined && v.length > 0;
+                });
+
+              if (hasAllVectors) {
+                batchFailed = false;
                 break;
               }
-              const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
-              await savePassageVectorInt8({
-                passageId: batch[j].id,
-                bookId: work.bookId,
-                modelId: usedModelId,
-                dim: vec.length,
-                scale,
-                quantized,
-              });
-              alreadyEmbeddedIds.add(batch[j].id);
+
+              batchFailed = true;
+              // Never retry if user paused, credits are exhausted, or local ONNX unloaded
+              if (
+                embeddingPauseFlag ||
+                (openRouterBooksEnabled && useOpenRouterStore.getState().creditsExhausted) ||
+                (!openRouterBooksEnabled && !isEmbeddingReady())
+              ) {
+                break;
+              }
+              if (attempt + 1 < maxAttempts) {
+                const backoffMs = 1500 * Math.pow(2, attempt);
+                await new Promise((r) => setTimeout(r, backoffMs));
+              }
+            }
+
+            if (embeddingPauseFlag) break;
+
+            if (!batchFailed) {
+              for (let j = 0; j < batch.length; j++) {
+                const vec = vectors[j];
+                if (!vec || vec.length === 0) {
+                  batchFailed = true;
+                  break;
+                }
+                const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
+                await savePassageVectorInt8({
+                  passageId: batch[j].id,
+                  bookId: work.bookId,
+                  modelId: usedModelId,
+                  dim: vec.length,
+                  scale,
+                  quantized,
+                });
+                alreadyEmbeddedIds.add(batch[j].id);
+              }
             }
 
             if (batchFailed) {
@@ -1919,6 +2043,10 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             }
 
             embedded = alreadyEmbeddedIds.size;
+            const pct = Math.min(
+              100,
+              Math.round((embedded / Math.max(1, passages.length)) * 100)
+            );
 
             set({
               embeddingProgress: {
@@ -1931,6 +2059,14 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                 totalChunks: passages.length,
                 error: null,
               },
+            });
+            updateBackgroundTask('personal_embed', {
+              title: `Embedding "${work.title}"`,
+              text: `${embedded}/${passages.length} passages (${pct}%)${
+                pending.length > 1 ? ` · Book ${wIdx + 1}/${pending.length}` : ''
+              }`,
+              progress: embedded,
+              max: Math.max(1, passages.length),
             });
 
             if (
@@ -2023,6 +2159,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       embeddingRescanRequested = false;
       embeddingForceRequested = false;
       embeddingRetryErrorsRequested = false;
+      if (keepAliveAcquired) {
+        void releaseBackgroundTask('personal_embed');
+      }
       set((s) => ({
         embeddingActiveBookId: null,
         embeddingProgress: endedWithError ? s.embeddingProgress : null,
