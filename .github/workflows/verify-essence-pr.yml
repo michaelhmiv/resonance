@@ -111,7 +111,7 @@ jobs:
           }
           const visionFallback = await probeZdr('google/gemini-2.5-flash', { max_tokens: 400 }, false);
           console.log('[data_collection: deny] google/gemini-2.5-flash:', JSON.stringify(visionFallback));
-          if (!visionFallback.ok) {
+          if (visionFallback.status !== 200) {
             console.error('FAIL: google/gemini-2.5-flash failed data_collection: deny check!');
             process.exit(1);
           }
