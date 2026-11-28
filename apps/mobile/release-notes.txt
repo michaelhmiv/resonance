@@ -1,4 +1,6 @@
-Resonance Android Preview — Consolidated, Clutter-Free Settings:
-• Dramatically simplified Settings: when OpenRouter Cloud is active, the entire Offline Engine & Library Packs section auto-collapses into a single quiet 1-line row (tap to expand anytime). When on pure On-Device mode, OpenRouter collapses into a single optional setup row.
-• Compact Resonance Engine overview card with collapsible Index Coverage (auto-expands only when re-embedding or a Bible pack download is needed).
-• Streamlined OpenRouter card: 1-line collapsible key status row, clean model pickers, and a collapsed "Features, Privacy & Spend" drawer so Settings stays calm and scannable.
+Resonance Android Preview — Conceptual "Essence" Echoes (Offline & Cloud):
+• Offline Engine Precision (100% local): exact pure-TS ByteLevel BPE tokenizer (50/50 parity with Hugging Face Voyage-4-Nano & Qwen3-Reranker), fixed global reranker fusion + per-Bible-book cap (1 per book), sharpened anti-keyword rubric, and automatic silent refresh when enriched Bible `.rvec` packs publish.
+• Multi-Facet Sentence Retrieval (Offline & Cloud): splits multi-sentence journal entries, Reader passages, Past-Self entries, and Highlight echoes so one piercing sentence isn't diluted by surrounding context (+37.5% offline echo recall, 50% lower hubness), plus Stage-2 reranking for Reader echoes.
+• BYOK OpenRouter Conceptual Pipeline (zero re-embed, zero AI prose): Hidden Essence Query Translation merged via Union retrieval + ID-Only Librarian Selection (returns only real passage IDs to catch metaphor and posture), sharpened Qwen3-Embedding-8B instructions, and toggles in Settings → OpenRouter.
+• Self-healing 512d truncation fix for custom 1024d+ OpenRouter models (Qwen3-8B, Cohere Embed 5, Gemini Embedding 2).
+• Device Health Audit in Settings → Resonance Engine: verifies binary `.rvec` pack headers/counts, SQLite chunk & vector integrity, storage footprint, confirms when nothing needs embedding, and offers 1-tap backfill or repair.

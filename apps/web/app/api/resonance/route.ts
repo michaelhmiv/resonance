@@ -524,25 +524,54 @@ export async function POST(req: NextRequest) {
       }
     };
 
-    // ── Server-side embed: when client sends text without a vector, ──
-    // embed on the server to eliminate the client→embed→resonance waterfall.
-    if ((!vector || vector.length === 0) && text && text.trim().length >= 3) {
-      const apiKey = process.env.OPENROUTER_API_KEY;
-      if (apiKey) {
-        try {
-          const { embedText } = await import('../../../lib/embed-text');
-          const t1 = Date.now();
-          const embedResult = await embedText(text, apiKey);
+    // ── Server-side embed + optional hidden Essence Distillation ────
+    const serverApiKey = process.env.OPENROUTER_API_KEY;
+    const extraQueryVecs: number[][] = [];
+    if (text && text.trim().length >= 3 && serverApiKey) {
+      const needsPrimaryEmbed = !vector || vector.length === 0;
+      try {
+        const [{ embedText }, { distillQueryEssenceServer }] = await Promise.all([
+          import('../../../lib/embed-text'),
+          import('../../../lib/essence-search'),
+        ]);
+        const t1 = Date.now();
+        const [primaryRes, distilled] = await Promise.all([
+          needsPrimaryEmbed ? embedText(text, serverApiKey).catch((err) => {
+            incCounter('resonance.embed_errors');
+            console.warn('[resonance] Server-side embed failed:', err instanceof Error ? err.message : err);
+            return null;
+          }) : Promise.resolve(null),
+          text.trim().length >= 16
+            ? distillQueryEssenceServer(text, serverApiKey).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (primaryRes) {
           observeLatencyMs('resonance.embed_ms', Date.now() - t1);
-          vector = embedResult.vector;
-          console.log(`[resonance] Server-side embed: ${embedResult.dim}d, cost=$${embedResult.cost_usd.toFixed(6)}`);
-        } catch (err) {
+          vector = primaryRes.vector;
+          console.log(`[resonance] Server-side embed: ${primaryRes.dim}d, cost=$${primaryRes.cost_usd.toFixed(6)}`);
+        }
+        if (distilled && vector && vector.length > 0) {
+          const lensTexts = [
+            [distilled.essence, distilled.themes ? `Themes: ${distilled.themes}` : ''].filter(Boolean).join(' ').trim(),
+            distilled.hypotheticalEcho,
+          ].filter((s) => s.length >= 12);
+          const lensResults = await Promise.all(
+            lensTexts.map((lt) => embedText(lt, serverApiKey).catch(() => null)),
+          );
+          for (const lr of lensResults) {
+            if (lr && lr.vector.length === vector.length) {
+              extraQueryVecs.push(lr.vector);
+            }
+          }
+        }
+      } catch (err) {
+        if (needsPrimaryEmbed) {
           incCounter('resonance.embed_errors');
           console.warn('[resonance] Server-side embed failed, using lexical fallback:', err instanceof Error ? err.message : err);
         }
-      } else {
-        console.warn('[resonance] OPENROUTER_API_KEY not set, skipping server-side embed');
       }
+    } else if ((!vector || vector.length === 0) && text && text.trim().length >= 3) {
+      console.warn('[resonance] OPENROUTER_API_KEY not set, skipping server-side embed');
     }
 
     // ── Semantic vector path (HNSW Zone A + brute-force Zone B) ────
@@ -575,10 +604,7 @@ export async function POST(req: NextRequest) {
           keyToMeta.set(passageKey(meta[m]), m);
         }
 
-        // ── Zone A: HNSW search over static corpus ────────────────────
-        // Search the primary journal query vector, plus ONLY highlight-note
-        // vectors that actually sit near this entry (gated affinity >= 0.45)
-        // so unrelated past notes never hijack future entries.
+        // ── Zone A: HNSW union search over static corpus ──────────────
         const SEARCH_K = Math.max(200, MAX_PER_CATEGORY * 100);
         const vecCosine = (a: number[], b: number[]): number => {
           let dot = 0;
@@ -597,6 +623,16 @@ export async function POST(req: NextRequest) {
         const bestSim = new Map<string, number>();
         for (const hit of corpus.search(vector, SEARCH_K, 200)) {
           bestSim.set(hit.key, hit.similarity);
+        }
+
+        // Union hidden Essence/HyDE query lenses so metaphorical echoes enter the pool
+        for (const extraVec of extraQueryVecs) {
+          for (const hit of corpus.search(extraVec, 120, 160)) {
+            const existing = bestSim.get(hit.key) ?? Number.NEGATIVE_INFINITY;
+            if (hit.similarity > existing) {
+              bestSim.set(hit.key, hit.similarity);
+            }
+          }
         }
 
         let usedRelevantNotes = 0;
@@ -631,40 +667,109 @@ export async function POST(req: NextRequest) {
         }
         scored.sort((a, b) => b.sim - a.sim);
 
-        const topScripture = scored
-          .filter((s) => {
-            const m = keyToMeta.get(s.key);
-            return m !== undefined && meta[m].translation != null;
-          })
-          .slice(0, MAX_PER_CATEGORY)
-          .map((s) => {
-            const m = keyToMeta.get(s.key)!;
-            return toCard(meta[m], s.sim, 'scripture');
-          });
-
         // Resolve user's enabled voice books (intersected with installed set)
         const bookIdToPackage = loadBookIdToPackage();
         const installedBookIds = [...bookIdToPackage.keys()].sort();
         const { enabled: enabledBookList } = await getEnabledVoiceBooks(installedBookIds, bookIdToPackage);
         const enabledBooks = new Set(enabledBookList);
 
-        const topVoices = scored
-          .filter((s) => {
-            const m = keyToMeta.get(s.key);
-            if (m === undefined || meta[m].translation != null) return false;
-            return isVoiceBookEnabled(meta[m].book_id, enabledBooks);
-          })
-          .slice(0, MAX_PER_CATEGORY)
-          .map((s) => {
+        const scripturePool = scored.filter((s) => {
+          const m = keyToMeta.get(s.key);
+          return m !== undefined && meta[m].translation != null;
+        });
+        const voicePool = scored.filter((s) => {
+          const m = keyToMeta.get(s.key);
+          if (m === undefined || meta[m].translation != null) return false;
+          return isVoiceBookEnabled(meta[m].book_id, enabledBooks);
+        });
+
+        let topScripture: ReturnType<typeof toCard>[] = [];
+        let topVoices: ReturnType<typeof toCard>[] = [];
+        let usedLibrarian = false;
+
+        // Stage 2: ID-Only Librarian selection over balanced top-18 Scripture + top-22 Voices
+        if (text && text.trim().length >= 16 && serverApiKey) {
+          try {
+            const { selectEchoesViaLibrarianServer } = await import('../../../lib/essence-search');
+            const libCands = [
+              ...scripturePool.slice(0, 18).map((s) => {
+                const c = toCard(meta[keyToMeta.get(s.key)!], s.sim, 'scripture');
+                return { key: s.key, sim: s.sim, card: c };
+              }),
+              ...voicePool.slice(0, 22).map((s) => {
+                const c = toCard(meta[keyToMeta.get(s.key)!], s.sim, 'voice');
+                return { key: s.key, sim: s.sim, card: c };
+              }),
+            ];
+            const pickedKeys = await selectEchoesViaLibrarianServer(
+              text,
+              libCands.map((x) => ({
+                key: x.key,
+                kind: x.card.kind,
+                source: x.card.source,
+                text: x.card.text,
+              })),
+              serverApiKey,
+              MAX_PER_CATEGORY * 2,
+            );
+            if (pickedKeys && pickedKeys.length > 0) {
+              usedLibrarian = true;
+              const byKey = new Map(libCands.map((x) => [x.key, x.card]));
+              const bookCounts = new Map<string, number>();
+              const workCounts = new Map<string, number>();
+              for (const pk of pickedKeys) {
+                const card = byKey.get(pk);
+                if (!card) continue;
+                if (card.kind === 'scripture') {
+                  const bk = card.bookId.toLowerCase();
+                  if ((bookCounts.get(bk) ?? 0) >= 1) continue;
+                  bookCounts.set(bk, (bookCounts.get(bk) ?? 0) + 1);
+                  if (topScripture.length < MAX_PER_CATEGORY) topScripture.push(card);
+                } else {
+                  const wk = card.bookId.toLowerCase();
+                  if ((workCounts.get(wk) ?? 0) >= 2) continue;
+                  workCounts.set(wk, (workCounts.get(wk) ?? 0) + 1);
+                  if (topVoices.length < MAX_PER_CATEGORY) topVoices.push(card);
+                }
+              }
+            }
+          } catch (err) {
+            console.warn('[resonance] Web ID-Only Librarian fallback to dense:', err);
+          }
+        }
+
+        // Dense fallback with per-Bible-book cap (1) and per-work cap (2)
+        if (!usedLibrarian) {
+          const sBookCounts = new Map<string, number>();
+          for (const s of scripturePool) {
             const m = keyToMeta.get(s.key)!;
-            return toCard(meta[m], s.sim, 'voice');
-          });
+            const bk = meta[m].book_id.toLowerCase();
+            if ((sBookCounts.get(bk) ?? 0) >= 1) continue;
+            sBookCounts.set(bk, (sBookCounts.get(bk) ?? 0) + 1);
+            topScripture.push(toCard(meta[m], s.sim, 'scripture'));
+            if (topScripture.length >= MAX_PER_CATEGORY) break;
+          }
+          const vWorkCounts = new Map<string, number>();
+          for (const s of voicePool) {
+            const m = keyToMeta.get(s.key)!;
+            const wk = meta[m].book_id.toLowerCase();
+            if ((vWorkCounts.get(wk) ?? 0) >= 2) continue;
+            vWorkCounts.set(wk, (vWorkCounts.get(wk) ?? 0) + 1);
+            topVoices.push(toCard(meta[m], s.sim, 'voice'));
+            if (topVoices.length >= MAX_PER_CATEGORY) break;
+          }
+        }
+
+        const methodParts = ['semantic-vector'];
+        if (extraQueryVecs.length > 0) methodParts.push('essence');
+        if (usedLibrarian) methodParts.push('librarian');
+        if (usedRelevantNotes > 0) methodParts.push('highlight-notes');
 
         const result = {
           scripture: topScripture,
           voices: topVoices,
           pastEntries: [],
-          method: usedRelevantNotes > 0 ? 'semantic-vector+highlight-notes' : 'semantic-vector',
+          method: methodParts.join('+'),
           model: ONLINE_MODEL,
           dim: corpus.dim,
           passageCount: corpus.passageCount,

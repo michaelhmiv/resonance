@@ -18,15 +18,19 @@ import {
   VOYAGE_QUERY_PREFIX,
   blobToVector,
   cosineSimilarity,
+  encodeBpeText,
   getModelInfo,
   isVoyage4SharedSpace,
   l2Normalize,
   modelSupportsContextualEmbeddings,
   modelSupportsMultimodalEmbeddings,
+  parseHuggingFaceTokenizer,
   quantizeVectorInt8,
   vectorToBlob,
   type EmbeddingModelId,
   type EmbeddingModelInfo,
+  type HuggingFaceTokenizerJson,
+  type LoadedBpeTokenizer,
 } from '@resonance/core';
 import { getEmbedderModelPaths } from '../packages/offlineEngineManager';
 import {
@@ -50,24 +54,19 @@ export {
   type EmbeddingModelInfo,
 };
 
-// ── Lightweight Hugging Face tokenizer.json loader ─────────────────────────
+// ── Exact Hugging Face ByteLevel BPE tokenizer loader ───────────────────────
 
-interface LoadedTokenizer {
-  vocab: Map<string, number>;
-  unkId: number;
-  bosId: number | null;
-  eosId: number | null;
-  maxLen: number;
-}
-
-let tokenizer: LoadedTokenizer | null = null;
+let tokenizer: LoadedBpeTokenizer | null = null;
 let lastEmbeddingError: string | null = null;
 
 export function getLastEmbeddingError(): string | null {
   return lastEmbeddingError;
 }
 
-async function loadTokenizerFromJson(path: string, maxLen = 512): Promise<LoadedTokenizer | null> {
+async function loadTokenizerFromJson(
+  path: string,
+  maxLen = 512
+): Promise<LoadedBpeTokenizer | null> {
   try {
     const info = await FileSystem.getInfoAsync(path);
     if (!info.exists) {
@@ -75,39 +74,13 @@ async function loadTokenizerFromJson(path: string, maxLen = 512): Promise<Loaded
       return null;
     }
     const raw = await FileSystem.readAsStringAsync(path);
-    const parsed = JSON.parse(raw) as {
-      model?: { vocab?: Record<string, number> };
-      added_tokens?: Array<{ id: number; content: string }>;
-      post_processor?: { type?: string } | null;
-    };
-    const vocab = new Map<string, number>();
-    if (parsed.model?.vocab) {
-      for (const [tok, id] of Object.entries(parsed.model.vocab)) {
-        vocab.set(tok, id);
-      }
-    }
-    if (Array.isArray(parsed.added_tokens)) {
-      for (const t of parsed.added_tokens) {
-        vocab.set(t.content, t.id);
-      }
-    }
-    if (vocab.size === 0) {
+    const parsed = JSON.parse(raw) as HuggingFaceTokenizerJson;
+    const loaded = parseHuggingFaceTokenizer(parsed, maxLen);
+    if (!loaded) {
       lastEmbeddingError = 'Tokenizer vocabulary is empty.';
       return null;
     }
-    const unkId =
-      vocab.get('<unk>') ?? vocab.get('[UNK]') ?? vocab.get('<|endoftext|>') ?? 0;
-    // Qwen2 / Voyage-4-Nano uses ByteLevel post-processing with bos_token=null
-    // and adds neither BOS nor EOS when encoding passages/queries. Only attach
-    // BOS/EOS for TemplateProcessing models (e.g., BERT/RoBERTa/BGE).
-    const usesTemplateTokens = parsed.post_processor?.type === 'TemplateProcessing';
-    const bosId = usesTemplateTokens
-      ? (vocab.get('<s>') ?? vocab.get('[CLS]') ?? null)
-      : null;
-    const eosId = usesTemplateTokens
-      ? (vocab.get('</s>') ?? vocab.get('[SEP]') ?? null)
-      : null;
-    return { vocab, unkId, bosId, eosId, maxLen };
+    return loaded;
   } catch (err) {
     lastEmbeddingError = `Failed to load tokenizer: ${err instanceof Error ? err.message : String(err)}`;
     console.warn('[embeddingService] loadTokenizerFromJson failed:', err);
@@ -116,77 +89,15 @@ async function loadTokenizerFromJson(path: string, maxLen = 512): Promise<Loaded
 }
 
 /**
- * Greedy longest-prefix subword tokenizer operating on Hugging Face
- * `tokenizer.json` vocab (handles both ByteLevel `Ġ` and SentencePiece `▁`
- * prefixes cleanly on Hermes without native Rust bindings).
+ * Exact ByteLevel BPE encoder matching Hugging Face `AutoTokenizer`
+ * (preserves merges, punctuation, contractions, newlines, and UTF-8 bytes).
  */
 export function encodeWithTokenizer(
-  tok: LoadedTokenizer,
+  tok: LoadedBpeTokenizer,
   text: string,
   maxLen = tok.maxLen
 ): { inputIds: number[]; attentionMask: number[] } {
-  const ids: number[] = [];
-  if (tok.bosId !== null) ids.push(tok.bosId);
-
-  const words = text.trim().split(/(\s+)/);
-  for (let wIdx = 0; wIdx < words.length && ids.length < maxLen - 1; wIdx++) {
-    const piece = words[wIdx];
-    if (!piece) continue;
-    if (/^\s+$/.test(piece)) continue;
-
-    // Try ByteLevel (Ġ) or SentencePiece (▁) prefix for non-initial words
-    const prefixCandidates =
-      wIdx > 0 ? [`\u0120${piece}`, `\u2581${piece}`, piece] : [piece, `\u2581${piece}`];
-
-    let matchedWhole = false;
-    for (const cand of prefixCandidates) {
-      const id = tok.vocab.get(cand);
-      if (id !== undefined) {
-        ids.push(id);
-        matchedWhole = true;
-        break;
-      }
-    }
-    if (matchedWhole) continue;
-
-    // Greedy subword fallback
-    let pos = 0;
-    while (pos < piece.length && ids.length < maxLen - 1) {
-      let bestEnd = pos + 1;
-      let bestId = tok.unkId;
-      const limit = Math.min(piece.length, pos + 20);
-      for (let end = limit; end > pos; end--) {
-        const sub = piece.slice(pos, end);
-        const tries =
-          pos === 0 && wIdx > 0
-            ? [`\u0120${sub}`, `\u2581${sub}`, sub]
-            : pos > 0
-              ? [`##${sub}`, sub]
-              : [sub];
-        let found: number | undefined;
-        for (const t of tries) {
-          const hit = tok.vocab.get(t);
-          if (hit !== undefined) {
-            found = hit;
-            break;
-          }
-        }
-        if (found !== undefined) {
-          bestEnd = end;
-          bestId = found;
-          break;
-        }
-      }
-      ids.push(bestId);
-      pos = bestEnd;
-    }
-  }
-
-  if (tok.eosId !== null && ids.length < maxLen) ids.push(tok.eosId);
-  return {
-    inputIds: ids,
-    attentionMask: ids.map(() => 1),
-  };
+  return encodeBpeText(tok, text, maxLen);
 }
 
 // ── Session management ──────────────────────────────────────────────────────
@@ -466,6 +377,64 @@ export async function embedQuery(
   }
 
   return embedRawText(`${VOYAGE_QUERY_PREFIX}${cleaned}`);
+}
+
+/**
+ * Batch-embed multiple query lenses or sentence facets in a single OpenRouter
+ * request (when enabled) or sequentially on-device via Voyage-4-Nano.
+ */
+export async function embedQueriesBatch(
+  texts: string[],
+  scope: 'journal' | 'general' = 'journal'
+): Promise<Array<Float32Array | null>> {
+  const cleaned = texts.map((t) => t.trim());
+  if (cleaned.length === 0) return [];
+  if (cleaned.length === 1) {
+    return [await embedQuery(cleaned[0], scope)];
+  }
+
+  const nonEmptyIdx: number[] = [];
+  const nonEmptyTexts: string[] = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    if (cleaned[i].length > 0) {
+      nonEmptyIdx.push(i);
+      nonEmptyTexts.push(cleaned[i]);
+    }
+  }
+  if (nonEmptyTexts.length === 0) return cleaned.map(() => null);
+
+  const out: Array<Float32Array | null> = cleaned.map(() => null);
+
+  if (isOpenRouterEnabledForFeature('embeddings', scope)) {
+    const modelId = getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search');
+    try {
+      const vecs = await embedTextsViaOpenRouter(nonEmptyTexts, {
+        modelId,
+        inputType: 'query',
+      });
+      if (vecs.length > 0) {
+        lastEmbeddingError = null;
+        for (let k = 0; k < Math.min(nonEmptyIdx.length, vecs.length); k++) {
+          out[nonEmptyIdx[k]] = vecs[k] ?? null;
+        }
+        return out;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastEmbeddingError = `OpenRouter batch query embedding failed: ${msg}`;
+      if (!isVoyage4SharedSpace(modelId)) {
+        return out;
+      }
+      if (!isEmbeddingReady()) {
+        await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
+      }
+    }
+  }
+
+  for (let k = 0; k < nonEmptyIdx.length; k++) {
+    out[nonEmptyIdx[k]] = await embedRawText(`${VOYAGE_QUERY_PREFIX}${nonEmptyTexts[k]}`);
+  }
+  return out;
 }
 
 /**

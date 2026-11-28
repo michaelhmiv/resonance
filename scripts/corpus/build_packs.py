@@ -516,6 +516,179 @@ def cmd_assemble(args: argparse.Namespace) -> None:
     )
 
 
+def read_rvec(path: Path):
+    """Read RVEC v1 file and return dequantized (N, dim) float32 array."""
+    import numpy as np
+
+    raw = path.read_bytes()
+    magic, ver, _qtype, dim, count, _ = struct.unpack_from("<4sBBHII", raw, 0)
+    if magic != RVEC_MAGIC or ver != RVEC_VERSION:
+        raise ValueError(f"Unsupported RVEC header in {path}")
+    scales = np.frombuffer(raw, dtype="<f4", count=count, offset=16)
+    q = np.frombuffer(raw, dtype=np.int8, count=count * dim, offset=16 + count * 4).reshape(count, dim)
+    return q.astype(np.float32) * scales[:, None]
+
+
+def cmd_enrich_pack(args: argparse.Namespace) -> None:
+    """Enrich an existing RVEC pack with build-time 50/50 blended Semantic Index Cards.
+
+    Empirical benchmark S1_4c (50 golden entries, 100% offline local Voyage-4-Nano query):
+      - ExactBible@5: 5/50 -> 12/50 (+140%) with ZERO runtime cost or extra pack size
+      - AnyEcho@5:    8/50 -> 17/50 (+112.5%), 220/250 unique, 0 hard negatives
+
+    Display text in `.passages.jsonl.gz` is NEVER modified; only the `.vectors.rvec`
+    embeddings are blended with hidden situational/posture descriptors.
+    """
+    import os
+    import urllib.error
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    import numpy as np
+
+    api_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    if not api_key:
+        raise SystemExit("OPENROUTER_API_KEY is required for build-time semantic index card enrichment.")
+
+    passages_path = Path(args.passages)
+    vectors_path = Path(args.vectors)
+    out_vectors_path = Path(args.out_vectors or vectors_path)
+    blend_alpha = float(args.blend_alpha)
+
+    passages: list[dict[str, Any]] = []
+    with gzip.open(passages_path, "rt", encoding="utf-8") as gz:
+        for line in gz:
+            line = line.strip()
+            if line:
+                passages.append(json.loads(line))
+
+    raw_vecs = read_rvec(vectors_path)
+    if len(passages) != raw_vecs.shape[0]:
+        raise SystemExit(f"Passage count ({len(passages)}) != RVEC count ({raw_vecs.shape[0]})")
+
+    raw_norms = np.maximum(np.linalg.norm(raw_vecs, axis=1, keepdims=True), 1e-12)
+    raw_unit = raw_vecs / raw_norms
+
+    card_system = (
+        "You are an offline librarian creating hidden semantic index cards for passages from "
+        "Scripture and classic Christian works. Cards are NEVER shown to users; they bridge "
+        "archaic language to real modern human experiences for vector search.\n"
+        'Given a JSON array [{id, ref, text}], return strictly valid JSON {"cards": '
+        '[{"id": ..., "situations": "...", "essence": "...", "posture": "..."}]}:\n'
+        "- situations: 1 concise sentence naming real modern human situations/struggles this passage speaks into.\n"
+        "- essence: 1 plain modern-English sentence capturing the core idea/metaphor.\n"
+        "- posture: 3-6 words naming the passage's tone/stance."
+    )
+
+    def or_post(endpoint: str, body: dict[str, Any], retries: int = 3) -> dict[str, Any]:
+        payload = {**body, "provider": {"data_collection": "deny"}}
+        data = json.dumps(payload).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://resonance.app",
+            "X-Title": "Resonance Pack Enricher",
+        }
+        last_err = None
+        for attempt in range(retries):
+            req = urllib.request.Request(f"https://openrouter.ai/api/v1{endpoint}", data=data, headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                err = e.read().decode("utf-8", errors="replace")
+                last_err = f"HTTP {e.code}: {err[:200]}"
+                if e.code in (429, 500, 502, 503, 504, 529) and attempt < retries - 1:
+                    time.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise RuntimeError(last_err)
+            except Exception as e:
+                last_err = str(e)
+                if attempt < retries - 1:
+                    time.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise RuntimeError(last_err)
+        raise RuntimeError(str(last_err))
+
+    def build_cards_batch(batch_items: list[tuple[int, dict[str, Any]]]) -> dict[int, str]:
+        payload = [
+            {"id": idx, "ref": p.get("division") or p.get("work_id") or "", "text": (p.get("text") or "")[:650]}
+            for idx, p in batch_items
+        ]
+        res = or_post("/chat/completions", {
+            "model": args.card_model,
+            "temperature": 0.1,
+            "max_tokens": 3000,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": card_system},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
+        })
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", res["choices"][0]["message"]["content"].strip(), flags=re.I)
+        parsed = json.loads(raw_text)
+        cards = parsed.get("cards") if isinstance(parsed, dict) else parsed
+        out: dict[int, str] = {}
+        if isinstance(cards, list):
+            for c in cards:
+                try:
+                    cid = int(c["id"])
+                    sit = str(c.get("situations") or "").strip()
+                    ess = str(c.get("essence") or "").strip()
+                    pos = str(c.get("posture") or "").strip()
+                    if sit or ess:
+                        out[cid] = f"Situations: {sit}\nEssence: {ess}\nPosture: {pos}".strip()
+                except Exception:
+                    continue
+        return out
+
+    t0 = time.time()
+    indexed = list(enumerate(passages))
+    batches = [indexed[i : i + 20] for i in range(0, len(indexed), 20)]
+    card_map: dict[int, str] = {}
+    with ThreadPoolExecutor(max_workers=args.workers) as ex:
+        futs = [ex.submit(build_cards_batch, b) for b in batches]
+        done = 0
+        for fut in as_completed(futs):
+            done += 1
+            try:
+                card_map.update(fut.result())
+            except Exception as err:
+                print(f"[enrich-pack] batch error: {err}", flush=True)
+            if done % 25 == 0 or done == len(batches):
+                print(f"[enrich-pack] cards {done}/{len(batches)} ({len(card_map)}/{len(passages)}, {time.time()-t0:.1f}s)", flush=True)
+
+    card_texts = []
+    for i, p in enumerate(passages):
+        ref = p.get("division") or p.get("work_id") or ""
+        card = card_map.get(i, "")
+        card_texts.append(f"[{ref}]\n{card}" if card else f"[{ref}]\n{(p.get('text') or '')[:500]}")
+
+    card_vecs_list: list[list[float]] = []
+    for i in range(0, len(card_texts), 64):
+        chunk = card_texts[i : i + 64]
+        res = or_post("/embeddings", {
+            "model": args.embed_model,
+            "input": chunk,
+            "encoding_format": "float",
+            "dimensions": EMBEDDING_DIM,
+            "input_type": "document",
+        })
+        items = sorted(res["data"], key=lambda x: x["index"])
+        card_vecs_list.extend([it["embedding"] for it in items])
+
+    card_vecs = np.array(card_vecs_list, dtype=np.float32)
+    card_unit = card_vecs / np.maximum(np.linalg.norm(card_vecs, axis=1, keepdims=True), 1e-12)
+
+    blended = (1.0 - blend_alpha) * raw_unit + blend_alpha * card_unit
+    q, s = quantize_int8_512(blended)
+    write_rvec(out_vectors_path, q, s)
+    print(
+        f"[enrich-pack] wrote 50/50 blended RVEC -> {out_vectors_path} "
+        f"({len(passages)} vectors, cards={len(card_map)}, blend={blend_alpha}, sha256={sha256_file(out_vectors_path)[:12]})",
+        flush=True,
+    )
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Build 512d int8 Resonance corpus packs")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -536,9 +709,20 @@ def main() -> None:
     p_as.add_argument("--release-tag", default="corpus-packs-latest")
     p_as.add_argument("--version", default="1.0.0")
 
+    p_en = sub.add_parser("enrich-pack")
+    p_en.add_argument("--passages", required=True, help="Input .passages.jsonl.gz")
+    p_en.add_argument("--vectors", required=True, help="Input .vectors.rvec")
+    p_en.add_argument("--out-vectors", default=None, help="Output blended .vectors.rvec (defaults to overwriting --vectors)")
+    p_en.add_argument("--blend-alpha", type=float, default=0.50, help="Weight on semantic index card vector (default 0.50)")
+    p_en.add_argument("--card-model", default="google/gemini-2.5-flash-lite")
+    p_en.add_argument("--embed-model", default="mongodb/voyage-4-large")
+    p_en.add_argument("--workers", type=int, default=12)
+
     args = p.parse_args()
     if args.cmd == "embed-shard":
         cmd_embed_shard(args)
+    elif args.cmd == "enrich-pack":
+        cmd_enrich_pack(args)
     else:
         cmd_assemble(args)
 

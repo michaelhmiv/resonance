@@ -43,11 +43,16 @@ export const VOYAGE_QUERY_PREFIX =
 export const VOYAGE_DOC_PREFIX =
   'Represent the document for retrieval: ';
 
-/** G09-calibrated posture rubric for Qwen3-Reranker-0.6B pointwise Yes/No scoring. */
+/** Essence-over-keywords posture rubric for Qwen3-Reranker pointwise Yes/No scoring. */
 export const QWEN3_RERANKER_INSTRUCTION =
-  'Given a personal journal entry, judge whether the passage is a faithful, ' +
-  'pastoral spiritual echo that meets the writer in their real situation ' +
-  'without scolding, flattening grief, or offering harsh moralism.';
+  'Judge whether this Scripture or classic Christian passage genuinely speaks to the ' +
+  "writer's underlying human situation, emotional posture, and spiritual direction — " +
+  'including through metaphor, poetry, or shared lived experience. ' +
+  "Answer yes ONLY when the passage's deeper meaning and posture meet the writer where " +
+  'they actually are. Answer no if it merely shares surface keywords or nouns while ' +
+  "missing the real emotional core or contradicting the writer's posture (such as a " +
+  'bitter protest passage for someone seeking to forgive, or condemning doubt for ' +
+  'someone honestly wrestling with faith).';
 
 export const EMBEDDING_MODELS: readonly EmbeddingModelInfo[] = [
   {
@@ -447,6 +452,8 @@ export interface FusionCandidate {
   id: string;
   workId: string;
   library: 'scripture' | 'witness' | 'personal';
+  /** Optional Bible book key (e.g. "psalms", "matthew") for per-book diversity cap. */
+  bibleBook?: string | null;
   /** Raw retriever cosine score. */
   denseScore: number;
   /** Reranker P(yes) in [0, 1], or null when reranker is unavailable. */
@@ -462,14 +469,82 @@ export interface FusedCandidate extends FusionCandidate {
 }
 
 export interface PerLibraryFusionOptions {
-  /** Weight on z(reranker) vs z(dense). Locked at 0.60 for 512d. */
+  /** Weight on z_lib(dense) vs z_global(reranker). Locked at 0.60 for local 512d. */
   alpha?: number;
   /** Calibrated silence threshold on max P(yes). Locked at 0.06. */
   silenceThreshold?: number;
   /** Max passages surfaced from any single workId. Locked at 2. */
   perWorkCap?: number;
+  /** Max Scripture passages surfaced from the same Bible book (default 1). */
+  perBibleBookCap?: number;
   /** Max total passages returned. */
   topK?: number;
+}
+
+/**
+ * Extract a normalized Bible book key from a source label or bookId
+ * (e.g. `"Psalms 42:1 (WEB)"` or `"WEB_Psalms"` → `"psalms"`).
+ */
+export function extractBibleBookKey(sourceOrBookId: string | null | undefined): string | null {
+  if (!sourceOrBookId) return null;
+  const cleaned = sourceOrBookId
+    .replace(/^[A-Za-z]+_/, '')
+    .replace(/_/g, ' ')
+    .replace(/\s*\([A-Z]+\)\s*$/, '')
+    .trim();
+  const match = cleaned.match(/^((?:[123]\s+)?[A-Za-z]+(?:\s+of\s+[A-Za-z]+)?)(?:\s+\d|$)/i);
+  const book = (match ? match[1] : cleaned).trim().toLowerCase();
+  if (!book) return null;
+  if (book === 'psalm') return 'psalms';
+  if (book === 'song of songs') return 'song of solomon';
+  return book;
+}
+
+/**
+ * Local multi-facet sentence/window decomposition for journal & passage queries.
+ *
+ * Benchmark `S1_2a` (50 golden entries, 100% offline Voyage-4-Nano 512d):
+ * blending `0.65 * fullSim + 0.35 * maxFacetSim` raised AnyEcho@5 by +37.5%
+ * (8/50 → 11/50), cut max hubness in half (6× → 3×), and eliminated hard
+ * negatives without any cloud call or corpus change.
+ *
+ * Index 0 is ALWAYS the full normalized text; subsequent entries are distinct
+ * sentences and adjacent 2-sentence windows (capped at `maxFacets`).
+ */
+export function splitJournalQueryFacets(text: string, maxFacets = 5): string[] {
+  const raw = text.replace(/\s+/g, ' ').trim();
+  if (!raw) return [];
+
+  const sentences = raw
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 18);
+
+  if (sentences.length <= 1) return [raw];
+
+  const out: string[] = [raw];
+  const seen = new Set<string>([raw]);
+
+  // Prioritize individual sentences so a single piercing line isn't diluted
+  // by surrounding mundane context.
+  for (const s of sentences) {
+    if (out.length >= maxFacets) break;
+    if (!seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  }
+
+  // Fill any remaining budget with adjacent 2-sentence windows for paired ideas.
+  for (let i = 0; i < sentences.length - 1 && out.length < maxFacets; i++) {
+    const pair = `${sentences[i]} ${sentences[i + 1]}`;
+    if (!seen.has(pair)) {
+      seen.add(pair);
+      out.push(pair);
+    }
+  }
+
+  return out;
 }
 
 function zScores(values: number[]): number[] {
@@ -490,11 +565,13 @@ function zScores(values: number[]): number[] {
 /**
  * Exact TypeScript implementation of `scripts/bakeoff/fuse_perlib.py`.
  *
- * Normalizes dense similarity and reranker score within each library separately
- * (preventing cross-library domain scale bias), fuses via
- *   `fused = (1 - α) * z_dense + α * z_rerank`,
+ * Normalizes dense cosine similarity WITHIN each library separately (removing
+ * Scripture-vs-prose length/register bias), normalizes reranker logits
+ * GLOBALLY across the entire pool (so a weak library cannot artificially inflate
+ * its own z-scores), fuses via:
+ *   `fused = α * z_lib(dense) + (1 - α) * z_global(rerank)`,
  * applies Calibrated Silence when `max(rerankProb) < silenceThreshold`, and
- * enforces a per-work cap (`perWorkCap = 2`).
+ * enforces both `perWorkCap` (default 2) and `perBibleBookCap` (default 1).
  */
 export function perLibraryZScoreFuse(
   candidates: FusionCandidate[],
@@ -504,6 +581,7 @@ export function perLibraryZScoreFuse(
   const silenceThreshold =
     options.silenceThreshold ?? OFFLINE_ENGINE_MANIFEST.silenceThreshold;
   const perWorkCap = options.perWorkCap ?? OFFLINE_ENGINE_MANIFEST.perWorkCap;
+  const perBibleBookCap = options.perBibleBookCap ?? 1;
   const topK = options.topK ?? 5;
 
   if (candidates.length === 0) {
@@ -521,47 +599,67 @@ export function perLibraryZScoreFuse(
     return { silent: true, maxRerankProb, results: [] };
   }
 
-  // Group by library (scripture vs witness+personal) for per-library z-scoring.
-  const groups = new Map<string, FusionCandidate[]>();
-  for (const c of candidates) {
-    const bucket = c.library === 'scripture' ? 'scripture' : 'non_scripture';
-    const list = groups.get(bucket) ?? [];
-    list.push(c);
-    groups.set(bucket, list);
+  // 1. Global z-score of reranker logits across ALL candidates (prevents a weak
+  //    library from getting inflated positive z-scores against a stronger library).
+  const globalRerankSignals = candidates.map((c) =>
+    typeof c.rerankLogit === 'number' && Number.isFinite(c.rerankLogit)
+      ? c.rerankLogit
+      : c.rerankProb ?? 0
+  );
+  const globalZRerank = hasReranker
+    ? zScores(globalRerankSignals)
+    : candidates.map(() => 0);
+
+  // 2. Per-library z-score of dense cosine similarity (removes length/register bias).
+  const bucketIndices = new Map<string, number[]>();
+  for (let i = 0; i < candidates.length; i++) {
+    const bucket = candidates[i].library === 'scripture' ? 'scripture' : 'non_scripture';
+    const list = bucketIndices.get(bucket) ?? [];
+    list.push(i);
+    bucketIndices.set(bucket, list);
   }
 
-  const fusedAll: FusedCandidate[] = [];
-  for (const group of groups.values()) {
-    const zDenseArr = zScores(group.map((g) => g.denseScore));
-    const rerankSignals = group.map((g) =>
-      typeof g.rerankLogit === 'number' && Number.isFinite(g.rerankLogit)
-        ? g.rerankLogit
-        : g.rerankProb ?? 0
-    );
-    const zRerankArr = hasReranker ? zScores(rerankSignals) : group.map(() => 0);
-
-    for (let i = 0; i < group.length; i++) {
-      const zDense = zDenseArr[i];
-      const zRerank = zRerankArr[i];
-      const fusedScore = hasReranker
-        ? (1 - alpha) * zDense + alpha * zRerank
-        : zDense;
-      fusedAll.push({
-        ...group[i],
-        zDense,
-        zRerank,
-        fusedScore,
-      });
+  const zDenseByIdx = new Array<number>(candidates.length).fill(0);
+  for (const idxs of bucketIndices.values()) {
+    const zArr = zScores(idxs.map((idx) => candidates[idx].denseScore));
+    for (let k = 0; k < idxs.length; k++) {
+      zDenseByIdx[idxs[k]] = zArr[k];
     }
   }
+
+  const fusedAll: FusedCandidate[] = candidates.map((c, idx) => {
+    const zDense = zDenseByIdx[idx];
+    const zRerank = globalZRerank[idx];
+    const fusedScore = hasReranker
+      ? alpha * zDense + (1 - alpha) * zRerank
+      : zDense;
+    return {
+      ...c,
+      zDense,
+      zRerank,
+      fusedScore,
+    };
+  });
 
   fusedAll.sort((a, b) => b.fusedScore - a.fusedScore);
 
   const selected: FusedCandidate[] = [];
   const workCounts = new Map<string, number>();
+  const bibleBookCounts = new Map<string, number>();
+
   for (const item of fusedAll) {
     const count = workCounts.get(item.workId) ?? 0;
     if (count >= perWorkCap) continue;
+
+    if (item.library === 'scripture' && perBibleBookCap > 0) {
+      const bKey = item.bibleBook ?? null;
+      if (bKey) {
+        const bCount = bibleBookCounts.get(bKey) ?? 0;
+        if (bCount >= perBibleBookCap) continue;
+        bibleBookCounts.set(bKey, bCount + 1);
+      }
+    }
+
     workCounts.set(item.workId, count + 1);
     selected.push(item);
     if (selected.length >= topK) break;
@@ -590,6 +688,8 @@ export function blobToVector(blob: Uint8Array | ArrayBuffer): Float32Array {
 
 export const DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'mongodb/voyage-4-large';
 export const DEFAULT_OPENROUTER_RERANKER_MODEL = 'qwen/qwen3-reranker-8b';
+export const DEFAULT_OPENROUTER_ESSENCE_MODEL = 'google/gemini-2.5-flash-lite';
+export const DEFAULT_OPENROUTER_LIBRARIAN_MODEL = 'google/gemini-2.5-flash';
 export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = 'openai/whisper-large-v3-turbo';
 export const DEFAULT_OPENROUTER_VISION_MODEL = 'google/gemini-2.5-flash';
 

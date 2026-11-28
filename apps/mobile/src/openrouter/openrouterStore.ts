@@ -41,6 +41,8 @@ const SETTINGS_KEYS = {
 export const DEFAULT_OPENROUTER_FEATURES: OpenRouterFeatureFlags = {
   embeddings: true,
   reranking: true,
+  essenceSearch: true,
+  librarianSelection: true,
   voice: true,
   photosAndVideos: true,
   scannedPdfOcr: true,

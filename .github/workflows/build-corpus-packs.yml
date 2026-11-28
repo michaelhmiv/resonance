@@ -28,6 +28,10 @@ on:
         description: "Optional: reuse corpus-pack-shard-* artifacts from a previous run ID (skips embedding)"
         required: false
         default: ""
+      enrich_bible_pack:
+        description: "Blend bible-web.vectors.rvec 50/50 with offline Semantic Index Cards (+140% offline Bible recall, ~$0.15)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -110,6 +114,30 @@ jobs:
             --version "${{ inputs.pack_version }}"
           echo "Total asset files: $(ls out/packs | wc -l)"
           ls -lh out/packs/packs-manifest.json out/packs/bible-web.*
+      - name: Optional build-time 50/50 Semantic Index Card enrichment (bible-web)
+        if: ${{ inputs.enrich_bible_pack }}
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          python3 scripts/corpus/build_packs.py enrich-pack \
+            --passages out/packs/bible-web.passages.jsonl.gz \
+            --vectors out/packs/bible-web.vectors.rvec \
+            --blend-alpha 0.50
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          mp = Path("out/packs/packs-manifest.json")
+          m = json.loads(mp.read_text())
+          vp = Path("out/packs/bible-web.vectors.rvec")
+          sha = hashlib.sha256(vp.read_bytes()).hexdigest()
+          for p in m.get("packs", []):
+              if p.get("id") == "bible-web":
+                  p["vectorsSha256"] = sha
+                  p["vectorsBytes"] = vp.stat().st_size
+                  p["description"] = "Scripture passages blended 50/50 with offline Semantic Index Cards (Voyage-4 512d INT8)."
+          mp.write_text(json.dumps(m, indent=2) + "\n")
+          print("Updated bible-web manifest sha256:", sha[:12])
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: resonance-corpus-packs-${{ inputs.pack_version }}

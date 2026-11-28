@@ -627,6 +627,20 @@ export function OpenRouterSettingsSection({
                     />
                     <View style={styles.divider} />
                     <ToggleLine
+                      label="Essence Query Translation"
+                      hint="Distills hidden timeless themes & posture before search (never shown as text) so echoes match ideas, not just literal words."
+                      value={features.essenceSearch}
+                      onChange={(v) => setFeature('essenceSearch', v)}
+                    />
+                    <View style={styles.divider} />
+                    <ToggleLine
+                      label="ID-Only Librarian Selection"
+                      hint="Reads top candidates to catch metaphor and posture, returning only real passage IDs (zero generated prose)."
+                      value={features.librarianSelection}
+                      onChange={(v) => setFeature('librarianSelection', v)}
+                    />
+                    <View style={styles.divider} />
+                    <ToggleLine
                       label="Voice Diary & Transcription"
                       hint={
                         routingMode === 'cloud_with_fallback'
