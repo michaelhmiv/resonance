@@ -11,13 +11,19 @@
  */
 
 import { getDatabase } from '../db/database';
-import { cosineSimilarity, blobToVector } from './embeddingService';
+import { cosineSimilarity } from './embeddingService';
 import {
   generateClusterLabel,
   generateShiftNarrative,
   isLlmReady,
 } from './reflectionService';
-import type { JournalSegment } from '@resonance/core';
+import {
+  VOYAGE4_SHARED_SPACE_MODELS,
+  decodeStoredVector,
+  isVoyage4SharedSpace,
+  type JournalSegment,
+} from '@resonance/core';
+import { getActiveEmbeddingModelId } from '../openrouter/openrouterStore';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -57,49 +63,83 @@ interface EntryWithVector {
   vector: Float32Array | null;
 }
 
+const CLUSTERABLE_SEGMENT_TYPES = new Set(['text', 'voice', 'photo', 'video']);
+
 /**
- * Group similar journal entries into clusters. Uses cosine similarity on
- * stored embedding vectors. Falls back to TF-IDF keyword matching when
- * vectors aren't available.
+ * Group similar journal entries and multimodal diary memories (voice, photo,
+ * video) into clusters. Uses cosine similarity on stored embedding vectors
+ * strictly within one consistent vector space (active cloud model first,
+ * cleanly falling back to local Voyage-4-Nano). Falls back to TF-IDF keyword
+ * matching when vectors aren't available.
  *
  * Returns clusters sorted by size (largest first), each with a label.
  */
 export async function clusterEntries(
   segments: JournalSegment[]
 ): Promise<EntryCluster[]> {
-  const textSegments = segments.filter(
-    (s) => s.segment_type === 'text' && s.text && s.text.trim().length > 12
+  const clusterableSegments = segments.filter(
+    (s) =>
+      CLUSTERABLE_SEGMENT_TYPES.has(s.segment_type) &&
+      s.text &&
+      s.text.trim().length > 12
   );
-  if (textSegments.length < MIN_CLUSTER_SIZE) return [];
+  if (clusterableSegments.length < MIN_CLUSTER_SIZE) return [];
 
-  // Try vector-based clustering first.
+  // Try vector-based clustering within a single consistent model space.
   const db = getDatabase();
   let vectorMap: Map<string, Float32Array> = new Map();
 
   if (db) {
-    try {
-      const rows = await db.getAllAsync<{
-        segment_id: string;
-        vector_blob: Uint8Array;
-      }>(`SELECT segment_id, vector_blob FROM journal_segment_vectors;`);
+    const activeModel = getActiveEmbeddingModelId('search');
+    const candidateSpaces: string[][] = isVoyage4SharedSpace(activeModel)
+      ? [[...VOYAGE4_SHARED_SPACE_MODELS]]
+      : [[activeModel], [...VOYAGE4_SHARED_SPACE_MODELS]];
 
-      for (const row of rows) {
-        if (row.vector_blob && row.vector_blob.byteLength > 0) {
-          vectorMap.set(row.segment_id, blobToVector(row.vector_blob));
+    for (const modelIds of candidateSpaces) {
+      try {
+        const placeholders = modelIds.map(() => '?').join(',');
+        const rows = await db.getAllAsync<{
+          segment_id: string;
+          dim: number | null;
+          scale: number | null;
+          vector_int8: Uint8Array | null;
+          vector_blob: Uint8Array | null;
+        }>(
+          `SELECT segment_id, dim, scale, vector_int8, vector_blob
+           FROM journal_segment_vectors
+           WHERE model_id IN (${placeholders})
+           ORDER BY updated_at DESC;`,
+          modelIds
+        );
+
+        const nextMap = new Map<string, Float32Array>();
+        let expectedDim: number | null = null;
+        for (const row of rows) {
+          if (nextMap.has(row.segment_id)) continue;
+          const vec = decodeStoredVector(row);
+          if (!vec || vec.length === 0) continue;
+          if (expectedDim === null) expectedDim = vec.length;
+          if (vec.length !== expectedDim) continue;
+          nextMap.set(row.segment_id, vec);
         }
+
+        if (nextMap.size >= MIN_CLUSTER_SIZE) {
+          vectorMap = nextMap;
+          break;
+        }
+      } catch {
+        // vectors not available — try next space or fall through to keyword clustering
       }
-    } catch {
-      // vectors not available — fall through to keyword clustering
     }
   }
 
   // If we have vectors, do vector-based clustering.
   if (vectorMap.size >= MIN_CLUSTER_SIZE) {
-    return vectorCluster(textSegments, vectorMap);
+    return vectorCluster(clusterableSegments, vectorMap);
   }
 
   // Fallback: TF-IDF keyword clustering.
-  return keywordCluster(textSegments);
+  return keywordCluster(clusterableSegments);
 }
 
 // ── Vector-based clustering ─────────────────────────────────────────────────
@@ -125,7 +165,7 @@ function vectorCluster(
 
     for (const other of entries) {
       if (assigned.has(other.segment.id)) continue;
-      if (!other.vector) continue;
+      if (!other.vector || other.vector.length !== entry.vector.length) continue;
 
       const sim = cosineSimilarity(entry.vector, other.vector);
       if (sim >= CLUSTER_THRESHOLD) {

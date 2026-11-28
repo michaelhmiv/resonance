@@ -16,20 +16,24 @@
  */
 
 import { create } from 'zustand';
+import * as FileSystem from 'expo-file-system/legacy';
 import {
   buildHighlightEmbedText,
   buildNoteEmbedText,
   estimateTokenCostUsd,
   isVoyage4SharedSpace,
   modelSupportsContextualEmbeddings,
+  modelSupportsMultimodalEmbeddings,
   quantizeVectorInt8,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
 import {
   OpenRouterApiError,
+  embedMultimodalViaOpenRouter,
   embedTextsViaOpenRouter,
   getKnownModelPricing,
 } from './openrouterClient';
+import { createWorkingPhotoDataUri } from '../diary/diaryMediaService';
 import { clearHighlightVectors, clearLibraryVectors } from '../embedding/resonanceService';
 
 export type ReembedScopeKey =
@@ -227,18 +231,30 @@ export async function estimateReembedPlan(
     estimatedCostUsd: estimateTokenCostUsd(persTokens, pricing.prompt),
   });
 
-  // 4. Journal & Life Diary segments
+  // 4. Journal & Life Diary segments (includes raw photos for multimodal models)
+  const supportsMultimodal = modelSupportsMultimodalEmbeddings(modelId);
   const journalStats = await db
     .getFirstAsync<{ total: number; chars: number | null; done: number }>(
-      `SELECT
-         COUNT(*) AS total,
-         SUM(LENGTH(COALESCE(js.text, ''))) AS chars,
-         SUM(CASE WHEN jsv.segment_id IS NOT NULL THEN 1 ELSE 0 END) AS done
-       FROM journal_segments js
-       LEFT JOIN journal_segment_vectors jsv
-         ON jsv.segment_id = js.id AND jsv.model_id = ?
-       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
-         AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12;`,
+      supportsMultimodal
+        ? `SELECT
+             COUNT(DISTINCT js.id) AS total,
+             SUM(LENGTH(COALESCE(js.text, ''))) AS chars,
+             COUNT(DISTINCT CASE WHEN jsv.segment_id IS NOT NULL THEN js.id END) AS done
+           FROM journal_segments js
+           LEFT JOIN diary_media dm ON dm.segment_id = js.id AND dm.kind = 'photo'
+           LEFT JOIN journal_segment_vectors jsv
+             ON jsv.segment_id = js.id AND jsv.model_id = ?
+           WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+             AND (LENGTH(TRIM(COALESCE(js.text, ''))) >= 12 OR dm.id IS NOT NULL);`
+        : `SELECT
+             COUNT(*) AS total,
+             SUM(LENGTH(COALESCE(js.text, ''))) AS chars,
+             SUM(CASE WHEN jsv.segment_id IS NOT NULL THEN 1 ELSE 0 END) AS done
+           FROM journal_segments js
+           LEFT JOIN journal_segment_vectors jsv
+             ON jsv.segment_id = js.id AND jsv.model_id = ?
+           WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+             AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12;`,
       [modelId]
     )
     .catch(() => null);
@@ -249,7 +265,9 @@ export async function estimateReembedPlan(
   const jTokens = Math.round((jRem * jAvgChars) / CHARS_PER_TOKEN);
   scopes.push({
     scope: 'journal',
-    label: 'Journal & Diary Memories',
+    label: supportsMultimodal
+      ? 'Journal, Photos & Diary Memories'
+      : 'Journal & Diary Memories',
     totalItems: jTotal,
     alreadyEmbedded: jDone,
     remainingItems: jRem,
@@ -510,33 +528,52 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
       }
 
       if (selectedScopes.includes('journal') && !pauseRequested) {
-        set({ currentScopeLabel: 'Journal & Diary Memories' });
+        const multimodal = modelSupportsMultimodalEmbeddings(modelId);
+        set({
+          currentScopeLabel: multimodal
+            ? 'Journal, Photos & Diary Memories'
+            : 'Journal & Diary Memories',
+        });
+        const skippedSegmentIds = new Set<string>();
+
         while (!pauseRequested) {
           const rows = await db.getAllAsync<{
             id: string;
-            text: string;
+            text: string | null;
+            photo_uri: string | null;
+            thumb_uri: string | null;
           }>(
-            `SELECT js.id, js.text
-             FROM journal_segments js
-             LEFT JOIN journal_segment_vectors jsv
-               ON jsv.segment_id = js.id AND jsv.model_id = ?
-             WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
-               AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12
-               AND jsv.segment_id IS NULL
-             ORDER BY js.created_at DESC
-             LIMIT ?;`,
+            multimodal
+              ? `SELECT js.id, js.text, dm.local_uri AS photo_uri, dm.thumb_uri AS thumb_uri
+                 FROM journal_segments js
+                 LEFT JOIN diary_media dm ON dm.segment_id = js.id AND dm.kind = 'photo'
+                 LEFT JOIN journal_segment_vectors jsv
+                   ON jsv.segment_id = js.id AND jsv.model_id = ?
+                 WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+                   AND (LENGTH(TRIM(COALESCE(js.text, ''))) >= 12 OR dm.id IS NOT NULL)
+                   AND jsv.segment_id IS NULL
+                 GROUP BY js.id
+                 ORDER BY js.created_at DESC
+                 LIMIT ?;`
+              : `SELECT js.id, js.text, NULL AS photo_uri, NULL AS thumb_uri
+                 FROM journal_segments js
+                 LEFT JOIN journal_segment_vectors jsv
+                   ON jsv.segment_id = js.id AND jsv.model_id = ?
+                 WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+                   AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12
+                   AND jsv.segment_id IS NULL
+                 ORDER BY js.created_at DESC
+                 LIMIT ?;`,
             [modelId, BATCH_SIZE]
           );
-          if (rows.length === 0) break;
 
-          const vecs = await embedTextsViaOpenRouter(
-            rows.map((r) => r.text),
-            { modelId, inputType: 'query' }
-          );
-          const ts = Date.now();
-          for (let j = 0; j < Math.min(rows.length, vecs.length); j++) {
-            const vec = vecs[j];
-            if (!vec || vec.length === 0) continue;
+          const batchRows = rows.filter((r) => !skippedSegmentIds.has(r.id));
+          if (batchRows.length === 0) break;
+
+          const textFallbackRows: Array<{ id: string; text: string }> = [];
+          let batchSaved = 0;
+
+          const persistJournalVec = async (segId: string, vec: Float32Array) => {
             const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
             const qBlob = new Uint8Array(
               quantized.buffer,
@@ -547,11 +584,70 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
               `INSERT OR REPLACE INTO journal_segment_vectors
                  (segment_id, model_id, dim, scale, vector_int8, vector_blob, updated_at)
                VALUES (?, ?, ?, ?, ?, NULL, ?);`,
-              [rows[j].id, modelId, vec.length, scale, qBlob, ts]
+              [segId, modelId, vec.length, scale, qBlob, Date.now()]
             );
             completed++;
+            batchSaved++;
+          };
+
+          for (const row of batchRows) {
+            if (pauseRequested) break;
+            const trimmedText = (row.text ?? '').trim();
+            const candidateUri = multimodal ? row.photo_uri || row.thumb_uri : null;
+
+            if (multimodal && candidateUri) {
+              let embeddedPhoto = false;
+              try {
+                const info = await FileSystem.getInfoAsync(candidateUri);
+                if (info.exists) {
+                  const imageDataUri = await createWorkingPhotoDataUri(candidateUri, 1024);
+                  const vec = await embedMultimodalViaOpenRouter({
+                    imageDataUri,
+                    text: trimmedText || null,
+                    modelId,
+                  });
+                  if (vec && vec.length > 0) {
+                    await persistJournalVec(row.id, vec);
+                    embeddedPhoto = true;
+                  }
+                }
+              } catch (err) {
+                if (err instanceof OpenRouterApiError && (err.status === 401 || err.status === 402)) {
+                  throw err;
+                }
+                // Fall back to text embedding below if local photo is unreadable
+              }
+              if (embeddedPhoto) {
+                set({ completed: Math.min(completed, grandTotal) });
+                continue;
+              }
+            }
+
+            if (trimmedText.length >= 4) {
+              textFallbackRows.push({ id: row.id, text: trimmedText });
+            } else {
+              // Unreadable photo with no searchable text — skip so loop advances cleanly
+              skippedSegmentIds.add(row.id);
+            }
           }
+
+          if (textFallbackRows.length > 0 && !pauseRequested) {
+            const vecs = await embedTextsViaOpenRouter(
+              textFallbackRows.map((r) => r.text),
+              { modelId, inputType: 'query' }
+            );
+            for (let j = 0; j < Math.min(textFallbackRows.length, vecs.length); j++) {
+              const vec = vecs[j];
+              if (!vec || vec.length === 0) {
+                skippedSegmentIds.add(textFallbackRows[j].id);
+                continue;
+              }
+              await persistJournalVec(textFallbackRows[j].id, vec);
+            }
+          }
+
           set({ completed: Math.min(completed, grandTotal) });
+          if (batchSaved === 0 && skippedSegmentIds.size >= rows.length) break;
         }
       }
 

@@ -260,7 +260,7 @@ async function queryAllDiaryMediaAndPeople(): Promise<{
   }
 }
 
-async function createWorkingPhotoDataUri(
+export async function createWorkingPhotoDataUri(
   localUri: string,
   maxWidth = 1280
 ): Promise<string> {
@@ -800,7 +800,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
               ocrText: analysis.visibleTextOcr,
             });
             useJournalStore.getState().updateSegmentText(item.segmentId, searchable);
-            if (searchable.length >= 4) {
+            if (searchable.length >= 4 || imageDataUri) {
               const { modelId, vector } = await embedMultimodalMemory({
                 text: searchable,
                 imageDataUri,

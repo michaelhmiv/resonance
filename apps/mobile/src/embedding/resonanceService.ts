@@ -15,6 +15,7 @@
 
 import * as FileSystem from 'expo-file-system/legacy';
 import {
+  DEFAULT_LOCAL_EMBEDDING_MODEL,
   EMBEDDING_DIM,
   OFFLINE_ENGINE_MANIFEST,
   VOYAGE4_SHARED_SPACE_MODELS,
@@ -23,6 +24,7 @@ import {
   cosineSimilarity,
   dotProductFloat32Int8,
   extractBibleBookKey,
+  getVectorSpaceId,
   isVoyage4SharedSpace,
   parseRvec,
   parseScriptureReference,
@@ -36,9 +38,12 @@ import {
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
 import {
-  embedQueriesBatch,
-  embedQuery,
+  embedQueriesBatchLocalOnly,
+  embedQueriesBatchWithSpace,
+  embedQueryWithSpace,
+  embedTextLocalOnly,
   ensureEmbeddingReady,
+  isLocalEmbedderAvailable,
 } from './embeddingService';
 import { rerankCandidatePool } from './rerankerService';
 import {
@@ -48,7 +53,6 @@ import {
 } from '../packages/offlineEngineManager';
 import {
   getActiveEmbeddingModelId,
-  getActiveVectorSpaceId,
   isOpenRouterEnabledForFeature,
 } from '../openrouter/openrouterStore';
 import {
@@ -61,7 +65,9 @@ import {
 
 export type { ResonanceCard, ResonanceResult };
 
-// ── Unified in-memory 512d int8 vector store ────────────────────────────────
+// ── Unified in-memory multi-space int8 vector store ─────────────────────────
+// Caches each vector space independently (e.g. `google/gemini-embedding-2` 1024d
+// AND `voyage-4:512` local offline fallback) so dual-space switching is instant.
 
 interface PackedVectorMatrix {
   library: 'scripture' | 'witness' | 'personal';
@@ -84,8 +90,7 @@ interface PackedVectorMatrix {
   }>;
 }
 
-let loadedMatrices: PackedVectorMatrix[] | null = null;
-let loadedVectorSpaceId: string | null = null;
+const loadedMatricesBySpace = new Map<string, PackedVectorMatrix[]>();
 
 function getCompatibleModelIds(activeModel: string): string[] {
   if (isVoyage4SharedSpace(activeModel)) {
@@ -160,25 +165,27 @@ function packSqlPassageRows(
 }
 
 /**
- * Load all installed vector matrices for the active embedding vector space:
+ * Load all installed vector matrices for the requested (or active) embedding vector space:
  *   - Voyage-4 shared space (`voyage-4-nano`, `voyage-4-lite`, `voyage-4`, `voyage-4-large`):
  *       shipped 512d `.rvec` packs (Bible + Church works) + SQLite `passage_vectors`
- *   - Any custom OpenRouter model (e.g. `qwen/qwen3-embedding-8b`, `cohere/embed-5-pro`):
+ *   - Any custom OpenRouter model (e.g. `google/gemini-embedding-2`, `qwen/qwen3-embedding-8b`):
  *       all re-embedded Bible, Church, and Personal Library rows from `passage_vectors`
  */
-export async function loadLibraryVectors(): Promise<void> {
-  const spaceId = getActiveVectorSpaceId();
-  if (loadedMatrices !== null && loadedVectorSpaceId === spaceId) return;
+export async function loadLibraryVectors(
+  overrideModelId?: string
+): Promise<PackedVectorMatrix[]> {
+  const targetModel = overrideModelId ?? getActiveEmbeddingModelId('search');
+  const spaceId = getVectorSpaceId(targetModel);
+  const cached = loadedMatricesBySpace.get(spaceId);
+  if (cached !== undefined) return cached;
 
   const db = getDatabase();
   if (!db) {
-    loadedMatrices = [];
-    loadedVectorSpaceId = spaceId;
-    return;
+    loadedMatricesBySpace.set(spaceId, []);
+    return [];
   }
 
-  const activeModel = getActiveEmbeddingModelId('search');
-  const useVoyage4 = isVoyage4SharedSpace(activeModel);
+  const useVoyage4 = isVoyage4SharedSpace(targetModel);
   const matrices: PackedVectorMatrix[] = [];
 
   try {
@@ -303,7 +310,7 @@ export async function loadLibraryVectors(): Promise<void> {
       }
 
       // 3. Load embedded Personal Library works (`include_in_resonance = 1`) in Voyage-4 512d space
-      const compatIds = getCompatibleModelIds(activeModel);
+      const compatIds = getCompatibleModelIds(targetModel);
       const placeholders = compatIds.map(() => '?').join(',');
       const personalRows = await db.getAllAsync<{
         passage_id: number;
@@ -366,7 +373,7 @@ export async function loadLibraryVectors(): Promise<void> {
          LEFT JOIN personal_books pb ON pb.book_id = pv.book_id
          WHERE pv.model_id = ?
          ORDER BY pv.passage_id;`,
-        [activeModel]
+        [targetModel]
       );
 
       const scriptureRows = allCustomRows.filter((r) => r.translation === 'WEB');
@@ -388,8 +395,36 @@ export async function loadLibraryVectors(): Promise<void> {
     // Leave whatever loaded cleanly
   }
 
-  loadedMatrices = matrices;
-  loadedVectorSpaceId = spaceId;
+  loadedMatricesBySpace.set(spaceId, matrices);
+  return matrices;
+}
+
+/**
+ * Load library matrices for `targetModelId`, automatically falling back to
+ * pre-embedded local Voyage-4 `.rvec` packs whenever a non-Voyage cloud space
+ * (like `google/gemini-embedding-2`) hasn't been re-embedded yet.
+ */
+async function loadEffectiveLibraryMatrices(
+  targetModelId?: string
+): Promise<{
+  matrices: PackedVectorMatrix[];
+  modelId: string;
+  fellBackToLocalLibrary: boolean;
+}> {
+  const modelId = targetModelId ?? getActiveEmbeddingModelId('search');
+  const primary = await loadLibraryVectors(modelId);
+  if (primary.length > 0 || isVoyage4SharedSpace(modelId)) {
+    return { matrices: primary, modelId, fellBackToLocalLibrary: false };
+  }
+  const localMatrices = await loadLibraryVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
+  if (localMatrices.length > 0) {
+    return {
+      matrices: localMatrices,
+      modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+      fellBackToLocalLibrary: true,
+    };
+  }
+  return { matrices: primary, modelId, fellBackToLocalLibrary: false };
 }
 
 // ── In-memory dynamic-dim int8 Highlight & Margin Note vector store ─────────
@@ -411,25 +446,24 @@ interface PackedHighlightMatrix {
   }>;
 }
 
-let loadedHighlightMatrix: PackedHighlightMatrix | null = null;
+const loadedHighlightsBySpace = new Map<string, PackedHighlightMatrix>();
 let loadedHighlightedRefSet: Set<string> | null = null;
-let loadedHighlightSpaceId: string | null = null;
 
 function normAnchor(ref: string): string {
   return ref.toLowerCase().replace(/[^a-z0-9#]/g, '');
 }
 
-export async function loadHighlightVectors(): Promise<{
+export async function loadHighlightVectors(
+  overrideModelId?: string
+): Promise<{
   matrix: PackedHighlightMatrix;
   highlightedRefs: Set<string>;
 }> {
-  const spaceId = getActiveVectorSpaceId();
-  if (
-    loadedHighlightMatrix !== null &&
-    loadedHighlightedRefSet !== null &&
-    loadedHighlightSpaceId === spaceId
-  ) {
-    return { matrix: loadedHighlightMatrix, highlightedRefs: loadedHighlightedRefSet };
+  const targetModel = overrideModelId ?? getActiveEmbeddingModelId('search');
+  const spaceId = getVectorSpaceId(targetModel);
+  const cachedMat = loadedHighlightsBySpace.get(spaceId);
+  if (cachedMat !== undefined && loadedHighlightedRefSet !== null) {
+    return { matrix: cachedMat, highlightedRefs: loadedHighlightedRefSet };
   }
 
   const empty: PackedHighlightMatrix = {
@@ -439,26 +473,27 @@ export async function loadHighlightVectors(): Promise<{
     vectors: new Int8Array(0),
     meta: [],
   };
-  const refSet = new Set<string>();
+  const refSet = loadedHighlightedRefSet ?? new Set<string>();
 
   const db = getDatabase();
   if (!db) {
-    loadedHighlightMatrix = empty;
+    loadedHighlightsBySpace.set(spaceId, empty);
     loadedHighlightedRefSet = refSet;
-    loadedHighlightSpaceId = spaceId;
     return { matrix: empty, highlightedRefs: refSet };
   }
 
   try {
-    const allRefs = await db.getAllAsync<{ verse_ref: string }>(
-      `SELECT DISTINCT verse_ref FROM highlights LIMIT 5000;`
-    );
-    for (const r of allRefs) {
-      if (r.verse_ref) refSet.add(normAnchor(r.verse_ref));
+    if (loadedHighlightedRefSet === null) {
+      const allRefs = await db.getAllAsync<{ verse_ref: string }>(
+        `SELECT DISTINCT verse_ref FROM highlights LIMIT 5000;`
+      );
+      for (const r of allRefs) {
+        if (r.verse_ref) refSet.add(normAnchor(r.verse_ref));
+      }
+      loadedHighlightedRefSet = refSet;
     }
 
-    const activeModel = getActiveEmbeddingModelId('search');
-    const compatIds = getCompatibleModelIds(activeModel);
+    const compatIds = getCompatibleModelIds(targetModel);
     const placeholders = compatIds.map(() => '?').join(',');
 
     const vecRows = await db.getAllAsync<{
@@ -517,18 +552,15 @@ export async function loadHighlightVectors(): Promise<{
         });
       }
 
-      loadedHighlightMatrix = { dim, count, scales, vectors, meta };
-      loadedHighlightedRefSet = refSet;
-      loadedHighlightSpaceId = spaceId;
-      return { matrix: loadedHighlightMatrix, highlightedRefs: refSet };
+      const mat: PackedHighlightMatrix = { dim, count, scales, vectors, meta };
+      loadedHighlightsBySpace.set(spaceId, mat);
+      return { matrix: mat, highlightedRefs: refSet };
     }
   } catch {
     // Table may not exist pre-v4; return empty gracefully
   }
 
-  loadedHighlightMatrix = empty;
-  loadedHighlightedRefSet = refSet;
-  loadedHighlightSpaceId = spaceId;
+  loadedHighlightsBySpace.set(spaceId, empty);
   return { matrix: empty, highlightedRefs: refSet };
 }
 
@@ -554,15 +586,13 @@ function formatPassageSource(r: {
 
 /** Invalidate the in-memory vector store (e.g. after importing, re-embedding, or switching models). */
 export function clearLibraryVectors(): void {
-  loadedMatrices = null;
-  loadedVectorSpaceId = null;
+  loadedMatricesBySpace.clear();
 }
 
 /** Invalidate the in-memory highlight & margin-note vector store. */
 export function clearHighlightVectors(): void {
-  loadedHighlightMatrix = null;
+  loadedHighlightsBySpace.clear();
   loadedHighlightedRefSet = null;
-  loadedHighlightSpaceId = null;
 }
 
 // ── Find resonant passages (Stratified Fetch + Qwen3-Reranker + Z-Fusion + Highlight Affinity) ──
@@ -1083,6 +1113,45 @@ async function resolveCanonicalWitnessTargets(
   return cards;
 }
 
+async function resolveDualSpaceBatch(
+  batchInputs: string[],
+  scope: 'journal' | 'general' = 'journal'
+): Promise<{
+  primaryVectors: Array<Float32Array | null>;
+  primaryModelId: string;
+  usedLocalFallback: boolean;
+  libraryMatrices: PackedVectorMatrix[];
+  libraryModelId: string;
+  libraryVectors: Array<Float32Array | null>;
+  fellBackToLocalLibrary: boolean;
+}> {
+  const embedRes = await embedQueriesBatchWithSpace(batchInputs, scope);
+  const libRes = await loadEffectiveLibraryMatrices(embedRes.modelId);
+
+  let libraryVectors = embedRes.vectors;
+  if (libRes.fellBackToLocalLibrary && !embedRes.usedLocalFallback) {
+    // Cloud query succeeded (e.g. Gemini 2 1024d), but Bible/Church packs are not
+    // re-embedded into Gemini 2 yet — embed locally so pre-embedded Voyage-4 .rvec
+    // packs work seamlessly out of the box.
+    const localVecs = isLocalEmbedderAvailable()
+      ? await embedQueriesBatchLocalOnly(batchInputs)
+      : batchInputs.map(() => null);
+    if (localVecs[0]) {
+      libraryVectors = localVecs;
+    }
+  }
+
+  return {
+    primaryVectors: embedRes.vectors,
+    primaryModelId: embedRes.modelId,
+    usedLocalFallback: embedRes.usedLocalFallback,
+    libraryMatrices: libRes.matrices,
+    libraryModelId: libRes.modelId,
+    libraryVectors,
+    fellBackToLocalLibrary: libRes.fellBackToLocalLibrary,
+  };
+}
+
 export async function findResonance(
   journalText: string
 ): Promise<ResonanceResult | null> {
@@ -1093,10 +1162,6 @@ export async function findResonance(
   const embeddingReady = await ensureEmbeddingReady('journal');
   if (!embeddingReady && !canonicalRecallEnabled) return null;
 
-  if (loadedMatrices === null) {
-    await loadLibraryVectors();
-  }
-  const matrices = loadedMatrices ?? [];
   const localFacets = splitJournalQueryFacets(trimmed, 4);
 
   // ── Parallel 2-Track Direct Canonical Recall (BYOK Cloud, Strict ZDR) ────
@@ -1106,8 +1171,9 @@ export async function findResonance(
   //          Personal Library books, and graceful backfill if fewer works installed.
   if (canonicalRecallEnabled) {
     try {
-      const installedWorks = getInstalledCanonicalWorks(matrices);
-      const [recallRes, facetVecs, hlBundle, recentBooks] = await Promise.all([
+      const preLib = await loadEffectiveLibraryMatrices();
+      const installedWorks = getInstalledCanonicalWorks(preLib.matrices);
+      const [recallRes, dualBatch, recentBooks] = await Promise.all([
         recallCanonicalEchoesViaOpenRouter(trimmed, installedWorks, {
           contextKind: 'journal',
         }).catch((err) => {
@@ -1115,48 +1181,97 @@ export async function findResonance(
           return null;
         }),
         embeddingReady
-          ? embedQueriesBatch(localFacets, 'journal').catch(() => [] as Array<Float32Array | null>)
-          : Promise.resolve([] as Array<Float32Array | null>),
-        loadHighlightVectors(),
+          ? resolveDualSpaceBatch(localFacets, 'journal').catch(() => null)
+          : Promise.resolve(null),
         loadRecentBookBoostMap(),
       ]);
 
-      const queryVec = facetVecs[0] ?? null;
-      const subFacetVecs: Float32Array[] = [];
-      if (queryVec) {
-        for (let i = 1; i < facetVecs.length; i++) {
-          const v = facetVecs[i];
-          if (v && v.length === queryVec.length) subFacetVecs.push(v);
+      const matrices = dualBatch?.libraryMatrices ?? preLib.matrices;
+      const libQueryVec = dualBatch?.libraryVectors[0] ?? null;
+      const libSubFacetVecs: Float32Array[] = [];
+      if (dualBatch && libQueryVec) {
+        for (let i = 1; i < dualBatch.libraryVectors.length; i++) {
+          const v = dualBatch.libraryVectors[i];
+          if (v && v.length === libQueryVec.length) libSubFacetVecs.push(v);
         }
       }
 
+      const personalModelId = dualBatch?.primaryModelId ?? getActiveEmbeddingModelId('search');
+      const personalQueryVec = dualBatch?.primaryVectors[0] ?? null;
+      const personalSubFacetVecs: Float32Array[] = [];
+      if (dualBatch && personalQueryVec) {
+        for (let i = 1; i < dualBatch.primaryVectors.length; i++) {
+          const v = dualBatch.primaryVectors[i];
+          if (v && v.length === personalQueryVec.length) personalSubFacetVecs.push(v);
+        }
+      }
+
+      const hlBundle = await loadHighlightVectors(personalModelId);
+
       if (recallRes && (recallRes.bibleRefs.length > 0 || recallRes.witnessTargets.length > 0)) {
-        const [canonicalScripture, canonicalWitnesses, pastEntries] = await Promise.all([
-          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, queryVec, {
+        const [canonicalScripture, canonicalWitnesses, primaryPastEntries] = await Promise.all([
+          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, libQueryVec, {
             maxCards: MAX_PER_CATEGORY,
             highlightedRefs: hlBundle.highlightedRefs,
             recentBooks,
           }),
-          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, queryVec, {
+          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, libQueryVec, {
             maxCards: MAX_PER_CATEGORY,
             highlightedRefs: hlBundle.highlightedRefs,
             recentBooks,
           }),
-          queryVec
-            ? findResonantPastEntries(queryVec, null, subFacetVecs)
+          personalQueryVec
+            ? findResonantPastEntries(
+                personalQueryVec,
+                null,
+                personalSubFacetVecs,
+                personalModelId
+              )
             : Promise.resolve([]),
         ]);
 
-        const highlightEchoes = queryVec
-          ? searchHighlightMatrix(queryVec, hlBundle.matrix, null, 2, subFacetVecs)
+        let pastEntries = primaryPastEntries;
+        let highlightEchoes = personalQueryVec
+          ? searchHighlightMatrix(personalQueryVec, hlBundle.matrix, null, 2, personalSubFacetVecs)
           : [];
+
+        // If on a non-Voyage cloud space before journal/highlights are re-embedded,
+        // seamlessly check local Voyage-4-Nano rows so past memories stay visible.
+        if (
+          !isVoyage4SharedSpace(personalModelId) &&
+          (pastEntries.length === 0 || highlightEchoes.length === 0) &&
+          isLocalEmbedderAvailable()
+        ) {
+          const localVecs =
+            dualBatch?.fellBackToLocalLibrary && dualBatch.libraryVectors[0]
+              ? dualBatch.libraryVectors
+              : await embedQueriesBatchLocalOnly(localFacets);
+          const localQ = localVecs[0] ?? null;
+          if (localQ) {
+            const localSubs = localVecs
+              .slice(1)
+              .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
+            if (pastEntries.length === 0) {
+              pastEntries = await findResonantPastEntries(
+                localQ,
+                null,
+                localSubs,
+                DEFAULT_LOCAL_EMBEDDING_MODEL
+              );
+            }
+            if (highlightEchoes.length === 0) {
+              const localHl = await loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
+              highlightEchoes = searchHighlightMatrix(localQ, localHl.matrix, null, 2, localSubs);
+            }
+          }
+        }
 
         if (canonicalScripture.length > 0 || canonicalWitnesses.length > 0) {
           const scripture = [...canonicalScripture];
           const voices = [...canonicalWitnesses];
 
           // Score Personal Library books (and backfill Scripture/Witness if needed) using Track B vectors
-          if (queryVec) {
+          if (libQueryVec) {
             const personalHits: RawHit[] = [];
             const fallbackScriptureHits: RawHit[] = [];
             const fallbackWitnessHits: RawHit[] = [];
@@ -1164,7 +1279,7 @@ export async function findResonance(
             const needWitnessBackfill = voices.length < MAX_PER_CATEGORY;
 
             for (const mat of matrices) {
-              if (mat.dim !== queryVec.length) continue;
+              if (mat.dim !== libQueryVec.length) continue;
               if (
                 mat.library === 'scripture' && !needScriptureBackfill
               ) continue;
@@ -1175,12 +1290,12 @@ export async function findResonance(
               for (let i = 0; i < mat.count; i++) {
                 const offset = i * mat.dim;
                 const scale = mat.scales[i];
-                const fullSim = dotProductFloat32Int8(queryVec, mat.vectors, offset, scale, mat.dim);
+                const fullSim = dotProductFloat32Int8(libQueryVec, mat.vectors, offset, scale, mat.dim);
                 let sim = fullSim;
-                if (subFacetVecs.length > 0) {
+                if (libSubFacetVecs.length > 0) {
                   let maxSub = fullSim;
-                  for (let f = 0; f < subFacetVecs.length; f++) {
-                    const s = dotProductFloat32Int8(subFacetVecs[f], mat.vectors, offset, scale, mat.dim);
+                  for (let f = 0; f < libSubFacetVecs.length; f++) {
+                    const s = dotProductFloat32Int8(libSubFacetVecs[f], mat.vectors, offset, scale, mat.dim);
                     if (s > maxSub) maxSub = s;
                   }
                   sim = 0.65 * fullSim + 0.35 * maxSub;
@@ -1321,31 +1436,47 @@ export async function findResonance(
     }
   }
 
-  // Batch-embed all active query views (single OpenRouter call when online, sequential ONNX locally)
+  // Batch-embed all active query views with automatic dual-space offline fallback
   const batchInputs: string[] = [...localFacets];
   const essenceIdx = essenceText ? batchInputs.push(essenceText) - 1 : -1;
   const hydeIdx = hydeText ? batchInputs.push(hydeText) - 1 : -1;
 
-  const batchVecs = await embedQueriesBatch(batchInputs, 'journal');
-  const queryVec = batchVecs[0];
-  if (!queryVec) return null;
+  const dual = await resolveDualSpaceBatch(batchInputs, 'journal');
+  const matrices = dual.libraryMatrices;
+  const libQueryVec = dual.libraryVectors[0];
+  const personalQueryVec = dual.primaryVectors[0];
+  if (!libQueryVec && !personalQueryVec) return null;
 
+  const queryVec = libQueryVec ?? personalQueryVec!;
   const subFacetVecs: Float32Array[] = [];
   for (let i = 1; i < localFacets.length; i++) {
-    const v = batchVecs[i];
+    const v = dual.libraryVectors[i];
     if (v && v.length === queryVec.length) subFacetVecs.push(v);
   }
   const essenceVec =
-    essenceIdx >= 0 && batchVecs[essenceIdx]?.length === queryVec.length
-      ? batchVecs[essenceIdx]
+    essenceIdx >= 0 && dual.libraryVectors[essenceIdx]?.length === queryVec.length
+      ? dual.libraryVectors[essenceIdx]
       : null;
   const hydeVec =
-    hydeIdx >= 0 && batchVecs[hydeIdx]?.length === queryVec.length
-      ? batchVecs[hydeIdx]
+    hydeIdx >= 0 && dual.libraryVectors[hydeIdx]?.length === queryVec.length
+      ? dual.libraryVectors[hydeIdx]
       : null;
   const hasEssenceLenses = essenceVec !== null || hydeVec !== null;
+
+  const personalModelId = personalQueryVec ? dual.primaryModelId : dual.libraryModelId;
+  const personalQ = personalQueryVec ?? queryVec;
+  const personalSubFacets: Float32Array[] = [];
+  const personalSrcVecs = personalQueryVec ? dual.primaryVectors : dual.libraryVectors;
+  for (let i = 1; i < localFacets.length; i++) {
+    const v = personalSrcVecs[i];
+    if (v && v.length === personalQ.length) personalSubFacets.push(v);
+  }
+  if (essenceIdx >= 0 && personalSrcVecs[essenceIdx]?.length === personalQ.length) {
+    personalSubFacets.push(personalSrcVecs[essenceIdx]!);
+  }
+
   const [{ matrix: hlMatrix, highlightedRefs }, recentBooks] = await Promise.all([
-    loadHighlightVectors(),
+    loadHighlightVectors(personalModelId),
     loadRecentBookBoostMap(),
   ]);
 
@@ -1474,14 +1605,49 @@ export async function findResonance(
   }
 
   // Stage 4 runs in parallel or after selection — past journal & highlight echoes
-  // Uses both local sentence facets AND optional cloud essence vector so past-self echoes
-  // match shared ideas instead of only whole-entry averages.
-  const personalQueryExtras: Float32Array[] = [
-    ...subFacetVecs,
-    ...(essenceVec ? [essenceVec] : []),
-  ];
-  const pastEntriesPromise = findResonantPastEntries(queryVec, null, personalQueryExtras);
-  const highlightEchoes = searchHighlightMatrix(queryVec, hlMatrix, null, 2, personalQueryExtras);
+  const pastEntriesPromise = (async () => {
+    const primary = await findResonantPastEntries(
+      personalQ,
+      null,
+      personalSubFacets,
+      personalModelId
+    );
+    if (
+      primary.length > 0 ||
+      isVoyage4SharedSpace(personalModelId) ||
+      !isLocalEmbedderAvailable()
+    ) {
+      return primary;
+    }
+    const localVecs =
+      dual.fellBackToLocalLibrary && dual.libraryVectors[0]
+        ? dual.libraryVectors
+        : await embedQueriesBatchLocalOnly(localFacets);
+    const localQ = localVecs[0] ?? null;
+    if (!localQ) return primary;
+    const localSubs = localVecs
+      .slice(1)
+      .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
+    return findResonantPastEntries(localQ, null, localSubs, DEFAULT_LOCAL_EMBEDDING_MODEL);
+  })();
+
+  let highlightEchoes = searchHighlightMatrix(personalQ, hlMatrix, null, 2, personalSubFacets);
+  if (
+    highlightEchoes.length === 0 &&
+    hlMatrix.count === 0 &&
+    !isVoyage4SharedSpace(personalModelId) &&
+    dual.fellBackToLocalLibrary &&
+    dual.libraryVectors[0]
+  ) {
+    const localHl = await loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
+    highlightEchoes = searchHighlightMatrix(
+      dual.libraryVectors[0],
+      localHl.matrix,
+      null,
+      2,
+      subFacetVecs
+    );
+  }
 
   // Stage 2A (Optional BYOK): ID-Only Librarian Selection (returns IDs only, zero prose)
   if (pool.length > 0 && isOpenRouterEnabledForFeature('librarianSelection', 'journal')) {
@@ -1608,16 +1774,13 @@ export async function findPassageEchoes(
   const embeddingReady = await ensureEmbeddingReady('journal');
   if (!embeddingReady && !canonicalRecallEnabled) return null;
 
-  if (loadedMatrices === null) {
-    await loadLibraryVectors();
-  }
-  const matrices = loadedMatrices ?? [];
   const facets = splitJournalQueryFacets(cleaned.slice(0, 1400), 4);
 
   if (canonicalRecallEnabled) {
     try {
-      const installedWorks = getInstalledCanonicalWorks(matrices);
-      const [recallRes, facetVecs, hlBundle] = await Promise.all([
+      const preLib = await loadEffectiveLibraryMatrices();
+      const installedWorks = getInstalledCanonicalWorks(preLib.matrices);
+      const [recallRes, dualBatch] = await Promise.all([
         recallCanonicalEchoesViaOpenRouter(cleaned.slice(0, 1400), installedWorks, {
           contextKind: 'passage',
           excludeSource: sourceRef,
@@ -1626,39 +1789,78 @@ export async function findPassageEchoes(
           return null;
         }),
         embeddingReady
-          ? embedQueriesBatch(facets, 'journal').catch(() => [] as Array<Float32Array | null>)
-          : Promise.resolve([] as Array<Float32Array | null>),
-        loadHighlightVectors(),
+          ? resolveDualSpaceBatch(facets, 'journal').catch(() => null)
+          : Promise.resolve(null),
       ]);
 
-      const queryVec = facetVecs[0] ?? null;
-      const subFacetVecs: Float32Array[] = [];
-      if (queryVec) {
-        for (let i = 1; i < facetVecs.length; i++) {
-          const v = facetVecs[i];
-          if (v && v.length === queryVec.length) subFacetVecs.push(v);
+      const matrices = dualBatch?.libraryMatrices ?? preLib.matrices;
+      const libQueryVec = dualBatch?.libraryVectors[0] ?? null;
+
+      const personalModelId = dualBatch?.primaryModelId ?? getActiveEmbeddingModelId('search');
+      const personalQueryVec = dualBatch?.primaryVectors[0] ?? null;
+      const personalSubFacetVecs: Float32Array[] = [];
+      if (dualBatch && personalQueryVec) {
+        for (let i = 1; i < dualBatch.primaryVectors.length; i++) {
+          const v = dualBatch.primaryVectors[i];
+          if (v && v.length === personalQueryVec.length) personalSubFacetVecs.push(v);
         }
       }
+      const hlBundle = await loadHighlightVectors(personalModelId);
 
       if (recallRes && (recallRes.bibleRefs.length > 0 || recallRes.witnessTargets.length > 0)) {
-        const [scripture, voices, pastEntries] = await Promise.all([
-          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, queryVec, {
+        const [scripture, voices, primaryPastEntries] = await Promise.all([
+          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, libQueryVec, {
             maxCards: 4,
             excludePassageId: options?.excludePassageId ?? null,
             excludeBookId: options?.bookId ?? null,
           }),
-          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, queryVec, {
+          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, libQueryVec, {
             maxCards: 4,
             excludePassageId: options?.excludePassageId ?? null,
           }),
-          queryVec
-            ? findResonantPastEntries(queryVec, null, subFacetVecs)
+          personalQueryVec
+            ? findResonantPastEntries(
+                personalQueryVec,
+                null,
+                personalSubFacetVecs,
+                personalModelId
+              )
             : Promise.resolve([]),
         ]);
 
-        const highlights = queryVec
-          ? searchHighlightMatrix(queryVec, hlBundle.matrix, null, 3, subFacetVecs)
+        let pastEntries = primaryPastEntries;
+        let highlights = personalQueryVec
+          ? searchHighlightMatrix(personalQueryVec, hlBundle.matrix, null, 3, personalSubFacetVecs)
           : [];
+
+        if (
+          !isVoyage4SharedSpace(personalModelId) &&
+          (pastEntries.length === 0 || highlights.length === 0) &&
+          isLocalEmbedderAvailable()
+        ) {
+          const localVecs =
+            dualBatch?.fellBackToLocalLibrary && dualBatch.libraryVectors[0]
+              ? dualBatch.libraryVectors
+              : await embedQueriesBatchLocalOnly(facets);
+          const localQ = localVecs[0] ?? null;
+          if (localQ) {
+            const localSubs = localVecs
+              .slice(1)
+              .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
+            if (pastEntries.length === 0) {
+              pastEntries = await findResonantPastEntries(
+                localQ,
+                null,
+                localSubs,
+                DEFAULT_LOCAL_EMBEDDING_MODEL
+              );
+            }
+            if (highlights.length === 0) {
+              const localHl = await loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
+              highlights = searchHighlightMatrix(localQ, localHl.matrix, null, 3, localSubs);
+            }
+          }
+        }
 
         if (scripture.length > 0 || voices.length > 0) {
           return { scripture, voices, pastEntries, highlights };
@@ -1671,17 +1873,29 @@ export async function findPassageEchoes(
 
   if (!embeddingReady) return null;
 
-  const facetVecs = await embedQueriesBatch(facets, 'journal');
-  const queryVec = facetVecs[0];
-  if (!queryVec) return null;
+  const dual = await resolveDualSpaceBatch(facets, 'journal');
+  const matrices = dual.libraryMatrices;
+  const libQueryVec = dual.libraryVectors[0];
+  const personalQueryVec = dual.primaryVectors[0];
+  if (!libQueryVec && !personalQueryVec) return null;
 
+  const queryVec = libQueryVec ?? personalQueryVec!;
   const subFacetVecs: Float32Array[] = [];
-  for (let i = 1; i < facetVecs.length; i++) {
-    const v = facetVecs[i];
+  for (let i = 1; i < dual.libraryVectors.length; i++) {
+    const v = dual.libraryVectors[i];
     if (v && v.length === queryVec.length) subFacetVecs.push(v);
   }
 
-  const { matrix: hlMatrix } = await loadHighlightVectors();
+  const personalModelId = personalQueryVec ? dual.primaryModelId : dual.libraryModelId;
+  const personalQ = personalQueryVec ?? queryVec;
+  const personalSubFacets: Float32Array[] = [];
+  const personalSrc = personalQueryVec ? dual.primaryVectors : dual.libraryVectors;
+  for (let i = 1; i < personalSrc.length; i++) {
+    const v = personalSrc[i];
+    if (v && v.length === personalQ.length) personalSubFacets.push(v);
+  }
+
+  const { matrix: hlMatrix } = await loadHighlightVectors(personalModelId);
 
   const scriptureHits: RawHit[] = [];
   const voiceHits: RawHit[] = [];
@@ -1731,8 +1945,49 @@ export async function findPassageEchoes(
   scriptureHits.sort((a, b) => b.denseScore - a.denseScore);
   voiceHits.sort((a, b) => b.denseScore - a.denseScore);
 
-  const pastEntriesPromise = findResonantPastEntries(queryVec, null, subFacetVecs);
-  const highlights = searchHighlightMatrix(queryVec, hlMatrix, null, 3, subFacetVecs);
+  const pastEntriesPromise = (async () => {
+    const primary = await findResonantPastEntries(
+      personalQ,
+      null,
+      personalSubFacets,
+      personalModelId
+    );
+    if (
+      primary.length > 0 ||
+      isVoyage4SharedSpace(personalModelId) ||
+      !isLocalEmbedderAvailable()
+    ) {
+      return primary;
+    }
+    const localVecs =
+      dual.fellBackToLocalLibrary && dual.libraryVectors[0]
+        ? dual.libraryVectors
+        : await embedQueriesBatchLocalOnly(facets);
+    const localQ = localVecs[0] ?? null;
+    if (!localQ) return primary;
+    const localSubs = localVecs
+      .slice(1)
+      .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
+    return findResonantPastEntries(localQ, null, localSubs, DEFAULT_LOCAL_EMBEDDING_MODEL);
+  })();
+
+  let highlights = searchHighlightMatrix(personalQ, hlMatrix, null, 3, personalSubFacets);
+  if (
+    highlights.length === 0 &&
+    hlMatrix.count === 0 &&
+    !isVoyage4SharedSpace(personalModelId) &&
+    dual.fellBackToLocalLibrary &&
+    dual.libraryVectors[0]
+  ) {
+    const localHl = await loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
+    highlights = searchHighlightMatrix(
+      dual.libraryVectors[0],
+      localHl.matrix,
+      null,
+      3,
+      subFacetVecs
+    );
+  }
 
   const topS = scriptureHits.slice(0, 15);
   const topV = voiceHits.slice(0, 20);
@@ -1895,13 +2150,18 @@ export async function searchInBookSemantic(
   limit = 30
 ): Promise<SemanticPassageMatch[]> {
   if (query.trim().length < 2 || !(await ensureEmbeddingReady())) return [];
-  const queryVec = await embedQuery(query.trim());
+  const embedRes = await embedQueryWithSpace(query.trim(), 'general');
+  const libRes = await loadEffectiveLibraryMatrices(embedRes.modelId);
+
+  let queryVec = embedRes.vector;
+  if (libRes.fellBackToLocalLibrary && !embedRes.usedLocalFallback) {
+    queryVec = isLocalEmbedderAvailable()
+      ? await embedTextLocalOnly(query.trim(), 'query')
+      : null;
+  }
   if (!queryVec) return [];
 
-  if (loadedMatrices === null) {
-    await loadLibraryVectors();
-  }
-  const matrices = loadedMatrices ?? [];
+  const matrices = libRes.matrices;
   const targetNorm = bookId.toLowerCase();
   const hits: SemanticPassageMatch[] = [];
 
@@ -1947,17 +2207,41 @@ export async function searchLibrarySemantic(
   limit = 40
 ): Promise<SemanticPassageMatch[]> {
   if (query.trim().length < 2 || !(await ensureEmbeddingReady())) return [];
-  const queryVec = await embedQuery(query.trim());
-  if (!queryVec) return [];
+  const cleaned = query.trim();
+  const embedRes = await embedQueryWithSpace(cleaned, 'general');
+  if (!embedRes.vector) return [];
 
   const hits: SemanticPassageMatch[] = [];
+  let cachedLocalVec: Float32Array | null | undefined;
+  const getLocalVec = async (): Promise<Float32Array | null> => {
+    if (embedRes.usedLocalFallback || isVoyage4SharedSpace(embedRes.modelId)) {
+      return embedRes.vector;
+    }
+    if (cachedLocalVec === undefined) {
+      cachedLocalVec = isLocalEmbedderAvailable()
+        ? await embedTextLocalOnly(cleaned, 'query')
+        : null;
+    }
+    return cachedLocalVec;
+  };
 
   if (scope === 'highlights' || scope === 'all') {
-    const { matrix: hlMatrix } = await loadHighlightVectors();
-    if (hlMatrix.dim === queryVec.length) {
+    let { matrix: hlMatrix } = await loadHighlightVectors(embedRes.modelId);
+    let hlQueryVec: Float32Array | null = embedRes.vector;
+    if (hlMatrix.count === 0 && !isVoyage4SharedSpace(embedRes.modelId)) {
+      const localQ = await getLocalVec();
+      if (localQ) {
+        const localHl = await loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
+        if (localHl.matrix.count > 0) {
+          hlMatrix = localHl.matrix;
+          hlQueryVec = localQ;
+        }
+      }
+    }
+    if (hlQueryVec && hlMatrix.dim === hlQueryVec.length) {
       for (let i = 0; i < hlMatrix.count; i++) {
         const sim = dotProductFloat32Int8(
-          queryVec,
+          hlQueryVec,
           hlMatrix.vectors,
           i * hlMatrix.dim,
           hlMatrix.scales[i],
@@ -1982,34 +2266,36 @@ export async function searchLibrarySemantic(
   }
 
   if (scope !== 'highlights') {
-    if (loadedMatrices === null) {
-      await loadLibraryVectors();
-    }
-    const matrices = loadedMatrices ?? [];
-    for (const mat of matrices) {
-      if (scope === 'scripture' && mat.library !== 'scripture') continue;
-      if (scope === 'library' && mat.library === 'scripture') continue;
-      const dim = mat.dim;
-      if (dim !== queryVec.length) continue;
-      for (let i = 0; i < mat.count; i++) {
-        const sim = dotProductFloat32Int8(
-          queryVec,
-          mat.vectors,
-          i * dim,
-          mat.scales[i],
-          dim
-        );
-        if (sim < 0.24) continue;
-        const m = mat.meta[i];
-        hits.push({
-          passageId: m.passageId,
-          bookId: m.bookId,
-          source: m.source,
-          text: m.text,
-          translation: m.translation,
-          similarity: sim,
-          library: mat.library,
-        });
+    const libRes = await loadEffectiveLibraryMatrices(embedRes.modelId);
+    const libQueryVec = libRes.fellBackToLocalLibrary
+      ? await getLocalVec()
+      : embedRes.vector;
+    if (libQueryVec) {
+      for (const mat of libRes.matrices) {
+        if (scope === 'scripture' && mat.library !== 'scripture') continue;
+        if (scope === 'library' && mat.library === 'scripture') continue;
+        const dim = mat.dim;
+        if (dim !== libQueryVec.length) continue;
+        for (let i = 0; i < mat.count; i++) {
+          const sim = dotProductFloat32Int8(
+            libQueryVec,
+            mat.vectors,
+            i * dim,
+            mat.scales[i],
+            dim
+          );
+          if (sim < 0.24) continue;
+          const m = mat.meta[i];
+          hits.push({
+            passageId: m.passageId,
+            bookId: m.bookId,
+            source: m.source,
+            text: m.text,
+            translation: m.translation,
+            similarity: sim,
+            library: mat.library,
+          });
+        }
       }
     }
   }
@@ -2051,14 +2337,15 @@ function computeSegmentVectorSim(
 async function findResonantPastEntries(
   queryVec: Float32Array,
   excludeSegmentId?: string | null,
-  extraQueryVecs: Float32Array[] = []
+  extraQueryVecs: Float32Array[] = [],
+  overrideModelId?: string
 ): Promise<ResonanceCard[]> {
   const db = getDatabase();
   if (!db) return [];
 
   try {
-    const activeModel = getActiveEmbeddingModelId('search');
-    const compatIds = getCompatibleModelIds(activeModel);
+    const targetModel = overrideModelId ?? getActiveEmbeddingModelId('search');
+    const compatIds = getCompatibleModelIds(targetModel);
     const placeholders = compatIds.map(() => '?').join(',');
 
     const rows = await db.getAllAsync<{
@@ -2151,26 +2438,29 @@ async function findResonantPastEntries(
 
 /**
  * Semantic search across all Journal writings and Life Diary memories
- * (voice transcripts, photo captions/summaries/OCR, and videos).
+ * (voice transcripts, photo captions/summaries/OCR, and videos), with automatic
+ * dual-space fallback to local Voyage-4-Nano when offline or pre-reembed.
  */
 export async function searchDiarySemantic(
   query: string,
   limit = 25
 ): Promise<Array<{ segmentId: string; similarity: number }>> {
-  if (query.trim().length < 2 || !(await ensureEmbeddingReady('journal'))) {
+  const cleaned = query.trim();
+  if (cleaned.length < 2 || !(await ensureEmbeddingReady('journal'))) {
     return [];
   }
-  const queryVec = await embedQuery(query.trim(), 'journal');
-  if (!queryVec) return [];
+  const embedRes = await embedQueryWithSpace(cleaned, 'journal');
+  if (!embedRes.vector) return [];
 
   const db = getDatabase();
   if (!db) return [];
 
-  try {
-    const activeModel = getActiveEmbeddingModelId('search');
-    const compatIds = getCompatibleModelIds(activeModel);
+  const runQueryInSpace = async (
+    qVec: Float32Array,
+    modelId: string
+  ): Promise<{ rowCount: number; hits: Array<{ segmentId: string; similarity: number }> }> => {
+    const compatIds = getCompatibleModelIds(modelId);
     const placeholders = compatIds.map(() => '?').join(',');
-
     const rows = await db.getAllAsync<{
       segment_id: string;
       dim: number | null;
@@ -2190,7 +2480,7 @@ export async function searchDiarySemantic(
 
     const best = new Map<string, number>();
     for (const row of rows) {
-      const sim = computeSegmentVectorSim(queryVec, row);
+      const sim = computeSegmentVectorSim(qVec, row);
       if (sim == null || sim < 0.22) continue;
       const prev = best.get(row.segment_id);
       if (prev == null || sim > prev) {
@@ -2198,16 +2488,68 @@ export async function searchDiarySemantic(
       }
     }
 
-    return Array.from(best.entries())
-      .map(([segmentId, similarity]) => ({ segmentId, similarity }))
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, limit);
+    return {
+      rowCount: rows.length,
+      hits: Array.from(best.entries())
+        .map(([segmentId, similarity]) => ({ segmentId, similarity }))
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, limit),
+    };
+  };
+
+  try {
+    const primary = await runQueryInSpace(embedRes.vector, embedRes.modelId);
+    if (
+      primary.rowCount > 0 ||
+      isVoyage4SharedSpace(embedRes.modelId) ||
+      !isLocalEmbedderAvailable()
+    ) {
+      return primary.hits;
+    }
+    const localVec = await embedTextLocalOnly(cleaned, 'query');
+    if (!localVec) return primary.hits;
+    const fallback = await runQueryInSpace(localVec, DEFAULT_LOCAL_EMBEDDING_MODEL);
+    return fallback.hits;
   } catch {
     return [];
   }
 }
 
-// ── Store journal / diary memory vector (multi-model int8) ──────────────────
+// ── Store journal / diary memory vector (multi-model int8 + offline mirror) ──
+
+/**
+ * Quietly mirror a redundant local 512d Voyage-4-Nano vector row in SQLite
+ * whenever a user saves a journal or diary memory under a non-Voyage cloud
+ * model (such as `google/gemini-embedding-2`). Keeps offline search & echoes
+ * 100% ready whenever the device loses internet access.
+ */
+async function mirrorSegmentVectorLocally(
+  segmentId: string,
+  text: string
+): Promise<void> {
+  const cleaned = text.trim();
+  if (cleaned.length < 4 || !isLocalEmbedderAvailable()) return;
+  const db = getDatabase();
+  if (!db) return;
+  try {
+    const localVec = await embedTextLocalOnly(cleaned, 'query');
+    if (!localVec || localVec.length === 0) return;
+    const { quantized, scale } = quantizeVectorInt8(localVec, localVec.length);
+    const qBlob = new Uint8Array(
+      quantized.buffer,
+      quantized.byteOffset,
+      quantized.byteLength
+    );
+    await db.runAsync(
+      `INSERT OR REPLACE INTO journal_segment_vectors
+         (segment_id, model_id, dim, scale, vector_int8, vector_blob, updated_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?);`,
+      [segmentId, DEFAULT_LOCAL_EMBEDDING_MODEL, localVec.length, scale, qBlob, Date.now()]
+    );
+  } catch {
+    // Non-fatal background redundancy
+  }
+}
 
 export async function storeSegmentVector(
   segmentId: string,
@@ -2221,9 +2563,10 @@ export async function storeSegmentVector(
 
   if (!vec) {
     if (!(await ensureEmbeddingReady('journal'))) return;
-    vec = await embedQuery(text, 'journal');
-    if (!vec) return;
-    modelId = getActiveEmbeddingModelId('journal');
+    const embedRes = await embedQueryWithSpace(text, 'journal');
+    if (!embedRes.vector) return;
+    vec = embedRes.vector;
+    modelId = embedRes.modelId;
   }
 
   const db = getDatabase();
@@ -2242,6 +2585,12 @@ export async function storeSegmentVector(
        VALUES (?, ?, ?, ?, ?, NULL, ?);`,
       [segmentId, modelId, vec.length, scale, qBlob, Date.now()]
     );
+
+    // Dual-space offline redundancy: quietly mirror a local Voyage-4-Nano 512d
+    // vector in the background whenever the primary vector is a non-Voyage cloud space.
+    if (!isVoyage4SharedSpace(modelId) && text.trim().length >= 4 && isLocalEmbedderAvailable()) {
+      void mirrorSegmentVectorLocally(segmentId, text);
+    }
   } catch {
     // Non-fatal
   }

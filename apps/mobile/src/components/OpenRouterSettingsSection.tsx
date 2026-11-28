@@ -775,10 +775,10 @@ export function OpenRouterSettingsSection({
           <View style={styles.modalSearchWrap}>
             {pickerSlot === 'embedding' ? (
               <Text style={styles.pickerGuideNote}>
-                Voice, Photos &amp; Videos work with any embedding model — your Transcription &amp;
-                Vision models turn them into searchable text first. Pick Voyage 4 for zero
-                re-embedding, or choose Gemini Embedding 2 / Cohere Embed 5 if you also want raw
-                image pixels embedded directly (requires one-time library re-embed).
+                Gemini Embedding 2 (Default · 1024d) unifies journal entries, raw photos, voice
+                notes, highlights, Scripture, and books in one top-performing space — while keeping
+                your on-device Voyage-4-Nano vectors as automatic offline redundancy. Choose Voyage
+                4 Large for zero re-embedding, or Qwen3 Embedding 8B for ultra-low-cost re-embed.
               </Text>
             ) : null}
             <TextInput
@@ -824,11 +824,13 @@ export function OpenRouterSettingsSection({
                 const currentId =
                   pickerSlot === 'embedding'
                     ? embeddingModel
-                    : pickerSlot === 'reranker'
-                      ? rerankerModel
-                      : pickerSlot === 'transcription'
-                        ? transcriptionModel
-                        : visionModel;
+                    : pickerSlot === 'canonical'
+                      ? canonicalModel
+                      : pickerSlot === 'reranker'
+                        ? rerankerModel
+                        : pickerSlot === 'transcription'
+                          ? transcriptionModel
+                          : visionModel;
                 const selected = currentId === m.id;
                 return (
                   <Pressable
@@ -893,8 +895,8 @@ export function OpenRouterSettingsSection({
             <Text style={styles.sectionDesc}>
               Model: <Text style={styles.monoStrong}>{embeddingModel}</Text>
               {'\n'}
-              Your default on-device Voyage-4 vectors remain untouched so you can switch back
-              anytime.
+              Your on-device Voyage-4-Nano vectors stay intact as automatic offline redundancy
+              whenever you are without internet, and you can switch models anytime.
             </Text>
 
             {reembedPlanLoading || !reembedPlan ? (

@@ -18,8 +18,10 @@ import {
   VOYAGE_QUERY_PREFIX,
   blobToVector,
   cosineSimilarity,
+  decodeStoredVector,
   encodeBpeText,
   getModelInfo,
+  getVectorSpaceId,
   isVoyage4SharedSpace,
   l2Normalize,
   modelSupportsContextualEmbeddings,
@@ -32,7 +34,10 @@ import {
   type HuggingFaceTokenizerJson,
   type LoadedBpeTokenizer,
 } from '@resonance/core';
-import { getEmbedderModelPaths } from '../packages/offlineEngineManager';
+import {
+  getEmbedderModelPaths,
+  useOfflineEngineStore,
+} from '../packages/offlineEngineManager';
 import {
   getActiveEmbeddingModelId,
   isOpenRouterEnabledForFeature,
@@ -47,6 +52,7 @@ export {
   EMBEDDING_MODELS,
   getModelInfo,
   cosineSimilarity,
+  decodeStoredVector,
   vectorToBlob,
   blobToVector,
   quantizeVectorInt8,
@@ -339,58 +345,170 @@ async function embedRawText(text: string): Promise<Float32Array | null> {
   }
 }
 
+/** Whether the on-device Voyage-4-Nano ONNX embedder is loaded or downloaded locally. */
+export function isLocalEmbedderAvailable(): boolean {
+  if (isEmbeddingReady()) return true;
+  const offline = useOfflineEngineStore.getState();
+  return offline.phase === 'ready' || offline.groups.embedder.ready;
+}
+
 /**
- * Embed a user journal or search query via OpenRouter (if enabled) or
- * on-device Voyage-4-Nano. When using a Voyage-4 OpenRouter model and offline,
- * falls back cleanly to local Voyage-4-Nano if installed.
+ * Compute a local 512d Voyage-4-Nano embedding strictly on-device without
+ * calling OpenRouter. Returns null cleanly if the local ONNX embedder is not
+ * installed on this device. Used for automatic offline fallback & dual-space
+ * background mirroring.
  */
-export async function embedQuery(
+export async function embedTextLocalOnly(
   text: string,
-  scope: 'journal' | 'general' = 'journal'
+  kind: 'query' | 'document' = 'query'
 ): Promise<Float32Array | null> {
   const cleaned = text.trim();
   if (!cleaned) return null;
+  if (!isLocalEmbedderAvailable()) return null;
+  if (!isEmbeddingReady()) {
+    const ok = await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
+    if (!ok) return null;
+  }
+  const prefix = kind === 'query' ? VOYAGE_QUERY_PREFIX : VOYAGE_DOC_PREFIX;
+  return embedRawText(`${prefix}${cleaned}`);
+}
+
+/** Batch-embed query texts strictly on-device via local Voyage-4-Nano. */
+export async function embedQueriesBatchLocalOnly(
+  texts: string[]
+): Promise<Array<Float32Array | null>> {
+  const cleaned = texts.map((t) => t.trim());
+  if (cleaned.length === 0) return [];
+  if (!isLocalEmbedderAvailable()) return cleaned.map(() => null);
+  if (!isEmbeddingReady()) {
+    const ok = await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
+    if (!ok) return cleaned.map(() => null);
+  }
+  const out: Array<Float32Array | null> = [];
+  for (const item of cleaned) {
+    out.push(item.length > 0 ? await embedRawText(`${VOYAGE_QUERY_PREFIX}${item}`) : null);
+  }
+  return out;
+}
+
+export interface QueryEmbedResult {
+  vector: Float32Array | null;
+  modelId: string;
+  spaceId: string;
+  usedLocalFallback: boolean;
+}
+
+export interface BatchQueryEmbedResult {
+  vectors: Array<Float32Array | null>;
+  modelId: string;
+  spaceId: string;
+  usedLocalFallback: boolean;
+}
+
+export interface PassageEmbedResult {
+  vector: Float32Array | null;
+  modelId: string;
+  spaceId: string;
+  usedLocalFallback: boolean;
+}
+
+/**
+ * Space-aware query embedding with automatic dual-space offline redundancy:
+ *   - Uses the active OpenRouter model (e.g. `google/gemini-embedding-2` 1024d)
+ *     when online and enabled.
+ *   - If OpenRouter fails (offline, network error, credits exhausted, 5xx) AND
+ *     on-device Voyage-4-Nano is installed, automatically drops into the local
+ *     512d `voyage-4:512` space and returns `usedLocalFallback: true` with the
+ *     exact `modelId` / `spaceId` so callers query matching local matrices.
+ */
+export async function embedQueryWithSpace(
+  text: string,
+  scope: 'journal' | 'general' = 'journal'
+): Promise<QueryEmbedResult> {
+  const cleaned = text.trim();
+  const activeModel = getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search');
+  if (!cleaned) {
+    return {
+      vector: null,
+      modelId: activeModel,
+      spaceId: getVectorSpaceId(activeModel),
+      usedLocalFallback: false,
+    };
+  }
 
   if (isOpenRouterEnabledForFeature('embeddings', scope)) {
-    const modelId = getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search');
     try {
       const [vec] = await embedTextsViaOpenRouter([cleaned], {
-        modelId,
+        modelId: activeModel,
         inputType: 'query',
       });
       if (vec && vec.length > 0) {
         lastEmbeddingError = null;
-        return vec;
+        return {
+          vector: vec,
+          modelId: activeModel,
+          spaceId: getVectorSpaceId(activeModel),
+          usedLocalFallback: false,
+        };
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       lastEmbeddingError = `OpenRouter embedding failed: ${msg}`;
-      if (!isVoyage4SharedSpace(modelId)) {
-        // Never mix incompatible local Voyage-4 vectors into a custom model space
-        return null;
+      if (isLocalEmbedderAvailable()) {
+        const localVec = await embedTextLocalOnly(cleaned, 'query');
+        if (localVec && localVec.length > 0) {
+          return {
+            vector: localVec,
+            modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+            spaceId: getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL),
+            usedLocalFallback: true,
+          };
+        }
       }
-      // Fall back to local Voyage-4-Nano when in shared Voyage-4 space
-      if (!isEmbeddingReady()) {
-        await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
-      }
+      return {
+        vector: null,
+        modelId: activeModel,
+        spaceId: getVectorSpaceId(activeModel),
+        usedLocalFallback: false,
+      };
     }
   }
 
-  return embedRawText(`${VOYAGE_QUERY_PREFIX}${cleaned}`);
+  const localVec = await embedRawText(`${VOYAGE_QUERY_PREFIX}${cleaned}`);
+  return {
+    vector: localVec,
+    modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+    spaceId: getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL),
+    usedLocalFallback: false,
+  };
 }
 
 /**
- * Batch-embed multiple query lenses or sentence facets in a single OpenRouter
- * request (when enabled) or sequentially on-device via Voyage-4-Nano.
+ * Space-aware batch query embedding with automatic dual-space offline
+ * redundancy across all OpenRouter embedding models (including Gemini Embedding 2).
  */
-export async function embedQueriesBatch(
+export async function embedQueriesBatchWithSpace(
   texts: string[],
   scope: 'journal' | 'general' = 'journal'
-): Promise<Array<Float32Array | null>> {
+): Promise<BatchQueryEmbedResult> {
   const cleaned = texts.map((t) => t.trim());
-  if (cleaned.length === 0) return [];
+  const activeModel = getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search');
+  if (cleaned.length === 0) {
+    return {
+      vectors: [],
+      modelId: activeModel,
+      spaceId: getVectorSpaceId(activeModel),
+      usedLocalFallback: false,
+    };
+  }
   if (cleaned.length === 1) {
-    return [await embedQuery(cleaned[0], scope)];
+    const single = await embedQueryWithSpace(cleaned[0], scope);
+    return {
+      vectors: [single.vector],
+      modelId: single.modelId,
+      spaceId: single.spaceId,
+      usedLocalFallback: single.usedLocalFallback,
+    };
   }
 
   const nonEmptyIdx: number[] = [];
@@ -401,15 +519,21 @@ export async function embedQueriesBatch(
       nonEmptyTexts.push(cleaned[i]);
     }
   }
-  if (nonEmptyTexts.length === 0) return cleaned.map(() => null);
+  if (nonEmptyTexts.length === 0) {
+    return {
+      vectors: cleaned.map(() => null),
+      modelId: activeModel,
+      spaceId: getVectorSpaceId(activeModel),
+      usedLocalFallback: false,
+    };
+  }
 
   const out: Array<Float32Array | null> = cleaned.map(() => null);
 
   if (isOpenRouterEnabledForFeature('embeddings', scope)) {
-    const modelId = getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search');
     try {
       const vecs = await embedTextsViaOpenRouter(nonEmptyTexts, {
-        modelId,
+        modelId: activeModel,
         inputType: 'query',
       });
       if (vecs.length > 0) {
@@ -417,24 +541,154 @@ export async function embedQueriesBatch(
         for (let k = 0; k < Math.min(nonEmptyIdx.length, vecs.length); k++) {
           out[nonEmptyIdx[k]] = vecs[k] ?? null;
         }
-        return out;
+        return {
+          vectors: out,
+          modelId: activeModel,
+          spaceId: getVectorSpaceId(activeModel),
+          usedLocalFallback: false,
+        };
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       lastEmbeddingError = `OpenRouter batch query embedding failed: ${msg}`;
-      if (!isVoyage4SharedSpace(modelId)) {
-        return out;
+      if (isLocalEmbedderAvailable()) {
+        const localVecs = await embedQueriesBatchLocalOnly(cleaned);
+        if (localVecs.some((v) => v !== null)) {
+          return {
+            vectors: localVecs,
+            modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+            spaceId: getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL),
+            usedLocalFallback: true,
+          };
+        }
       }
-      if (!isEmbeddingReady()) {
-        await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
-      }
+      return {
+        vectors: out,
+        modelId: activeModel,
+        spaceId: getVectorSpaceId(activeModel),
+        usedLocalFallback: false,
+      };
     }
   }
 
   for (let k = 0; k < nonEmptyIdx.length; k++) {
     out[nonEmptyIdx[k]] = await embedRawText(`${VOYAGE_QUERY_PREFIX}${nonEmptyTexts[k]}`);
   }
-  return out;
+  return {
+    vectors: out,
+    modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+    spaceId: getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL),
+    usedLocalFallback: false,
+  };
+}
+
+/**
+ * Space-aware passage / highlight embedding that reports the exact `modelId`
+ * used so callers never tag a 512d local fallback vector with a cloud model ID.
+ */
+export async function embedPassageWithModel(
+  text: string,
+  titleContext?: string | null,
+  scope: 'books' | 'journal' | 'general' = 'books'
+): Promise<PassageEmbedResult> {
+  const cleaned = text.trim();
+  const activeModel = getActiveEmbeddingModelId(scope === 'books' ? 'books' : 'journal');
+  if (!cleaned) {
+    return {
+      vector: null,
+      modelId: activeModel,
+      spaceId: getVectorSpaceId(activeModel),
+      usedLocalFallback: false,
+    };
+  }
+  const docBody =
+    titleContext && titleContext.trim().length > 0
+      ? `[${titleContext.trim()}]\n${cleaned}`
+      : cleaned;
+
+  if (isOpenRouterEnabledForFeature('embeddings', scope)) {
+    try {
+      const [vec] = await embedTextsViaOpenRouter([docBody], {
+        modelId: activeModel,
+        inputType: 'document',
+      });
+      if (vec && vec.length > 0) {
+        lastEmbeddingError = null;
+        return {
+          vector: vec,
+          modelId: activeModel,
+          spaceId: getVectorSpaceId(activeModel),
+          usedLocalFallback: false,
+        };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastEmbeddingError = `OpenRouter embedding failed: ${msg}`;
+      if (isLocalEmbedderAvailable()) {
+        const localVec = await embedTextLocalOnly(docBody, 'document');
+        if (localVec && localVec.length > 0) {
+          return {
+            vector: localVec,
+            modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+            spaceId: getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL),
+            usedLocalFallback: true,
+          };
+        }
+      }
+      return {
+        vector: null,
+        modelId: activeModel,
+        spaceId: getVectorSpaceId(activeModel),
+        usedLocalFallback: false,
+      };
+    }
+  }
+
+  const localVec = await embedRawText(`${VOYAGE_DOC_PREFIX}${docBody}`);
+  return {
+    vector: localVec,
+    modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+    spaceId: getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL),
+    usedLocalFallback: false,
+  };
+}
+
+/**
+ * Embed a user journal or search query via OpenRouter (if enabled) or
+ * on-device Voyage-4-Nano. When using a Voyage-4 OpenRouter model and offline,
+ * falls back cleanly to local Voyage-4-Nano if installed.
+ */
+export async function embedQuery(
+  text: string,
+  scope: 'journal' | 'general' = 'journal'
+): Promise<Float32Array | null> {
+  const res = await embedQueryWithSpace(text, scope);
+  if (
+    res.usedLocalFallback &&
+    !isVoyage4SharedSpace(getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search'))
+  ) {
+    // Legacy callers that do not inspect `modelId` must not silently mix 512d vectors into a custom space
+    return null;
+  }
+  return res.vector;
+}
+
+/**
+ * Batch-embed multiple query lenses or sentence facets in a single OpenRouter
+ * request (when enabled) or sequentially on-device via Voyage-4-Nano.
+ */
+export async function embedQueriesBatch(
+  texts: string[],
+  scope: 'journal' | 'general' = 'journal'
+): Promise<Array<Float32Array | null>> {
+  const res = await embedQueriesBatchWithSpace(texts, scope);
+  if (
+    res.usedLocalFallback &&
+    !isVoyage4SharedSpace(getActiveEmbeddingModelId(scope === 'journal' ? 'journal' : 'search'))
+  ) {
+    return texts.map(() => null);
+  }
+  return res.vectors;
 }
 
 /**
@@ -446,44 +700,22 @@ export async function embedPassage(
   titleContext?: string | null,
   scope: 'books' | 'journal' | 'general' = 'books'
 ): Promise<Float32Array | null> {
-  const cleaned = text.trim();
-  if (!cleaned) return null;
-  const docBody =
-    titleContext && titleContext.trim().length > 0
-      ? `[${titleContext.trim()}]\n${cleaned}`
-      : cleaned;
-
-  if (isOpenRouterEnabledForFeature('embeddings', scope)) {
-    const modelId = getActiveEmbeddingModelId(scope === 'books' ? 'books' : 'journal');
-    try {
-      const [vec] = await embedTextsViaOpenRouter([docBody], {
-        modelId,
-        inputType: 'document',
-      });
-      if (vec && vec.length > 0) {
-        lastEmbeddingError = null;
-        return vec;
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      lastEmbeddingError = `OpenRouter embedding failed: ${msg}`;
-      if (!isVoyage4SharedSpace(modelId)) {
-        return null;
-      }
-      if (!isEmbeddingReady()) {
-        await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
-      }
-    }
+  const res = await embedPassageWithModel(text, titleContext, scope);
+  if (
+    res.usedLocalFallback &&
+    !isVoyage4SharedSpace(getActiveEmbeddingModelId(scope === 'books' ? 'books' : 'journal'))
+  ) {
+    return null;
   }
-
-  return embedRawText(`${VOYAGE_DOC_PREFIX}${docBody}`);
+  return res.vector;
 }
 
 /**
  * High-throughput batch passage embedding:
  *   - Uses a single OpenRouter batch request when OpenRouter is active
  *     (making Personal Library book embedding ~20x faster).
- *   - Falls back to sequential local ONNX otherwise.
+ *   - Falls back to sequential local ONNX otherwise (returning the actual
+ *     `modelId` used so multi-model SQLite rows always stay accurately tagged).
  */
 export async function embedPassagesBatch(
   items: Array<{ text: string; titleContext?: string | null }>,
@@ -515,11 +747,12 @@ export async function embedPassagesBatch(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       lastEmbeddingError = `OpenRouter batch embedding failed: ${msg}`;
-      if (!isVoyage4SharedSpace(modelId)) {
+      if (!isLocalEmbedderAvailable()) {
         return { modelId, vectors: items.map(() => null) };
       }
       if (!isEmbeddingReady()) {
-        await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
+        const ok = await initEmbeddingModel(DEFAULT_LOCAL_EMBEDDING_MODEL);
+        if (!ok) return { modelId, vectors: items.map(() => null) };
       }
     }
   }
@@ -539,13 +772,14 @@ export async function embedPassagesBatch(
 /**
  * Embed a photo memory — uses direct multimodal `image_url` + text embedding
  * automatically when the user's active OpenRouter embedding model supports
- * image inputs (`cohere/embed-5-pro`, `gemini-embedding-2-preview`, etc.),
- * otherwise embeds the rich factual text (`caption + people + summary + OCR`).
+ * image inputs (`google/gemini-embedding-2`, `cohere/embed-5-pro`, etc.),
+ * otherwise embeds the rich factual text (`caption + people + summary + OCR`)
+ * with automatic local Voyage-4-Nano offline fallback.
  */
 export async function embedMultimodalMemory(params: {
   text: string;
   imageDataUri?: string | null;
-}): Promise<{ modelId: string; vector: Float32Array | null }> {
+}): Promise<{ modelId: string; vector: Float32Array | null; usedLocalFallback?: boolean }> {
   const modelId = getActiveEmbeddingModelId('journal');
   if (
     params.imageDataUri &&
@@ -559,15 +793,19 @@ export async function embedMultimodalMemory(params: {
         modelId,
       });
       if (vec && vec.length > 0) {
-        return { modelId, vector: vec };
+        return { modelId, vector: vec, usedLocalFallback: false };
       }
     } catch (err) {
       console.warn('[embeddingService] multimodal embed fallback to text:', err);
     }
   }
 
-  const textVec = await embedQuery(params.text, 'journal');
-  return { modelId, vector: textVec };
+  const textRes = await embedQueryWithSpace(params.text, 'journal');
+  return {
+    modelId: textRes.modelId,
+    vector: textRes.vector,
+    usedLocalFallback: textRes.usedLocalFallback,
+  };
 }
 
 /** Backward-compatible alias used by existing journal callers. */

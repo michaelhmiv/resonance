@@ -16,6 +16,7 @@ import {
   VOYAGE4_SHARED_SPACE_MODELS,
   base64ToBytes,
   isVoyage4SharedSpace,
+  modelSupportsMultimodalEmbeddings,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
 import {
@@ -296,7 +297,7 @@ export async function getIndexCoverageReport(): Promise<IndexCoverageReport> {
       sourceKind: done > 0 ? breakdown.kind : 'off',
       detail: pipeline.isVoyage4Space
         ? 'Download the ~4 MB pre-embedded Bible pack in Offline Engine (free, no API calls).'
-        : `Pre-embedded Voyage-4 Bible pack cannot mix with ${formatShortModelName(pipeline.activeSearchModel)} — tap Re-embed below.`,
+        : `Local Voyage-4-Nano automatically serves offline & fallback search — tap Re-embed below to upgrade Scripture into ${formatShortModelName(pipeline.activeSearchModel)}.`,
       needsReembed: !pipeline.isVoyage4Space && done < bibleTotal,
     });
   }
@@ -369,9 +370,9 @@ export async function getIndexCoverageReport(): Promise<IndexCoverageReport> {
       embeddedCount: done,
       totalCount: churchTotal,
       countLabel: `${done.toLocaleString()} / ${churchTotal.toLocaleString()} passages (${churchBooks} ${churchBooks === 1 ? 'book' : 'books'})`,
-      sourceBadge: done > 0 ? breakdown.badge : 'Needs re-embed for active model',
-      sourceKind: done > 0 ? breakdown.kind : 'off',
-      detail: `Re-embed your downloaded Church books to include them in ${formatShortModelName(pipeline.activeSearchModel)} echoes.`,
+      sourceBadge: done > 0 ? breakdown.badge : 'Using local Voyage-4 fallback',
+      sourceKind: done > 0 ? breakdown.kind : 'local',
+      detail: `Local Voyage-4-Nano automatically serves offline & fallback search — tap Re-embed to upgrade Church books into ${formatShortModelName(pipeline.activeSearchModel)}.`,
       needsReembed: !pipeline.isVoyage4Space && done < churchTotal,
     });
   }
@@ -978,26 +979,72 @@ export async function backfillMissingActiveSpaceItems(): Promise<{
     : [activeModel];
   const placeholders = compatModels.map(() => '?').join(',');
 
-  // 1. Backfill unembedded Journal & Diary entries (up to 60 per pass)
+  // 1. Backfill unembedded Journal & Diary entries (up to 60 per pass; multimodal for photos)
   let journalEmbedded = 0;
   try {
-    const missingJournal = await db.getAllAsync<{ id: string; text: string }>(
-      `SELECT js.id, js.text
-       FROM journal_segments js
-       LEFT JOIN journal_segment_vectors jsv
-         ON jsv.segment_id = js.id AND jsv.model_id IN (${placeholders})
-       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
-         AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12
-         AND jsv.segment_id IS NULL
-       ORDER BY js.created_at DESC
-       LIMIT 60;`,
+    const multimodal = modelSupportsMultimodalEmbeddings(activeModel);
+    const missingJournal = await db.getAllAsync<{
+      id: string;
+      text: string | null;
+      photo_uri: string | null;
+      thumb_uri: string | null;
+    }>(
+      multimodal
+        ? `SELECT js.id, js.text, dm.local_uri AS photo_uri, dm.thumb_uri AS thumb_uri
+           FROM journal_segments js
+           LEFT JOIN diary_media dm ON dm.segment_id = js.id AND dm.kind = 'photo'
+           LEFT JOIN journal_segment_vectors jsv
+             ON jsv.segment_id = js.id AND jsv.model_id IN (${placeholders})
+           WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+             AND (LENGTH(TRIM(COALESCE(js.text, ''))) >= 12 OR dm.id IS NOT NULL)
+             AND jsv.segment_id IS NULL
+           GROUP BY js.id
+           ORDER BY js.created_at DESC
+           LIMIT 60;`
+        : `SELECT js.id, js.text, NULL AS photo_uri, NULL AS thumb_uri
+           FROM journal_segments js
+           LEFT JOIN journal_segment_vectors jsv
+             ON jsv.segment_id = js.id AND jsv.model_id IN (${placeholders})
+           WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+             AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12
+             AND jsv.segment_id IS NULL
+           ORDER BY js.created_at DESC
+           LIMIT 60;`,
       compatModels
     );
     if (missingJournal.length > 0) {
-      const { storeSegmentVector } = await import('../embedding/resonanceService');
+      const [{ storeSegmentVector }, { embedMultimodalMemory }, { createWorkingPhotoDataUri }] =
+        await Promise.all([
+          import('../embedding/resonanceService'),
+          import('../embedding/embeddingService'),
+          import('../diary/diaryMediaService'),
+        ]);
       for (const row of missingJournal) {
-        await storeSegmentVector(row.id, row.text);
-        journalEmbedded++;
+        const text = (row.text ?? '').trim();
+        const photoUri = multimodal ? row.photo_uri || row.thumb_uri : null;
+        if (multimodal && photoUri) {
+          try {
+            const info = await FileSystem.getInfoAsync(photoUri);
+            if (info.exists) {
+              const imageDataUri = await createWorkingPhotoDataUri(photoUri, 1024);
+              const res = await embedMultimodalMemory({ text, imageDataUri });
+              if (res.vector) {
+                await storeSegmentVector(row.id, text, {
+                  modelId: res.modelId,
+                  vector: res.vector,
+                });
+                journalEmbedded++;
+                continue;
+              }
+            }
+          } catch {
+            // Fall through to text embedding
+          }
+        }
+        if (text.length >= 12) {
+          await storeSegmentVector(row.id, text);
+          journalEmbedded++;
+        }
       }
     }
   } catch {

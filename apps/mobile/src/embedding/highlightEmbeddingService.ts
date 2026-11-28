@@ -13,9 +13,10 @@
 
 import {
   DEFAULT_LOCAL_EMBEDDING_MODEL,
-  EMBEDDING_DIM,
+  VOYAGE4_SHARED_SPACE_MODELS,
   buildHighlightEmbedText,
   buildNoteEmbedText,
+  isVoyage4SharedSpace,
   quantizeVectorInt8,
   type Highlight,
 } from '@resonance/core';
@@ -30,7 +31,13 @@ import {
   markOfflineNodeDeleted,
   upsertOfflineSourceNode,
 } from './offlineAdaptiveStore';
-import { embedPassage, ensureEmbeddingReady, isEmbeddingReady } from './embeddingService';
+import {
+  embedPassageWithModel,
+  embedTextLocalOnly,
+  ensureEmbeddingReady,
+  isEmbeddingReady,
+  isLocalEmbedderAvailable,
+} from './embeddingService';
 import { clearHighlightVectors } from './resonanceService';
 
 let backfillRunning = false;
@@ -41,8 +48,40 @@ export interface EmbedHighlightContext {
 }
 
 /**
+ * Quietly mirror a highlight or margin note into the local 512d Voyage-4-Nano
+ * space when the primary vector was stored in a non-Voyage cloud space (e.g.
+ * `google/gemini-embedding-2`). Keeps offline search & echoes 100% redundant.
+ */
+async function mirrorHighlightVectorLocally(params: {
+  highlightId: string;
+  kind: 'highlight' | 'note';
+  prompt: string;
+  sourceLabel: string;
+}): Promise<void> {
+  if (!isLocalEmbedderAvailable()) return;
+  try {
+    const localVec = await embedTextLocalOnly(params.prompt, 'document');
+    if (!localVec || localVec.length === 0) return;
+    const { quantized, scale } = quantizeVectorInt8(localVec, localVec.length);
+    await saveHighlightVectorInt8({
+      highlightId: params.highlightId,
+      kind: params.kind,
+      modelId: DEFAULT_LOCAL_EMBEDDING_MODEL,
+      dim: localVec.length,
+      scale,
+      quantized,
+      sourceLabel: params.sourceLabel,
+    });
+    clearHighlightVectors();
+  } catch {
+    // Non-fatal background redundancy
+  }
+}
+
+/**
  * Index a newly created or updated highlight (and optional margin note) into
- * both the adaptive node/event log and the 512d int8 `highlight_vectors` store.
+ * both the adaptive node/event log and `highlight_vectors` (active cloud model
+ * + automatic local Voyage-4-Nano offline redundancy).
  * Runs asynchronously without blocking the reader UI.
  */
 export async function syncHighlightToResonance(
@@ -129,8 +168,6 @@ export async function syncHighlightToResonance(
   if (!(await ensureEmbeddingReady('journal'))) return;
 
   try {
-    const { getActiveEmbeddingModelId } = await import('../openrouter/openrouterStore');
-    const activeModel = getActiveEmbeddingModelId('journal');
     let changed = false;
 
     if (selectedText.length >= 4) {
@@ -141,19 +178,27 @@ export async function syncHighlightToResonance(
         contextText: extra?.contextText,
         tags: highlight.tags,
       });
-      const vec = await embedPassage(hlPrompt, null, 'journal');
-      if (vec && vec.length > 0) {
-        const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
+      const res = await embedPassageWithModel(hlPrompt, null, 'journal');
+      if (res.vector && res.vector.length > 0) {
+        const { quantized, scale } = quantizeVectorInt8(res.vector, res.vector.length);
         await saveHighlightVectorInt8({
           highlightId: highlight.id,
           kind: 'highlight',
-          modelId: activeModel,
-          dim: vec.length,
+          modelId: res.modelId,
+          dim: res.vector.length,
           scale,
           quantized,
           sourceLabel,
         });
         changed = true;
+        if (!isVoyage4SharedSpace(res.modelId) && isLocalEmbedderAvailable()) {
+          void mirrorHighlightVectorLocally({
+            highlightId: highlight.id,
+            kind: 'highlight',
+            prompt: hlPrompt,
+            sourceLabel,
+          });
+        }
       }
     }
 
@@ -165,19 +210,27 @@ export async function syncHighlightToResonance(
         noteText,
         tags: highlight.tags,
       });
-      const noteVec = await embedPassage(notePrompt, null, 'journal');
-      if (noteVec && noteVec.length > 0) {
-        const { quantized, scale } = quantizeVectorInt8(noteVec, noteVec.length);
+      const noteRes = await embedPassageWithModel(notePrompt, null, 'journal');
+      if (noteRes.vector && noteRes.vector.length > 0) {
+        const { quantized, scale } = quantizeVectorInt8(noteRes.vector, noteRes.vector.length);
         await saveHighlightVectorInt8({
           highlightId: highlight.id,
           kind: 'note',
-          modelId: activeModel,
-          dim: noteVec.length,
+          modelId: noteRes.modelId,
+          dim: noteRes.vector.length,
           scale,
           quantized,
           sourceLabel,
         });
         changed = true;
+        if (!isVoyage4SharedSpace(noteRes.modelId) && isLocalEmbedderAvailable()) {
+          void mirrorHighlightVectorLocally({
+            highlightId: highlight.id,
+            kind: 'note',
+            prompt: notePrompt,
+            sourceLabel,
+          });
+        }
       }
     }
 
@@ -209,8 +262,9 @@ export async function removeHighlightFromResonance(highlightId: string): Promise
 }
 
 /**
- * Lazily embed any highlights or margin notes that were saved before the
- * offline embedding model finished downloading. Safe to call repeatedly.
+ * Lazily embed any highlights or margin notes that are missing vectors in the
+ * currently active embedding space (including items saved while offline).
+ * Safe to call repeatedly.
  */
 export async function backfillUnembeddedHighlights(limit = 40): Promise<number> {
   if (backfillRunning) return 0;
@@ -220,17 +274,33 @@ export async function backfillUnembeddedHighlights(limit = 40): Promise<number> 
   backfillRunning = true;
   let embedded = 0;
   try {
+    const { getActiveEmbeddingModelId, isOpenRouterEnabledForFeature } = await import(
+      '../openrouter/openrouterStore'
+    );
+    const activeModel = getActiveEmbeddingModelId('journal');
+    const compatIds = isVoyage4SharedSpace(activeModel)
+      ? [...VOYAGE4_SHARED_SPACE_MODELS]
+      : [activeModel];
+    const placeholders = compatIds.map(() => '?').join(',');
+
+    const existingRows = await db
+      .getAllAsync<{ highlight_id: string }>(
+        `SELECT DISTINCT highlight_id FROM highlight_vectors WHERE model_id IN (${placeholders});`,
+        compatIds
+      )
+      .catch(() => [] as Array<{ highlight_id: string }>);
+    const indexedIds = new Set(existingRows.map((r) => r.highlight_id));
+
     const all = await getAllFullHighlights();
     const pending = all.filter(
       (h) =>
-        h.embedded_at == null &&
+        (h.embedded_at == null || !indexedIds.has(h.id)) &&
         ((h.selected_text && h.selected_text.trim().length >= 4) ||
           (h.note_text && h.note_text.trim().length >= 3))
     );
     if (pending.length === 0) return 0;
     if (!(await ensureEmbeddingReady('journal'))) return 0;
 
-    const { isOpenRouterEnabledForFeature } = await import('../openrouter/openrouterStore');
     for (const hl of pending.slice(0, limit)) {
       if (!isEmbeddingReady() && !isOpenRouterEnabledForFeature('embeddings', 'journal')) {
         break;
