@@ -5,17 +5,25 @@
  * (design spec §4.1: three tabs + settings icon in header, never a fourth tab)
  */
 
-import { NavigationContainer } from '@react-navigation/native';
+import {
+  NavigationContainer,
+  useNavigationContainerRef,
+  type NavigatorScreenParams,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Feather } from '@expo/vector-icons';
-import type { ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
+import { Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, fontFamilies } from '@resonance/theme';
 import { JournalScreen } from '../screens/JournalScreen';
 import { WordScreen } from '../screens/WordScreen';
 import { PatternsScreen } from '../screens/PatternsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { OfflineEngineSheet } from '../components/OfflineEngineSheet';
+import { BackgroundActivityBar } from '../components/BackgroundActivityBar';
 
 export type TabParamList = {
   Journal: { filterPersonId?: string; focusSegmentId?: string } | undefined;
@@ -24,7 +32,7 @@ export type TabParamList = {
 };
 
 export type RootStackParamList = {
-  Tabs: undefined;
+  Tabs: NavigatorScreenParams<TabParamList> | undefined;
   Settings: undefined;
 };
 
@@ -102,8 +110,6 @@ function SettingsButton() {
  * `navigation` prop via the options callback — but since we're defining
  * screens statically, we use a shared component that reads the global nav.
  */
-import { Pressable } from 'react-native';
-
 function SettingsGear({ onPress }: { onPress: () => void }) {
   return (
     <Pressable onPress={onPress} hitSlop={12} style={{ marginRight: 16 }}>
@@ -114,33 +120,60 @@ function SettingsGear({ onPress }: { onPress: () => void }) {
 
 export { SettingsGear };
 
-import { OfflineEngineSheet } from '../components/OfflineEngineSheet';
-
 export function RootNavigator(): ReactNode {
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
+  const insets = useSafeAreaInsets();
+  const [onSettings, setOnSettings] = useState(false);
+
+  const handleStateChange = useCallback(() => {
+    const current = navigationRef.getCurrentRoute();
+    setOnSettings(current?.name === 'Settings');
+  }, [navigationRef]);
+
+  const handleOpenBook = useCallback(
+    (bookId: string) => {
+      if (!navigationRef.isReady()) return;
+      navigationRef.navigate('Tabs', {
+        screen: 'Word',
+        params: { bookId },
+      });
+    },
+    [navigationRef]
+  );
+
+  // Sit cleanly above the bottom tab bar on Tabs, or just above the safe area on Settings.
+  const barBottomOffset = insets.bottom + (onSettings ? 12 : 66);
+
   return (
-    <NavigationContainer>
-      <Stack.Navigator
-        screenOptions={{
-          headerStyle: { backgroundColor: colors.background },
-          headerTintColor: colors.textPrimary,
-          headerTitleStyle: {
-            fontFamily: fontFamilies.serifSemibold,
-            fontSize: 20,
-          },
-        }}
-      >
-        <Stack.Screen
-          name="Tabs"
-          component={Tabs}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
-          name="Settings"
-          component={SettingsScreen}
-          options={{ title: 'Settings' }}
-        />
-      </Stack.Navigator>
-      <OfflineEngineSheet />
-    </NavigationContainer>
+    <View style={{ flex: 1 }}>
+      <NavigationContainer ref={navigationRef} onStateChange={handleStateChange}>
+        <Stack.Navigator
+          screenOptions={{
+            headerStyle: { backgroundColor: colors.background },
+            headerTintColor: colors.textPrimary,
+            headerTitleStyle: {
+              fontFamily: fontFamilies.serifSemibold,
+              fontSize: 20,
+            },
+          }}
+        >
+          <Stack.Screen
+            name="Tabs"
+            component={Tabs}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="Settings"
+            component={SettingsScreen}
+            options={{ title: 'Settings' }}
+          />
+        </Stack.Navigator>
+        <OfflineEngineSheet />
+      </NavigationContainer>
+      <BackgroundActivityBar
+        bottomOffset={barBottomOffset}
+        onOpenBook={handleOpenBook}
+      />
+    </View>
   );
 }

@@ -21,6 +21,8 @@ import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import zlib from 'node:zlib';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
@@ -28,17 +30,23 @@ const ROOT = path.resolve(__dirname, '..');
 const tmpBuildDir = '/tmp/resonance-core-verify';
 fs.rmSync(tmpBuildDir, { recursive: true, force: true });
 execSync(
-  `npx tsc --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --outDir ${tmpBuildDir} packages/core/src/bpe-tokenizer.ts packages/core/src/embedding.ts packages/core/src/bible-canon.ts packages/core/src/types.ts`,
+  `npx tsc --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --outDir ${tmpBuildDir} packages/core/src/bpe-tokenizer.ts packages/core/src/embedding.ts packages/core/src/bible-canon.ts packages/core/src/types.ts packages/core/src/document-parsers.ts`,
   { cwd: ROOT, stdio: 'pipe' }
 );
 
 const bpeMod = await import(`file://${tmpBuildDir}/bpe-tokenizer.js`);
 const embMod = await import(`file://${tmpBuildDir}/embedding.js`);
 const canonMod = await import(`file://${tmpBuildDir}/bible-canon.js`);
+const docMod = await import(`file://${tmpBuildDir}/document-parsers.js`);
 
 let passed = 0;
 function test(name, fn) {
   fn();
+  console.log(`  PASS  ${name}`);
+  passed++;
+}
+async function asyncTest(name, fn) {
+  await fn();
   console.log(`  PASS  ${name}`);
   passed++;
 }
@@ -323,6 +331,118 @@ test('Dual-space offline redundancy, Patterns/Bookshelf isolation & multimodal p
     'utf8'
   );
   assert.ok(hlSrc.includes('mirrorHighlightVectorLocally'), 'highlightEmbeddingService must mirror cloud highlights to local Voyage-4-Nano');
+});
+
+test('Chunked bytesToBase64 & base64ToBytes round-trip 64 KB binary buffer cleanly', () => {
+  const buf = new Uint8Array(65537);
+  for (let i = 0; i < buf.length; i++) buf[i] = (i * 73 + 19) & 0xff;
+  const b64 = docMod.bytesToBase64(buf);
+  assert.equal(b64, Buffer.from(buf).toString('base64'));
+  const roundTripped = docMod.base64ToBytes(b64);
+  assert.equal(roundTripped.length, buf.length);
+  for (let i = 0; i < buf.length; i++) {
+    if (roundTripped[i] !== buf[i]) {
+      assert.fail(`Mismatch at byte ${i}`);
+    }
+  }
+});
+
+await asyncTest(
+  'extractDocumentFromBytesAsync parses FlateDecode PDF text, skips font/image streams, reports progress, and supports cancellation',
+  async () => {
+    const textContent =
+      'BT /F1 12 Tf 72 720 Td (Grace and peace be multiplied to you through the knowledge of God.) Tj ET\n' +
+      'BT /F1 12 Tf 72 700 Td (Let us walk humbly in quiet trust each morning.) Tj ET';
+    const compressedText = zlib.deflateSync(Buffer.from(textContent, 'latin1'));
+    // Deliberately bogus binary payloads inside an embedded font (/Length1) and image (/Subtype /Image)
+    // stream — the parser MUST skip them before calling inflateZlib!
+    const fakeFontBinary = Buffer.alloc(16_384, 0xff);
+    const fakeImageBinary = Buffer.alloc(8_192, 0xaa);
+
+    const pdfParts = [
+      Buffer.from('%PDF-1.5\n1 0 obj\n<< /Title (Morning Meditations) /Author (Test Author) >>\nendobj\n', 'latin1'),
+      Buffer.from(`2 0 obj\n<< /Length ${fakeFontBinary.length} /Length1 40000 /Filter /FlateDecode >>\nstream\n`, 'latin1'),
+      fakeFontBinary,
+      Buffer.from('\nendstream\nendobj\n', 'latin1'),
+      Buffer.from(`3 0 obj\n<< /Type /XObject /Subtype /Image /Width 600 /Height 800 /Filter /FlateDecode /Length ${fakeImageBinary.length} >>\nstream\n`, 'latin1'),
+      fakeImageBinary,
+      Buffer.from('\nendstream\nendobj\n', 'latin1'),
+      Buffer.from(`4 0 obj\n<< /Length ${compressedText.length} /Filter /FlateDecode >>\nstream\n`, 'latin1'),
+      compressedText,
+      Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1'),
+    ];
+    const pdfBytes = new Uint8Array(Buffer.concat(pdfParts));
+
+    const progressValues = [];
+    const extracted = await docMod.extractDocumentFromBytesAsync(
+      pdfBytes,
+      'morning-meditations.pdf',
+      'pdf',
+      {
+        onProgress: (p) => progressValues.push(p),
+      }
+    );
+
+    assert.equal(extracted.format, 'pdf');
+    assert.equal(extracted.detectedMetadata.title, 'Morning Meditations');
+    assert.ok(extracted.blocks.length >= 1, 'Expected at least 1 extracted PDF block');
+    assert.ok(
+      extracted.rawText.includes('Grace and peace be multiplied'),
+      `Extracted text missing expected prose: ${extracted.rawText}`
+    );
+    assert.ok(progressValues.length >= 1, 'Expected onProgress callbacks during async PDF extraction');
+    assert.equal(progressValues[progressValues.length - 1], 1, 'Expected final progress to reach 1');
+
+    // Verify cooperative cancellation aborts cleanly
+    let cancelledError = null;
+    try {
+      await docMod.extractDocumentFromBytesAsync(pdfBytes, 'morning-meditations.pdf', 'pdf', {
+        isCancelled: () => true,
+      });
+    } catch (err) {
+      cancelledError = err;
+    }
+    assert.ok(cancelledError, 'Expected isCancelled() to abort async extraction');
+  }
+);
+
+test('Non-blocking Stage 1 loading & separate Stage 2 background embedding invariants hold', () => {
+  const modalSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/components/PersonalLibraryImportModal.tsx'),
+    'utf8'
+  );
+  const pickBlockMatch = modalSrc.match(/const handlePickFiles = async \(\) => \{[\s\S]*?\n  \};/);
+  assert.ok(pickBlockMatch, 'handlePickFiles must exist');
+  assert.ok(
+    pickBlockMatch[0].includes('startBatchImport(added)') && pickBlockMatch[0].includes('handleClose()'),
+    'handlePickFiles must immediately queue non-blocking startBatchImport(added) and close the modal'
+  );
+  assert.ok(
+    !pickBlockMatch[0].includes('handleInspectFile'),
+    'handlePickFiles must NOT block on handleInspectFile while keeping the modal open'
+  );
+
+  const serviceSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/personal/personalLibraryService.ts'),
+    'utf8'
+  );
+  assert.ok(serviceSrc.includes('stageContentUriLocally'), 'personalLibraryService must stage Android content:// URIs via native copyAsync');
+  assert.ok(serviceSrc.includes('peekHeaderFormatAsync'), 'personalLibraryService must detect format via fast 256-byte header peek in pickFiles');
+  assert.ok(serviceSrc.includes('extractDocumentFromBytesAsync'), 'personalLibraryService must use cooperative async-yielding document parser');
+  assert.ok(serviceSrc.includes('lastImportedWork'), 'personalLibraryService must surface Stage 1 completion via lastImportedWork');
+
+  const rootNavSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/navigation/RootNavigator.tsx'),
+    'utf8'
+  );
+  assert.ok(rootNavSrc.includes('BackgroundActivityBar'), 'RootNavigator must mount global non-blocking BackgroundActivityBar');
+
+  const barSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/components/BackgroundActivityBar.tsx'),
+    'utf8'
+  );
+  assert.ok(barSrc.includes('pointerEvents="box-none"'), 'BackgroundActivityBar must never block touches on the rest of the app');
+  assert.ok(barSrc.includes('Stage 1 of 2'), 'BackgroundActivityBar must clearly distinguish Stage 1 loading from Stage 2 embedding');
 });
 
 console.log(`\nAll ${passed} checks passed.\n`);

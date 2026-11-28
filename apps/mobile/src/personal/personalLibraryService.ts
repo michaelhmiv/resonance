@@ -26,6 +26,7 @@ import {
   detectPersonalFormatFromHeaderBytes,
   detectPersonalFormatFromMime,
   extractDocumentFromBytes,
+  extractDocumentFromBytesAsync,
   processPersonalDocument,
   quantizeVectorInt8,
   type PersonalSourceFormat,
@@ -71,6 +72,7 @@ import {
 export const PERSONAL_LIBRARY_ROOT = `${FileSystem.documentDirectory ?? ''}personal_library/`;
 export const PERSONAL_INBOX_DIR = `${PERSONAL_LIBRARY_ROOT}inbox/`;
 export const PERSONAL_FILES_DIR = `${PERSONAL_LIBRARY_ROOT}files/`;
+const PERSONAL_STAGING_DIR = `${PERSONAL_LIBRARY_ROOT}staging/`;
 
 const KEY_FOLDER_URI = 'personal_library_folder_uri';
 const KEY_FOLDER_LABEL = 'personal_library_folder_label';
@@ -98,7 +100,9 @@ export interface BatchImportProgress {
   currentIndex: number;
   total: number;
   currentFilename: string;
-  stage: 'downloading' | 'extracting' | 'saving';
+  stage: 'reading' | 'downloading' | 'extracting' | 'saving';
+  /** Optional 0–100 sub-stage progress (e.g. chapter/page extraction). */
+  stagePct?: number;
   imported: number;
   skipped: number;
   failed: number;
@@ -141,6 +145,14 @@ export interface PersonalImportMetadataForm {
   includeInResonance: boolean;
 }
 
+export interface LastImportedNotice {
+  bookId: string;
+  title: string;
+  ocrRequired: boolean;
+  alreadyInLibrary?: boolean;
+  timestamp: number;
+}
+
 export interface PersonalLibraryState {
   initialized: boolean;
   connectedFolderUri: string | null;
@@ -158,9 +170,11 @@ export interface PersonalLibraryState {
   batchProgress: BatchImportProgress | null;
   batchSummary: string | null;
   batchError: string | null;
+  /** Non-blocking confirmation that a book just finished Stage 1 and is readable now. */
+  lastImportedWork: LastImportedNotice | null;
   embeddingActiveBookId: string | null;
   embeddingPaused: boolean;
-  /** Live on-device embedding progress (model load, per-passage progress, or error). */
+  /** Live embedding progress (model load, per-passage progress, or error). */
   embeddingProgress: EmbeddingProgress | null;
   /** Monotonic revision bumped whenever books/metadata change so LibraryBrowser refreshes. */
   libraryRevision: number;
@@ -175,7 +189,11 @@ export interface PersonalLibraryState {
   cancelScan: () => void;
   inspectFile: (
     file: DiscoveredFolderFile,
-    options?: { onStage?: (stage: 'downloading' | 'extracting') => void }
+    options?: {
+      onStage?: (stage: 'reading' | 'downloading' | 'extracting') => void;
+      onProgress?: (pct: number) => void;
+      isCancelled?: () => boolean;
+    }
   ) => Promise<InspectedDocument>;
   commitImport: (
     inspected: InspectedDocument,
@@ -187,6 +205,7 @@ export interface PersonalLibraryState {
   ) => Promise<{ imported: number; lastBookId: string | null }>;
   cancelBatchImport: () => void;
   clearBatchBanner: () => void;
+  dismissLastImported: () => void;
   resumeBackgroundWork: () => Promise<void>;
   importPastedText: (
     rawText: string,
@@ -228,7 +247,12 @@ const MAX_SCAN_FOLDERS = 250;
 const MAX_SCAN_FILES = 1000;
 
 async function ensurePersonalDirs(): Promise<void> {
-  for (const dir of [PERSONAL_LIBRARY_ROOT, PERSONAL_INBOX_DIR, PERSONAL_FILES_DIR]) {
+  for (const dir of [
+    PERSONAL_LIBRARY_ROOT,
+    PERSONAL_INBOX_DIR,
+    PERSONAL_FILES_DIR,
+    PERSONAL_STAGING_DIR,
+  ]) {
     try {
       const info = await FileSystem.getInfoAsync(dir);
       if (!info.exists) {
@@ -378,8 +402,8 @@ function makePersonalBookId(titleOrFilename: string): string {
   return `personal_${slug || 'work'}_${suffix}`;
 }
 
-const READ_TIMEOUT_MS = 45_000;
-const HEADER_PEEK_TIMEOUT_MS = 3_500;
+const READ_TIMEOUT_MS = 20_000;
+const HEADER_PEEK_TIMEOUT_MS = 3_000;
 const MAX_HEADER_PEEKS_PER_SCAN = 30;
 
 function normalizeSafDirUri(uri: string): string {
@@ -401,6 +425,33 @@ function isGenericBinaryMime(mimeType: string | null | undefined): boolean {
     clean === 'application/x-zip-compressed' ||
     clean === 'binary/octet-stream'
   );
+}
+
+/**
+ * Copy an Android `content://` URI to local app staging via native I/O thread
+ * (`FileSystem.copyAsync`) so temporary SAF read grants never expire and
+ * subsequent reads never stall on ContentResolver streams.
+ */
+async function stageContentUriLocally(uri: string, hintExt = 'bin'): Promise<string | null> {
+  if (!uri.startsWith('content://')) return null;
+  await ensurePersonalDirs();
+  const safeExt = hintExt.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
+  const dest = `${PERSONAL_STAGING_DIR}stage_${Date.now().toString(36)}_${Math.random()
+    .toString(36)
+    .slice(2, 7)}.${safeExt}`;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const copyPromise = FileSystem.copyAsync({ from: uri, to: dest }).then(() => dest);
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), READ_TIMEOUT_MS);
+    });
+    const staged = await Promise.race([copyPromise, timeoutPromise]);
+    return staged;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**
@@ -442,19 +493,30 @@ async function readUriBytes(uri: string): Promise<Uint8Array> {
   });
 
   const readPromise = (async (): Promise<Uint8Array> => {
+    // For Android SAF `content://` URIs, native copyAsync to a local temp file avoids
+    // slow/hanging ContentResolver byte bridges on local Downloads & Drive providers.
+    let tempStaged: string | null = null;
+    if (uri.startsWith('content://')) {
+      tempStaged = await stageContentUriLocally(uri);
+    }
+    const targetUri = tempStaged ?? uri;
     try {
-      const file = new ExpoFile(uri);
+      const file = new ExpoFile(targetUri);
       const raw = await file.bytes();
       return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
     } catch (modernErr) {
       // Fallback for any legacy file:// URI if ExpoFile fails
       try {
-        const b64 = await FileSystem.readAsStringAsync(uri, {
+        const b64 = await FileSystem.readAsStringAsync(targetUri, {
           encoding: FileSystem.EncodingType.Base64,
         });
         return base64ToBytes(b64);
       } catch {
         throw modernErr;
+      }
+    } finally {
+      if (tempStaged) {
+        void FileSystem.deleteAsync(tempStaged, { idempotent: true }).catch(() => {});
       }
     }
   })();
@@ -496,6 +558,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
   batchProgress: null,
   batchSummary: null,
   batchError: null,
+  lastImportedWork: null,
   embeddingActiveBookId: null,
   embeddingPaused: false,
   embeddingProgress: null,
@@ -561,8 +624,20 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       let genericIdx = 1;
 
       for (const entry of picked.result) {
-        const uri = entry.uri;
-        const rawName = extractFilenameFromUri(uri);
+        const originalUri = entry.uri;
+
+        // Prefer native ExpoFile.name (real display name on Android Downloads SAF URIs)
+        let entryName = '';
+        try {
+          if (typeof entry.name === 'string' && entry.name.trim()) {
+            entryName = entry.name.trim();
+          }
+        } catch {
+          entryName = '';
+        }
+        const uriName = extractFilenameFromUri(originalUri);
+        const rawName =
+          entryName && !isOpaqueProviderName(entryName) ? entryName : uriName;
         const opaque = isOpaqueProviderName(rawName);
 
         let mimeType: string | null = null;
@@ -585,28 +660,48 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
           // ignore
         }
 
-        // Fallback: inspect file bytes when URI and MIME don't reveal format
-        if (!format) {
-          try {
-            const bytes = await readUriBytes(uri);
-            sizeBytes = bytes.byteLength;
-            format = detectPersonalFormatFromBytes(bytes);
-          } catch {
-            // unreadable or unsupported
+        // Stage Android `content://` picks into local app storage right away on native I/O
+        // so temporary SAF read grants never expire while importing in the background.
+        let effectiveUri = originalUri;
+        if (originalUri.startsWith('content://')) {
+          const staged = await stageContentUriLocally(originalUri, format ?? 'bin');
+          if (staged) {
+            effectiveUri = staged;
+            if (sizeBytes <= 0) {
+              try {
+                const info = await FileSystem.getInfoAsync(staged);
+                const sz = (info as { size?: number }).size;
+                if (typeof sz === 'number' && sz > 0) sizeBytes = sz;
+              } catch {
+                // ignore
+              }
+            }
           }
         }
 
+        // Fast 256-byte header peek if name + MIME didn't identify format (never read whole file here!)
         if (!format) {
+          format = await peekHeaderFormatAsync(effectiveUri);
+        }
+
+        if (!format) {
+          if (effectiveUri !== originalUri) {
+            void FileSystem.deleteAsync(effectiveUri, { idempotent: true }).catch(() => {});
+          }
           unsupported.push(opaque ? 'selected file' : rawName);
           continue;
         }
 
         const filename = opaque
-          ? makeFallbackFilename(uri, format, picked.result.length > 1 ? genericIdx++ : undefined)
+          ? makeFallbackFilename(
+              originalUri,
+              format,
+              picked.result.length > 1 ? genericIdx++ : undefined
+            )
           : rawName;
 
         added.push({
-          uri,
+          uri: effectiveUri,
           filename,
           format,
           source: 'picked',
@@ -1049,20 +1144,44 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
   },
 
   async inspectFile(file, options) {
-    options?.onStage?.('downloading');
+    const isCloudProvider = Boolean(providerLabelFromUri(file.uri));
+    options?.onStage?.(isCloudProvider ? 'downloading' : 'reading');
     const rawBytes = await readUriBytes(file.uri);
+    if (options?.isCancelled?.()) {
+      throw new Error('Import cancelled.');
+    }
+
     options?.onStage?.('extracting');
-    // Yield a full frame so touch events & progress UI paint before synchronous parsing
-    await yieldToUi(24);
+    options?.onProgress?.(5);
+    await yieldToUi(16);
 
     const fileHash = computeContentFingerprint(rawBytes);
     const duplicateWork = await findPersonalWorkByHash(fileHash);
-    await yieldToUi(24);
+    if (options?.isCancelled?.()) {
+      throw new Error('Import cancelled.');
+    }
+    await yieldToUi(16);
 
-    const extraction = extractDocumentFromBytes(rawBytes, file.filename, file.format);
-    await yieldToUi(24);
+    let lastPctSent = 5;
+    const extraction = await extractDocumentFromBytesAsync(
+      rawBytes,
+      file.filename,
+      file.format,
+      {
+        isCancelled: options?.isCancelled,
+        onProgress: (frac) => {
+          const pct = Math.min(95, Math.max(8, Math.round(8 + frac * 87)));
+          if (pct - lastPctSent >= 4 || pct >= 95) {
+            lastPctSent = pct;
+            options?.onProgress?.(pct);
+          }
+        },
+      }
+    );
+    await yieldToUi(16);
 
     const processed = processPersonalDocument(extraction);
+    options?.onProgress?.(100);
 
     // If the source provider gave an opaque URI with a generic placeholder name,
     // upgrade the displayed/saved filename from extracted document metadata.
@@ -1096,23 +1215,36 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     const ext = inspected.file.format;
     const localFilePath = `${PERSONAL_FILES_DIR}${bookId}.${ext}`;
 
-    // Yield before/after synchronous native file write so touch events stay responsive
-    await yieldToUi(16);
-    try {
-      const destFile = new ExpoFile(localFilePath);
-      destFile.write(inspected.rawBytes);
-    } catch {
+    // Fast path: move an already-staged local file via native OS rename (< 2ms),
+    // otherwise write bytes cleanly with UI yields.
+    let savedOriginalFile = false;
+    if (inspected.file.uri.startsWith(PERSONAL_STAGING_DIR)) {
       try {
-        await FileSystem.writeAsStringAsync(
-          localFilePath,
-          bytesToBase64(inspected.rawBytes),
-          { encoding: FileSystem.EncodingType.Base64 }
-        );
+        await FileSystem.moveAsync({ from: inspected.file.uri, to: localFilePath });
+        savedOriginalFile = true;
       } catch {
-        // Non-fatal: SQLite already holds the extracted passages
+        // Fall through to byte write below
       }
     }
-    await yieldToUi(16);
+
+    if (!savedOriginalFile) {
+      await yieldToUi(16);
+      try {
+        const destFile = new ExpoFile(localFilePath);
+        destFile.write(inspected.rawBytes);
+      } catch {
+        try {
+          await FileSystem.writeAsStringAsync(
+            localFilePath,
+            bytesToBase64(inspected.rawBytes),
+            { encoding: FileSystem.EncodingType.Base64 }
+          );
+        } catch {
+          // Non-fatal: SQLite already holds the extracted passages
+        }
+      }
+      await yieldToUi(16);
+    }
 
     const saved = await savePersonalWork({
       bookId,
@@ -1154,13 +1286,19 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             }
           : f
       ),
+      lastImportedWork: {
+        bookId: saved.bookId,
+        title: saved.title,
+        ocrRequired: saved.ocrRequired,
+        timestamp: Date.now(),
+      },
     }));
 
     clearLibraryVectors();
     await get().refreshWorks();
 
-    // Defer on-device embedding until a batch finishes so SQLite transactions and
-    // ONNX inference never collide with active file downloads/parses.
+    // Defer background embedding until a batch finishes so SQLite transactions and
+    // ONNX inference never collide with active file reads/parses.
     if (!options.deferEmbedding) {
       void get().processEmbeddingQueue();
     }
@@ -1169,6 +1307,10 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
   clearBatchBanner() {
     set({ batchSummary: null, batchError: null });
+  },
+
+  dismissLastImported() {
+    set({ lastImportedWork: null });
   },
 
   cancelBatchImport() {
@@ -1207,6 +1349,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     get().pauseEmbeddingQueue();
 
     const totalInitial = queued.length;
+    const firstIsCloud = Boolean(providerLabelFromUri(queued[0].uri));
     set({
       batchImporting: true,
       batchSummary: null,
@@ -1215,7 +1358,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         currentIndex: 1,
         total: totalInitial,
         currentFilename: queued[0].filename,
-        stage: 'downloading',
+        stage: firstIsCloud ? 'downloading' : 'reading',
+        stagePct: 0,
         imported: 0,
         skipped: 0,
         failed: 0,
@@ -1227,6 +1371,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     let failedCount = 0;
     const errorSamples: string[] = [];
     let lastBookId: string | null = null;
+    let lastDuplicateWork: PersonalWorkMetadata | null = null;
     let cancelled = false;
 
     try {
@@ -1252,13 +1397,15 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         const file = remaining[0];
         const processedSoFar = importedCount + skippedDupes + failedCount;
         const total = processedSoFar + remaining.length;
+        const isCloud = Boolean(providerLabelFromUri(file.uri));
 
         set({
           batchProgress: {
             currentIndex: processedSoFar + 1,
             total,
             currentFilename: file.filename,
-            stage: 'downloading',
+            stage: isCloud ? 'downloading' : 'reading',
+            stagePct: 0,
             imported: importedCount,
             skipped: skippedDupes,
             failed: failedCount,
@@ -1268,6 +1415,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
         try {
           const result = await get().inspectFile(file, {
+            isCancelled: () => batchCancelFlag,
             onStage: (stage) => {
               set({
                 batchProgress: {
@@ -1275,22 +1423,41 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                   total,
                   currentFilename: file.filename,
                   stage,
+                  stagePct: stage === 'extracting' ? 5 : undefined,
                   imported: importedCount,
                   skipped: skippedDupes,
                   failed: failedCount,
                 },
               });
             },
+            onProgress: (pct) => {
+              set((s) =>
+                s.batchProgress
+                  ? {
+                      batchProgress: {
+                        ...s.batchProgress,
+                        stage: 'extracting',
+                        stagePct: pct,
+                      },
+                    }
+                  : s
+              );
+            },
           });
 
           if (result.duplicateWork) {
             skippedDupes++;
-          } else if (result.processed.chunks.length === 0) {
+            lastDuplicateWork = result.duplicateWork;
+            if (file.uri.startsWith(PERSONAL_STAGING_DIR)) {
+              void FileSystem.deleteAsync(file.uri, { idempotent: true }).catch(() => {});
+            }
+          } else if (result.processed.chunks.length === 0 && !result.processed.ocrRequired) {
             failedCount++;
+            if (file.uri.startsWith(PERSONAL_STAGING_DIR)) {
+              void FileSystem.deleteAsync(file.uri, { idempotent: true }).catch(() => {});
+            }
             if (errorSamples.length < 2) {
-              errorSamples.push(
-                `${file.filename}: ${result.processed.ocrRequired ? 'scanned image PDF (no text layer)' : 'no readable text found'}`
-              );
+              errorSamples.push(`${file.filename}: no readable text found`);
             }
           } else {
             set({
@@ -1299,6 +1466,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                 total,
                 currentFilename: result.processed.suggestedTitle || file.filename,
                 stage: 'saving',
+                stagePct: 98,
                 imported: importedCount,
                 skipped: skippedDupes,
                 failed: failedCount,
@@ -1323,7 +1491,14 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             lastBookId = saved.bookId;
           }
         } catch (err) {
+          if (batchCancelFlag) {
+            cancelled = true;
+            break;
+          }
           failedCount++;
+          if (file.uri.startsWith(PERSONAL_STAGING_DIR)) {
+            void FileSystem.deleteAsync(file.uri, { idempotent: true }).catch(() => {});
+          }
           const msg = err instanceof Error ? err.message : 'Unknown error';
           if (errorSamples.length < 2) {
             errorSamples.push(`${file.filename}: ${msg}`);
@@ -1349,6 +1524,17 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         } else if (skippedDupes > 0 && failedCount === 0) {
           set({
             batchSummary: `All ${skippedDupes} selected file${skippedDupes === 1 ? ' is' : 's are'} already in your Library.`,
+            ...(lastDuplicateWork
+              ? {
+                  lastImportedWork: {
+                    bookId: lastDuplicateWork.bookId,
+                    title: lastDuplicateWork.title,
+                    ocrRequired: lastDuplicateWork.ocrRequired,
+                    alreadyInLibrary: true,
+                    timestamp: Date.now(),
+                  },
+                }
+              : {}),
           });
         } else {
           set({
@@ -1361,15 +1547,17 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       } else {
         const autoEmbed = await isAutoEmbedEnabled();
         const embedderReady =
-          isEmbeddingReady() || useOfflineEngineStore.getState().groups.embedder.ready;
+          isOpenRouterEnabledForFeature('embeddings', 'books') ||
+          isEmbeddingReady() ||
+          useOfflineEngineStore.getState().groups.embedder.ready;
         const parts = [
-          `Imported ${importedCount} book${importedCount === 1 ? '' : 's'}`,
+          `Loaded ${importedCount} book${importedCount === 1 ? '' : 's'} into Library`,
         ];
         if (skippedDupes > 0) parts.push(`${skippedDupes} already in Library`);
         if (failedCount > 0) parts.push(`${failedCount} failed`);
         if (cancelled) parts.push('stopped early');
         if (autoEmbed && embedderReady) {
-          parts.push('embedding automatically in background');
+          parts.push('embedding separately in background');
         }
         set({
           batchSummary: parts.join(' · ') + '.',
