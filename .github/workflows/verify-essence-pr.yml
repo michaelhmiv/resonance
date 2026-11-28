@@ -96,25 +96,26 @@ jobs:
             };
           }
 
-          const checks = [
+          const strictChecks = [
             ['~deepseek/deepseek-flash-latest', { max_tokens: 900, reasoning: { enabled: false } }],
             ['meta/muse-ember', { max_tokens: 2000, reasoning: { effort: 'low' } }],
-            ['google/gemini-2.5-flash', { max_tokens: 900 }],
           ];
 
-          let primaryOk = false;
-          for (const [mid, extra] of checks) {
+          for (const [mid, extra] of strictChecks) {
             const r = await probeZdr(mid, extra, true);
             console.log(`[ZDR strict=true] ${mid}:`, JSON.stringify(r));
-            if (mid === '~deepseek/deepseek-flash-latest') {
-              primaryOk = r.ok;
+            if (!r.ok) {
+              console.error(`FAIL: ${mid} failed strict ZDR (zdr: true + data_collection: deny) check!`);
+              process.exit(1);
             }
           }
-          if (!primaryOk) {
-            console.error('FAIL: ~deepseek/deepseek-flash-latest failed strict ZDR (zdr: true + data_collection: deny) check!');
+          const visionFallback = await probeZdr('google/gemini-2.5-flash', { max_tokens: 400 }, false);
+          console.log('[data_collection: deny] google/gemini-2.5-flash:', JSON.stringify(visionFallback));
+          if (!visionFallback.ok) {
+            console.error('FAIL: google/gemini-2.5-flash failed data_collection: deny check!');
             process.exit(1);
           }
-          console.log('PASS: ~deepseek/deepseek-flash-latest verified on strict OpenRouter ZDR endpoint.');
+          console.log('PASS: DeepSeek Flash Latest & Muse Ember verified on strict OpenRouter ZDR; Gemini Vision/OCR verified on data_collection: deny.');
           NODE
       - name: Live HF AutoTokenizer vs Pure-TS ByteLevel BPE Parity Test (Voyage-4-Nano & Qwen3-Reranker)
         if: ${{ github.event_name == 'workflow_dispatch' }}

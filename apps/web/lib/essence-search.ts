@@ -83,7 +83,8 @@ function parseLooseJson(raw: string): Record<string, unknown> {
 
 async function callOpenRouterJson(
   apiKey: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  strictZdr = true
 ): Promise<Record<string, unknown> | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -98,7 +99,9 @@ async function callOpenRouterJson(
       },
       body: JSON.stringify({
         ...body,
-        provider: { data_collection: 'deny', zdr: true },
+        provider: strictZdr
+          ? { data_collection: 'deny', zdr: true }
+          : { data_collection: 'deny' },
       }),
       signal: controller.signal,
     });
@@ -158,7 +161,7 @@ export async function recallCanonicalEchoesServer(
       { role: 'system', content: systemPrompt },
       { role: 'user', content: `Journal entry:\n"""${trimmed.slice(0, 2000)}"""` },
     ],
-  });
+  }, true);
   if (!parsed) return null;
 
   const bibleRefs: string[] = [];
@@ -205,7 +208,7 @@ export async function distillQueryEssenceServer(
       { role: 'system', content: ESSENCE_SYSTEM },
       { role: 'user', content: trimmed.slice(0, 2000) },
     ],
-  });
+  }, false);
   if (!parsed) return null;
   const essence = typeof parsed.essence === 'string' ? parsed.essence.trim() : '';
   const themes = typeof parsed.themes === 'string' ? parsed.themes.trim() : '';
@@ -243,7 +246,7 @@ export async function selectEchoesViaLibrarianServer(
         content: `JOURNAL ENTRY:\n${journalText.trim().slice(0, 1800)}\n\nCANDIDATE PASSAGES:\n${lines.join('\n')}`,
       },
     ],
-  });
+  }, true);
   if (!parsed) return null;
   const rawIds = Array.isArray(parsed.selected_ids)
     ? parsed.selected_ids

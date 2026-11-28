@@ -308,7 +308,7 @@ export const RECOMMENDED_CANONICAL_MODELS: readonly OpenRouterModelCatalogEntry[
   {
     id: '~deepseek/deepseek-flash-latest',
     name: 'DeepSeek Flash Latest',
-    description: '86% conceptual echo recall · 1.7s · ~$0.0002/entry · Strict ZDR endpoints only',
+    description: '86% conceptual echo recall · 1.7s · ~$0.0002/entry · Verified Strict ZDR',
     contextLength: 1048576,
     promptPricePerMillion: 0.036,
     completionPricePerMillion: 0.5,
@@ -316,12 +316,12 @@ export const RECOMMENDED_CANONICAL_MODELS: readonly OpenRouterModelCatalogEntry[
     supportsVideoInput: false,
     supportsAudioInput: false,
     recommended: true,
-    badge: 'Default · Best Value',
+    badge: 'Default · Strict ZDR',
   },
   {
     id: 'meta/muse-ember',
     name: 'Meta Muse Ember',
-    description: '82% conceptual echo recall · US Meta/Vertex ZDR routing · ~$0.0005/entry',
+    description: '82% conceptual echo recall · Google Vertex Strict ZDR · ~$0.0005/entry',
     contextLength: 1048576,
     promptPricePerMillion: 0.1,
     completionPricePerMillion: 0.5,
@@ -329,20 +329,7 @@ export const RECOMMENDED_CANONICAL_MODELS: readonly OpenRouterModelCatalogEntry[
     supportsVideoInput: true,
     supportsAudioInput: true,
     recommended: true,
-    badge: 'US / Vertex ZDR',
-  },
-  {
-    id: 'google/gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    description: '76% conceptual echo recall · Fast Google Vertex ZDR routing · ~$0.0011/entry',
-    contextLength: 1048576,
-    promptPricePerMillion: 0.3,
-    completionPricePerMillion: 2.5,
-    supportsImageInput: true,
-    supportsVideoInput: true,
-    supportsAudioInput: true,
-    recommended: true,
-    badge: 'Google Vertex',
+    badge: 'Vertex · Strict ZDR',
   },
 ];
 
@@ -383,12 +370,10 @@ function buildHeaders(apiKey: string, contentType = 'application/json'): Record<
 }
 
 function getProviderRouting(
-  path: string
+  strictZdr = false
 ): { data_collection: 'deny'; zdr?: true } | undefined {
   if (!useOpenRouterStore.getState().zeroDataRetention) return undefined;
-  // On chat completions (private journal text, OCR, vision), enforce BOTH
-  // no-training (`data_collection: 'deny'`) AND strict Zero Data Retention (`zdr: true`).
-  if (path === '/chat/completions') {
+  if (strictZdr) {
     return { data_collection: 'deny', zdr: true };
   }
   return { data_collection: 'deny' };
@@ -405,6 +390,8 @@ async function openRouterFetch<T>(
     body?: Record<string, unknown>;
     apiKeyOverride?: string;
     maxRetries?: number;
+    /** Enforce strict `provider.zdr = true` in addition to `data_collection: 'deny'`. */
+    strictZdr?: boolean;
   } = {}
 ): Promise<T> {
   const apiKey = options.apiKeyOverride ?? useOpenRouterStore.getState().apiKey;
@@ -418,7 +405,7 @@ async function openRouterFetch<T>(
 
   const method = options.method ?? 'POST';
   const maxRetries = options.maxRetries ?? 2;
-  const routing = getProviderRouting(path);
+  const routing = getProviderRouting(Boolean(options.strictZdr));
   const payload =
     options.body && method === 'POST'
       ? {
@@ -1311,7 +1298,7 @@ export async function selectEchoesViaOpenRouterLibrarian(
   const res = await openRouterFetch<{
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-  }>('/chat/completions', { method: 'POST', body, maxRetries: 1 });
+  }>('/chat/completions', { method: 'POST', body, maxRetries: 1, strictZdr: true });
 
   await logUsage('librarian', modelId, res.usage);
   const content = res.choices?.[0]?.message?.content ?? '';
@@ -1439,7 +1426,7 @@ export async function recallCanonicalEchoesViaOpenRouter(
   const res = await openRouterFetch<{
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-  }>('/chat/completions', { method: 'POST', body, maxRetries: 1 });
+  }>('/chat/completions', { method: 'POST', body, maxRetries: 1, strictZdr: true });
 
   await logUsage('canonical_recall', modelId, res.usage);
   const content = res.choices?.[0]?.message?.content ?? '';
