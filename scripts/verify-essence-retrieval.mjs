@@ -28,12 +28,13 @@ const ROOT = path.resolve(__dirname, '..');
 const tmpBuildDir = '/tmp/resonance-core-verify';
 fs.rmSync(tmpBuildDir, { recursive: true, force: true });
 execSync(
-  `npx tsc --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --outDir ${tmpBuildDir} packages/core/src/bpe-tokenizer.ts packages/core/src/embedding.ts packages/core/src/types.ts`,
+  `npx tsc --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --outDir ${tmpBuildDir} packages/core/src/bpe-tokenizer.ts packages/core/src/embedding.ts packages/core/src/bible-canon.ts packages/core/src/types.ts`,
   { cwd: ROOT, stdio: 'pipe' }
 );
 
 const bpeMod = await import(`file://${tmpBuildDir}/bpe-tokenizer.js`);
 const embMod = await import(`file://${tmpBuildDir}/embedding.js`);
+const canonMod = await import(`file://${tmpBuildDir}/bible-canon.js`);
 
 let passed = 0;
 function test(name, fn) {
@@ -161,5 +162,82 @@ if (paritySpecPath && fs.existsSync(paritySpecPath)) {
   assert.ok(exact / spec.cases.length >= 0.96, `Expected >=96% exact HF BPE parity, got ${exact}/${spec.cases.length}`);
   passed++;
 }
+
+test('parseScriptureReference handles ranges, abbreviations, single-chapter books, and rejects garbage', () => {
+  assert.deepEqual(canonMod.parseScriptureReference('Psalms 42:1-5'), {
+    bookName: 'Psalms',
+    chapter: 42,
+    verseStart: 1,
+    verseEnd: 5,
+  });
+  assert.deepEqual(canonMod.parseScriptureReference('Psalm 127:2 (WEB)'), {
+    bookName: 'Psalms',
+    chapter: 127,
+    verseStart: 2,
+    verseEnd: 2,
+  });
+  assert.deepEqual(canonMod.parseScriptureReference('1 Kings 19:4–12'), {
+    bookName: '1 Kings',
+    chapter: 19,
+    verseStart: 4,
+    verseEnd: 12,
+  });
+  assert.deepEqual(canonMod.parseScriptureReference('1 Cor. 13:4-7'), {
+    bookName: '1 Corinthians',
+    chapter: 13,
+    verseStart: 4,
+    verseEnd: 7,
+  });
+  assert.deepEqual(canonMod.parseScriptureReference('Song of Songs 2:8-14'), {
+    bookName: 'Song of Solomon',
+    chapter: 2,
+    verseStart: 8,
+    verseEnd: 14,
+  });
+  assert.deepEqual(canonMod.parseScriptureReference('Jude 22'), {
+    bookName: 'Jude',
+    chapter: 1,
+    verseStart: 22,
+    verseEnd: 22,
+  });
+  assert.deepEqual(canonMod.parseScriptureReference('Psalm 23'), {
+    bookName: 'Psalms',
+    chapter: 23,
+    verseStart: null,
+    verseEnd: null,
+  });
+  assert.equal(canonMod.parseScriptureReference('Augustine Confessions 9:12'), null);
+  assert.equal(canonMod.parseScriptureReference(''), null);
+});
+
+test('Canonical Recall defaults to ~deepseek/deepseek-flash-latest with fast non-thinking tuning', () => {
+  assert.equal(embMod.DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL, '~deepseek/deepseek-flash-latest');
+  assert.equal(embMod.DEFAULT_OPENROUTER_LIBRARIAN_MODEL, '~deepseek/deepseek-flash-latest');
+  const dsTuning = embMod.getCanonicalModelRequestTuning('~deepseek/deepseek-flash-latest');
+  assert.deepEqual(dsTuning.reasoning, { enabled: false });
+  assert.ok(dsTuning.maxTokens >= 600);
+  const emberTuning = embMod.getCanonicalModelRequestTuning('meta/muse-ember');
+  assert.deepEqual(emberTuning.reasoning, { effort: 'low' });
+  assert.ok(emberTuning.maxTokens >= 1500);
+});
+
+test('Mobile and Web OpenRouter chat clients enforce strict ZDR (data_collection: deny + zdr: true)', () => {
+  const mobileClient = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/openrouter/openrouterClient.ts'),
+    'utf8'
+  );
+  const webClient = fs.readFileSync(
+    path.join(ROOT, 'apps/web/lib/essence-search.ts'),
+    'utf8'
+  );
+  assert.ok(
+    mobileClient.includes("data_collection: 'deny', zdr: true"),
+    'Mobile OpenRouter client must enforce both data_collection: deny and zdr: true on chat completions'
+  );
+  assert.ok(
+    webClient.includes("data_collection: 'deny', zdr: true"),
+    'Web essence-search client must enforce both data_collection: deny and zdr: true'
+  );
+});
 
 console.log(`\nAll ${passed} checks passed.\n`);

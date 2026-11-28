@@ -25,8 +25,10 @@ import {
   extractBibleBookKey,
   isVoyage4SharedSpace,
   parseRvec,
+  parseScriptureReference,
   perLibraryZScoreFuse,
   quantizeVectorInt8,
+  resolveBibleBookName,
   splitJournalQueryFacets,
   type FusionCandidate,
   type ResonanceCard,
@@ -51,7 +53,10 @@ import {
 } from '../openrouter/openrouterStore';
 import {
   distillQueryEssenceViaOpenRouter,
+  recallCanonicalEchoesViaOpenRouter,
   selectEchoesViaOpenRouterLibrarian,
+  type CanonicalWitnessTarget,
+  type InstalledCanonicalWork,
 } from '../openrouter/openrouterClient';
 
 export type { ResonanceCard, ResonanceResult };
@@ -71,6 +76,11 @@ interface PackedVectorMatrix {
     source: string;
     text: string;
     translation: string | null;
+    chapter: number | null;
+    verseStart: number | null;
+    verseEnd: number | null;
+    title: string | null;
+    author: string | null;
   }>;
 }
 
@@ -95,6 +105,7 @@ function packSqlPassageRows(
     text: string;
     chapter: number | null;
     verse_start: number | null;
+    verse_end?: number | null;
     translation: string | null;
     division: string | null;
     title: string | null;
@@ -137,6 +148,11 @@ function packSqlPassageRows(
       source,
       text: r.text,
       translation: library === 'scripture' ? r.translation : null,
+      chapter: r.chapter ?? null,
+      verseStart: r.verse_start ?? null,
+      verseEnd: r.verse_end ?? r.verse_start ?? null,
+      title: r.title ?? null,
+      author: r.author ?? null,
     });
   }
 
@@ -185,12 +201,13 @@ export async function loadLibraryVectors(): Promise<void> {
             book_id: string;
             chapter: number | null;
             verse_start: number | null;
+            verse_end: number | null;
             text: string;
             translation: string | null;
             title: string | null;
             author: string | null;
           }>(
-            `SELECT p.id, p.book_id, p.chapter, p.verse_start, p.text, p.translation,
+            `SELECT p.id, p.book_id, p.chapter, p.verse_start, p.verse_end, p.text, p.translation,
                     b.title, b.author
              FROM passages p
              LEFT JOIN books b ON b.id = p.book_id
@@ -214,6 +231,11 @@ export async function loadLibraryVectors(): Promise<void> {
                 source: formatPassageSource(r),
                 text: r.text,
                 translation: r.translation,
+                chapter: r.chapter ?? null,
+                verseStart: r.verse_start ?? null,
+                verseEnd: r.verse_end ?? r.verse_start ?? null,
+                title: r.title ?? null,
+                author: r.author ?? null,
               })),
             });
           }
@@ -237,12 +259,13 @@ export async function loadLibraryVectors(): Promise<void> {
             book_id: string;
             chapter: number | null;
             verse_start: number | null;
+            verse_end: number | null;
             text: string;
             translation: string | null;
             title: string | null;
             author: string | null;
           }>(
-            `SELECT p.id, p.book_id, p.chapter, p.verse_start, p.text, p.translation,
+            `SELECT p.id, p.book_id, p.chapter, p.verse_start, p.verse_end, p.text, p.translation,
                     b.title, b.author
              FROM passages p
              JOIN books b ON b.id = p.book_id
@@ -266,6 +289,11 @@ export async function loadLibraryVectors(): Promise<void> {
                 source: formatPassageSource(r),
                 text: r.text,
                 translation: null,
+                chapter: r.chapter ?? null,
+                verseStart: r.verse_start ?? null,
+                verseEnd: r.verse_end ?? r.verse_start ?? null,
+                title: r.title ?? work.title ?? null,
+                author: r.author ?? work.author ?? null,
               })),
             });
           }
@@ -286,13 +314,14 @@ export async function loadLibraryVectors(): Promise<void> {
         text: string;
         chapter: number | null;
         verse_start: number | null;
+        verse_end: number | null;
         translation: string | null;
         division: string | null;
         title: string | null;
         author: string | null;
       }>(
         `SELECT pv.passage_id, pv.book_id, pv.dim, pv.scale, pv.vector_int8,
-                p.text, p.chapter, p.verse_start, p.translation, p.division,
+                p.text, p.chapter, p.verse_start, p.verse_end, p.translation, p.division,
                 b.title, b.author
          FROM passage_vectors pv
          JOIN passages p ON p.id = pv.passage_id
@@ -318,6 +347,7 @@ export async function loadLibraryVectors(): Promise<void> {
         text: string;
         chapter: number | null;
         verse_start: number | null;
+        verse_end: number | null;
         translation: string | null;
         division: string | null;
         title: string | null;
@@ -326,7 +356,7 @@ export async function loadLibraryVectors(): Promise<void> {
         include_in_resonance: number | null;
       }>(
         `SELECT pv.passage_id, pv.book_id, pv.dim, pv.scale, pv.vector_int8,
-                p.text, p.chapter, p.verse_start, p.translation, p.division,
+                p.text, p.chapter, p.verse_start, p.verse_end, p.translation, p.division,
                 b.title, b.author,
                 CASE WHEN pb.book_id IS NOT NULL THEN 1 ELSE 0 END AS is_personal,
                 pb.include_in_resonance
@@ -727,15 +757,548 @@ function buildCardsFromLibrarianSelection(
   return { scripture, voices };
 }
 
+// ── Direct Canonical Recall — Deterministic Local SQLite / Matrix Resolvers ─
+
+function getInstalledCanonicalWorks(
+  matrices: PackedVectorMatrix[]
+): InstalledCanonicalWork[] {
+  const byWork = new Map<string, InstalledCanonicalWork>();
+  for (const mat of matrices) {
+    if (mat.library !== 'witness' || mat.count === 0) continue;
+    for (let i = 0; i < mat.count; i++) {
+      const m = mat.meta[i];
+      if (!m.workId || byWork.has(m.workId)) continue;
+      byWork.set(m.workId, {
+        workId: m.workId,
+        author: m.author ?? '',
+        title: m.title ?? m.workId,
+      });
+    }
+  }
+  return Array.from(byWork.values());
+}
+
+async function resolveCanonicalBibleRefs(
+  refs: string[],
+  matrices: PackedVectorMatrix[],
+  queryVec: Float32Array | null,
+  options?: {
+    maxCards?: number;
+    excludePassageId?: number | null;
+    excludeBookId?: string | null;
+    highlightedRefs?: Set<string>;
+    recentBooks?: Map<string, number>;
+  }
+): Promise<ResonanceCard[]> {
+  if (refs.length === 0) return [];
+  const maxCards = options?.maxCards ?? 3;
+  const scriptureMats = matrices.filter((m) => m.library === 'scripture' && m.count > 0);
+  const cards: ResonanceCard[] = [];
+  const seenBooks = new Set<string>();
+  const seenPassageIds = new Set<number>();
+
+  // Pre-group in-memory Scripture matrix rows by `canonicalBook::chapter`
+  const byBookChap = new Map<
+    string,
+    Array<{ mat: PackedVectorMatrix; idx: number }>
+  >();
+  for (const mat of scriptureMats) {
+    for (let i = 0; i < mat.count; i++) {
+      const m = mat.meta[i];
+      if (m.chapter == null) continue;
+      const canon = resolveBibleBookName(m.bookId) ?? resolveBibleBookName(extractBibleBookKey(m.source));
+      if (!canon) continue;
+      const key = `${canon}::${m.chapter}`;
+      let list = byBookChap.get(key);
+      if (!list) {
+        list = [];
+        byBookChap.set(key, list);
+      }
+      list.push({ mat, idx: i });
+    }
+  }
+
+  for (let rank = 0; rank < refs.length; rank++) {
+    if (cards.length >= maxCards) break;
+    const parsed = parseScriptureReference(refs[rank]);
+    if (!parsed) continue;
+
+    const bookKey = parsed.bookName.toLowerCase();
+    if (seenBooks.has(bookKey)) continue;
+
+    const key = `${parsed.bookName}::${parsed.chapter}`;
+    const cands = byBookChap.get(key);
+
+    let bestCard: ResonanceCard | null = null;
+
+    if (cands && cands.length > 0) {
+      let maxChapterVerse = 0;
+      for (const { mat, idx } of cands) {
+        const m = mat.meta[idx];
+        const ve = m.verseEnd ?? m.verseStart ?? 0;
+        if (ve > maxChapterVerse) maxChapterVerse = ve;
+      }
+      // Drop hallucinated verse numbers beyond the chapter's real end
+      if (parsed.verseStart !== null && maxChapterVerse > 0 && parsed.verseStart > maxChapterVerse) {
+        continue;
+      }
+
+      let bestOverlap = -1;
+      let bestSim = -999;
+      let bestPick: { mat: PackedVectorMatrix; idx: number } | null = null;
+
+      for (const item of cands) {
+        const m = item.mat.meta[item.idx];
+        if (options?.excludePassageId != null && m.passageId === options.excludePassageId) {
+          continue;
+        }
+        if (seenPassageIds.has(m.passageId)) continue;
+
+        let overlap = 0;
+        if (parsed.verseStart !== null) {
+          const reqStart = parsed.verseStart;
+          const reqEnd = parsed.verseEnd ?? parsed.verseStart;
+          const cStart = m.verseStart ?? 1;
+          const cEnd = m.verseEnd ?? cStart;
+          overlap = Math.max(0, Math.min(reqEnd, cEnd) - Math.max(reqStart, cStart) + 1);
+        }
+
+        let sim = 0;
+        if (queryVec && queryVec.length === item.mat.dim) {
+          sim = dotProductFloat32Int8(
+            queryVec,
+            item.mat.vectors,
+            item.idx * item.mat.dim,
+            item.mat.scales[item.idx],
+            item.mat.dim
+          );
+        }
+
+        if (overlap > bestOverlap || (overlap === bestOverlap && sim > bestSim)) {
+          bestOverlap = overlap;
+          bestSim = sim;
+          bestPick = item;
+        }
+      }
+
+      if (bestPick) {
+        const m = bestPick.mat.meta[bestPick.idx];
+        let provenance: string | null = null;
+        if (options?.highlightedRefs && options.highlightedRefs.size > 0) {
+          const sourceBase = m.source.replace(/\s*\([A-Z]+\)\s*$/, '');
+          if (
+            options.highlightedRefs.has(normAnchor(String(m.passageId))) ||
+            options.highlightedRefs.has(normAnchor(sourceBase))
+          ) {
+            provenance = 'A passage you highlighted';
+          }
+        }
+        if (!provenance && options?.recentBooks && options.recentBooks.size > 0) {
+          const recBoost =
+            options.recentBooks.get(m.bookId.toLowerCase()) ??
+            options.recentBooks.get(bookKey) ??
+            0;
+          if (recBoost > 0) provenance = 'From your recent reading';
+        }
+        const rankScore = Math.min(0.96, Math.max(bestSim, 0.90 - rank * 0.05));
+        bestCard = {
+          passageId: m.passageId,
+          bookId: m.bookId,
+          text: m.text,
+          source: m.source,
+          translation: m.translation,
+          similarity: rankScore,
+          kind: 'scripture',
+          provenance,
+        };
+      }
+    } else {
+      // Fallback: deterministic SQLite lookup even when `.rvec` Bible vectors aren't loaded yet
+      const db = getDatabase();
+      if (db) {
+        try {
+          const slug = parsed.bookName.replace(/\s+/g, '_');
+          const rows = await db.getAllAsync<{
+            id: number;
+            book_id: string;
+            chapter: number | null;
+            verse_start: number | null;
+            verse_end: number | null;
+            text: string;
+            translation: string | null;
+          }>(
+            `SELECT id, book_id, chapter, verse_start, verse_end, text, translation
+             FROM passages
+             WHERE translation = 'WEB'
+               AND chapter = ?
+               AND (book_id = ? OR book_id = ? OR book_id = ?)
+             ORDER BY verse_start ASC;`,
+            [parsed.chapter, `WEB_${slug}`, `web_${slug}`, parsed.bookName]
+          );
+          if (rows.length > 0) {
+            const maxV = rows.reduce((acc, r) => Math.max(acc, r.verse_end ?? r.verse_start ?? 0), 0);
+            if (parsed.verseStart !== null && maxV > 0 && parsed.verseStart > maxV) {
+              continue;
+            }
+            let chosen = rows[0];
+            if (parsed.verseStart !== null) {
+              const reqStart = parsed.verseStart;
+              const reqEnd = parsed.verseEnd ?? parsed.verseStart;
+              let bestOv = -1;
+              for (const r of rows) {
+                if (options?.excludePassageId != null && r.id === options.excludePassageId) continue;
+                const cStart = r.verse_start ?? 1;
+                const cEnd = r.verse_end ?? cStart;
+                const ov = Math.max(0, Math.min(reqEnd, cEnd) - Math.max(reqStart, cStart) + 1);
+                if (ov > bestOv) {
+                  bestOv = ov;
+                  chosen = r;
+                }
+              }
+            }
+            if (
+              chosen &&
+              (options?.excludePassageId == null || chosen.id !== options.excludePassageId) &&
+              !seenPassageIds.has(chosen.id)
+            ) {
+              bestCard = {
+                passageId: chosen.id,
+                bookId: chosen.book_id,
+                text: chosen.text,
+                source: formatPassageSource({
+                  book_id: chosen.book_id,
+                  chapter: chosen.chapter,
+                  verse_start: chosen.verse_start,
+                  translation: chosen.translation,
+                  title: null,
+                  author: null,
+                }),
+                translation: chosen.translation,
+                similarity: Math.min(0.95, 0.89 - rank * 0.05),
+                kind: 'scripture',
+                provenance: null,
+              };
+            }
+          }
+        } catch {
+          // Non-fatal SQLite fallback error
+        }
+      }
+    }
+
+    if (bestCard) {
+      seenBooks.add(bookKey);
+      seenPassageIds.add(bestCard.passageId);
+      cards.push(bestCard);
+    }
+  }
+
+  return cards;
+}
+
+async function resolveCanonicalWitnessTargets(
+  targets: CanonicalWitnessTarget[],
+  matrices: PackedVectorMatrix[],
+  fallbackQueryVec: Float32Array | null,
+  options?: {
+    maxCards?: number;
+    excludePassageId?: number | null;
+    highlightedRefs?: Set<string>;
+    recentBooks?: Map<string, number>;
+  }
+): Promise<ResonanceCard[]> {
+  if (targets.length === 0) return [];
+  const maxCards = options?.maxCards ?? 3;
+  const witnessMats = matrices.filter((m) => m.library === 'witness' && m.count > 0);
+  if (witnessMats.length === 0) return [];
+
+  // Single batch-embed for all targeted theme queries
+  const themeQueries = targets.map((t) => t.themeQuery);
+  let targetVecs: Array<Float32Array | null> = [];
+  try {
+    targetVecs = await embedQueriesBatch(themeQueries, 'journal');
+  } catch {
+    targetVecs = targets.map(() => fallbackQueryVec);
+  }
+
+  const cards: ResonanceCard[] = [];
+  const seenPassageIds = new Set<number>();
+
+  for (let i = 0; i < targets.length; i++) {
+    if (cards.length >= maxCards) break;
+    const t = targets[i];
+    const qv = targetVecs[i] ?? fallbackQueryVec;
+    if (!qv) continue;
+
+    let bestSim = -999;
+    let bestMeta: PackedVectorMatrix['meta'][number] | null = null;
+
+    for (const mat of witnessMats) {
+      if (mat.dim !== qv.length) continue;
+      for (let row = 0; row < mat.count; row++) {
+        const m = mat.meta[row];
+        if (m.workId !== t.workId) continue;
+        if (options?.excludePassageId != null && m.passageId === options.excludePassageId) {
+          continue;
+        }
+        if (seenPassageIds.has(m.passageId)) continue;
+
+        const sim = dotProductFloat32Int8(qv, mat.vectors, row * mat.dim, mat.scales[row], mat.dim);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestMeta = m;
+        }
+      }
+    }
+
+    if (bestMeta && bestSim >= MIN_SIMILARITY) {
+      seenPassageIds.add(bestMeta.passageId);
+      let provenance: string | null = null;
+      if (options?.highlightedRefs && options.highlightedRefs.size > 0) {
+        if (
+          options.highlightedRefs.has(normAnchor(String(bestMeta.passageId))) ||
+          options.highlightedRefs.has(normAnchor(bestMeta.source))
+        ) {
+          provenance = 'A passage you highlighted';
+        }
+      }
+      if (!provenance && options?.recentBooks && options.recentBooks.size > 0) {
+        const recBoost = options.recentBooks.get(bestMeta.bookId.toLowerCase()) ?? 0;
+        if (recBoost > 0) provenance = 'From your recent reading';
+      }
+
+      cards.push({
+        passageId: bestMeta.passageId,
+        bookId: bestMeta.bookId,
+        text: bestMeta.text,
+        source: bestMeta.source,
+        translation: null,
+        similarity: Math.min(0.95, Math.max(bestSim, 0.86 - i * 0.05)),
+        kind: 'voice',
+        provenance,
+      });
+    }
+  }
+
+  return cards;
+}
+
 export async function findResonance(
   journalText: string
 ): Promise<ResonanceResult | null> {
   const trimmed = journalText.trim();
   if (trimmed.length < MIN_TEXT_LENGTH) return null;
-  if (!(await ensureEmbeddingReady('journal'))) return null;
 
-  // Stage 0: Prepare query facets (100% local) + optional hidden Cloud Essence lenses
+  const canonicalRecallEnabled = isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
+  const embeddingReady = await ensureEmbeddingReady('journal');
+  if (!embeddingReady && !canonicalRecallEnabled) return null;
+
+  if (loadedMatrices === null) {
+    await loadLibraryVectors();
+  }
+  const matrices = loadedMatrices ?? [];
   const localFacets = splitJournalQueryFacets(trimmed, 4);
+
+  // ── Parallel 2-Track Direct Canonical Recall (BYOK Cloud, Strict ZDR) ────
+  // Track A: 1 fast ZDR call (~1.7s, ~$0.00022) returning verified Scripture +
+  //          targeted installed Church works (proven 43/50 AnyEcho@5 vs 14/50).
+  // Track B: Parallel local/BYOK vector search for Past-Self, Highlights,
+  //          Personal Library books, and graceful backfill if fewer works installed.
+  if (canonicalRecallEnabled) {
+    try {
+      const installedWorks = getInstalledCanonicalWorks(matrices);
+      const [recallRes, facetVecs, hlBundle, recentBooks] = await Promise.all([
+        recallCanonicalEchoesViaOpenRouter(trimmed, installedWorks, {
+          contextKind: 'journal',
+        }).catch((err) => {
+          console.warn('[resonanceService] Direct Canonical Recall fallback:', err);
+          return null;
+        }),
+        embeddingReady
+          ? embedQueriesBatch(localFacets, 'journal').catch(() => [] as Array<Float32Array | null>)
+          : Promise.resolve([] as Array<Float32Array | null>),
+        loadHighlightVectors(),
+        loadRecentBookBoostMap(),
+      ]);
+
+      const queryVec = facetVecs[0] ?? null;
+      const subFacetVecs: Float32Array[] = [];
+      if (queryVec) {
+        for (let i = 1; i < facetVecs.length; i++) {
+          const v = facetVecs[i];
+          if (v && v.length === queryVec.length) subFacetVecs.push(v);
+        }
+      }
+
+      if (recallRes && (recallRes.bibleRefs.length > 0 || recallRes.witnessTargets.length > 0)) {
+        const [canonicalScripture, canonicalWitnesses, pastEntries] = await Promise.all([
+          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, queryVec, {
+            maxCards: MAX_PER_CATEGORY,
+            highlightedRefs: hlBundle.highlightedRefs,
+            recentBooks,
+          }),
+          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, queryVec, {
+            maxCards: MAX_PER_CATEGORY,
+            highlightedRefs: hlBundle.highlightedRefs,
+            recentBooks,
+          }),
+          queryVec
+            ? findResonantPastEntries(queryVec, null, subFacetVecs)
+            : Promise.resolve([]),
+        ]);
+
+        const highlightEchoes = queryVec
+          ? searchHighlightMatrix(queryVec, hlBundle.matrix, null, 2, subFacetVecs)
+          : [];
+
+        if (canonicalScripture.length > 0 || canonicalWitnesses.length > 0) {
+          const scripture = [...canonicalScripture];
+          const voices = [...canonicalWitnesses];
+
+          // Score Personal Library books (and backfill Scripture/Witness if needed) using Track B vectors
+          if (queryVec) {
+            const personalHits: RawHit[] = [];
+            const fallbackScriptureHits: RawHit[] = [];
+            const fallbackWitnessHits: RawHit[] = [];
+            const needScriptureBackfill = scripture.length < MAX_PER_CATEGORY;
+            const needWitnessBackfill = voices.length < MAX_PER_CATEGORY;
+
+            for (const mat of matrices) {
+              if (mat.dim !== queryVec.length) continue;
+              if (
+                mat.library === 'scripture' && !needScriptureBackfill
+              ) continue;
+              if (
+                mat.library === 'witness' && !needWitnessBackfill
+              ) continue;
+
+              for (let i = 0; i < mat.count; i++) {
+                const offset = i * mat.dim;
+                const scale = mat.scales[i];
+                const fullSim = dotProductFloat32Int8(queryVec, mat.vectors, offset, scale, mat.dim);
+                let sim = fullSim;
+                if (subFacetVecs.length > 0) {
+                  let maxSub = fullSim;
+                  for (let f = 0; f < subFacetVecs.length; f++) {
+                    const s = dotProductFloat32Int8(subFacetVecs[f], mat.vectors, offset, scale, mat.dim);
+                    if (s > maxSub) maxSub = s;
+                  }
+                  sim = 0.65 * fullSim + 0.35 * maxSub;
+                }
+                if (sim < MIN_SIMILARITY) continue;
+                const m = mat.meta[i];
+                const hit: RawHit = {
+                  library: mat.library,
+                  passageId: m.passageId,
+                  bookId: m.bookId,
+                  workId: m.workId,
+                  source: m.source,
+                  text: m.text,
+                  translation: m.translation,
+                  denseScore: sim,
+                };
+                if (mat.library === 'personal') personalHits.push(hit);
+                else if (mat.library === 'scripture') fallbackScriptureHits.push(hit);
+                else fallbackWitnessHits.push(hit);
+              }
+            }
+
+            // Weave up to 1 strong Personal Library echo into voices so uploaded user books always shine
+            personalHits.sort((a, b) => b.denseScore - a.denseScore);
+            const seenIds = new Set<number>([
+              ...scripture.map((c) => c.passageId),
+              ...voices.map((c) => c.passageId),
+            ]);
+            const topPersonal = personalHits.find(
+              (h) => h.denseScore >= 0.42 && !seenIds.has(h.passageId)
+            );
+            if (topPersonal) {
+              const pCard: ResonanceCard = {
+                passageId: topPersonal.passageId,
+                bookId: topPersonal.bookId,
+                text: topPersonal.text,
+                source: topPersonal.source,
+                translation: null,
+                similarity: topPersonal.denseScore,
+                kind: 'voice',
+                provenance: 'From your personal library',
+              };
+              if (voices.length < MAX_PER_CATEGORY) {
+                voices.push(pCard);
+              } else {
+                voices[voices.length - 1] = pCard;
+              }
+              seenIds.add(topPersonal.passageId);
+            }
+
+            // Backfill remaining Scripture slots (max 1 per Bible book)
+            if (scripture.length < MAX_PER_CATEGORY && fallbackScriptureHits.length > 0) {
+              fallbackScriptureHits.sort((a, b) => b.denseScore - a.denseScore);
+              const usedBooks = new Set<string>(
+                scripture
+                  .map((c) => extractBibleBookKey(c.source))
+                  .filter((b): b is string => Boolean(b))
+              );
+              for (const h of fallbackScriptureHits) {
+                if (scripture.length >= MAX_PER_CATEGORY) break;
+                if (seenIds.has(h.passageId)) continue;
+                const bKey = extractBibleBookKey(h.source);
+                if (bKey && usedBooks.has(bKey)) continue;
+                if (bKey) usedBooks.add(bKey);
+                seenIds.add(h.passageId);
+                scripture.push({
+                  passageId: h.passageId,
+                  bookId: h.bookId,
+                  text: h.text,
+                  source: h.source,
+                  translation: h.translation,
+                  similarity: h.denseScore,
+                  kind: 'scripture',
+                });
+              }
+            }
+
+            // Backfill remaining Voice slots from installed Church + Personal works
+            if (voices.length < MAX_PER_CATEGORY) {
+              const combinedVoices = [...fallbackWitnessHits, ...personalHits].sort(
+                (a, b) => b.denseScore - a.denseScore
+              );
+              const workCounts = new Map<string, number>();
+              for (const v of voices) {
+                workCounts.set(v.bookId, (workCounts.get(v.bookId) ?? 0) + 1);
+              }
+              for (const h of combinedVoices) {
+                if (voices.length >= MAX_PER_CATEGORY) break;
+                if (seenIds.has(h.passageId)) continue;
+                const wCount = workCounts.get(h.workId) ?? 0;
+                if (wCount >= OFFLINE_ENGINE_MANIFEST.perWorkCap) continue;
+                workCounts.set(h.workId, wCount + 1);
+                seenIds.add(h.passageId);
+                voices.push({
+                  passageId: h.passageId,
+                  bookId: h.bookId,
+                  text: h.text,
+                  source: h.source,
+                  translation: null,
+                  similarity: h.denseScore,
+                  kind: 'voice',
+                  provenance: h.library === 'personal' ? 'From your personal library' : null,
+                });
+              }
+            }
+          }
+
+          return { scripture, voices, pastEntries, highlights: highlightEchoes };
+        }
+      }
+    } catch (err) {
+      console.warn('[resonanceService] Canonical Recall track fallback to vector pipeline:', err);
+    }
+  }
+
+  if (!embeddingReady) return null;
+
+  // Stage 0 (Fallback / Offline): Prepare local multi-facet queries + optional hidden Cloud Essence lenses
   const essenceEnabled = isOpenRouterEnabledForFeature('essenceSearch', 'journal');
   let essenceText: string | null = null;
   let hydeText: string | null = null;
@@ -781,11 +1344,6 @@ export async function findResonance(
       ? batchVecs[hydeIdx]
       : null;
   const hasEssenceLenses = essenceVec !== null || hydeVec !== null;
-
-  if (loadedMatrices === null) {
-    await loadLibraryVectors();
-  }
-  const matrices = loadedMatrices ?? [];
   const [{ matrix: hlMatrix, highlightedRefs }, recentBooks] = await Promise.all([
     loadHighlightVectors(),
     loadRecentBookBoostMap(),
@@ -1040,14 +1598,79 @@ export async function findResonance(
  */
 export async function findPassageEchoes(
   passageText: string,
-  _sourceRef: string,
+  sourceRef: string,
   options?: { bookId?: string; excludePassageId?: number | null }
 ): Promise<ResonanceResult | null> {
   const cleaned = passageText.trim();
   if (cleaned.length < MIN_TEXT_LENGTH) return null;
-  if (!(await ensureEmbeddingReady('journal'))) return null;
 
+  const canonicalRecallEnabled = isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
+  const embeddingReady = await ensureEmbeddingReady('journal');
+  if (!embeddingReady && !canonicalRecallEnabled) return null;
+
+  if (loadedMatrices === null) {
+    await loadLibraryVectors();
+  }
+  const matrices = loadedMatrices ?? [];
   const facets = splitJournalQueryFacets(cleaned.slice(0, 1400), 4);
+
+  if (canonicalRecallEnabled) {
+    try {
+      const installedWorks = getInstalledCanonicalWorks(matrices);
+      const [recallRes, facetVecs, hlBundle] = await Promise.all([
+        recallCanonicalEchoesViaOpenRouter(cleaned.slice(0, 1400), installedWorks, {
+          contextKind: 'passage',
+          excludeSource: sourceRef,
+        }).catch((err) => {
+          console.warn('[resonanceService] Reader Canonical Recall fallback:', err);
+          return null;
+        }),
+        embeddingReady
+          ? embedQueriesBatch(facets, 'journal').catch(() => [] as Array<Float32Array | null>)
+          : Promise.resolve([] as Array<Float32Array | null>),
+        loadHighlightVectors(),
+      ]);
+
+      const queryVec = facetVecs[0] ?? null;
+      const subFacetVecs: Float32Array[] = [];
+      if (queryVec) {
+        for (let i = 1; i < facetVecs.length; i++) {
+          const v = facetVecs[i];
+          if (v && v.length === queryVec.length) subFacetVecs.push(v);
+        }
+      }
+
+      if (recallRes && (recallRes.bibleRefs.length > 0 || recallRes.witnessTargets.length > 0)) {
+        const [scripture, voices, pastEntries] = await Promise.all([
+          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, queryVec, {
+            maxCards: 4,
+            excludePassageId: options?.excludePassageId ?? null,
+            excludeBookId: options?.bookId ?? null,
+          }),
+          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, queryVec, {
+            maxCards: 4,
+            excludePassageId: options?.excludePassageId ?? null,
+          }),
+          queryVec
+            ? findResonantPastEntries(queryVec, null, subFacetVecs)
+            : Promise.resolve([]),
+        ]);
+
+        const highlights = queryVec
+          ? searchHighlightMatrix(queryVec, hlBundle.matrix, null, 3, subFacetVecs)
+          : [];
+
+        if (scripture.length > 0 || voices.length > 0) {
+          return { scripture, voices, pastEntries, highlights };
+        }
+      }
+    } catch (err) {
+      console.warn('[resonanceService] Reader Canonical Recall error, falling back:', err);
+    }
+  }
+
+  if (!embeddingReady) return null;
+
   const facetVecs = await embedQueriesBatch(facets, 'journal');
   const queryVec = facetVecs[0];
   if (!queryVec) return null;
@@ -1058,10 +1681,6 @@ export async function findPassageEchoes(
     if (v && v.length === queryVec.length) subFacetVecs.push(v);
   }
 
-  if (loadedMatrices === null) {
-    await loadLibraryVectors();
-  }
-  const matrices = loadedMatrices ?? [];
   const { matrix: hlMatrix } = await loadHighlightVectors();
 
   const scriptureHits: RawHit[] = [];

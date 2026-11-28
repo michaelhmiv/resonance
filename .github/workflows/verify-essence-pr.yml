@@ -34,6 +34,89 @@ jobs:
         run: node scripts/verify-essence-retrieval.mjs
       - name: Existing OpenRouter SQLite E2E suite
         run: node scripts/test-openrouter-diary-e2e.mjs
+      - name: Live OpenRouter Strict ZDR Verification (DeepSeek Flash Latest & Canonical Models)
+        if: ${{ env.OPENROUTER_API_KEY != '' }}
+        run: |
+          node - <<'NODE'
+          const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
+          if (!apiKey) {
+            console.log('No OPENROUTER_API_KEY available; skipping live ZDR probe.');
+            process.exit(0);
+          }
+
+          async function probeZdr(modelId, bodyExtra, strictZdr = true) {
+            const payload = {
+              model: modelId,
+              temperature: 0,
+              response_format: { type: 'json_object' },
+              usage: { include: true },
+              provider: strictZdr
+                ? { data_collection: 'deny', zdr: true }
+                : { data_collection: 'deny' },
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'Return strictly valid JSON: {"bible_refs": ["Psalms 42:1-5"], "witness_targets": []}',
+                },
+                {
+                  role: 'user',
+                  content: 'Journal entry: """I feel exhausted and spiritually dry today."""',
+                },
+              ],
+              ...bodyExtra,
+            };
+            const t0 = Date.now();
+            const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'HTTP-Referer': 'https://resonance.app',
+                'X-Title': 'Resonance ZDR CI Check',
+              },
+              body: JSON.stringify(payload),
+            });
+            const ms = Date.now() - t0;
+            const txt = await res.text();
+            if (!res.ok) {
+              return { ok: false, status: res.status, ms, error: txt.slice(0, 300) };
+            }
+            const json = JSON.parse(txt);
+            const content = json.choices?.[0]?.message?.content || '';
+            const parsed = JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim());
+            return {
+              ok: Array.isArray(parsed.bible_refs) && parsed.bible_refs.length > 0,
+              status: res.status,
+              ms,
+              provider: json.provider || 'unknown',
+              model: json.model || modelId,
+              cost: json.usage?.cost ?? null,
+              refs: parsed.bible_refs,
+            };
+          }
+
+          const strictChecks = [
+            ['~deepseek/deepseek-flash-latest', { max_tokens: 900, reasoning: { enabled: false } }],
+            ['meta/muse-ember', { max_tokens: 2000, reasoning: { effort: 'low' } }],
+          ];
+
+          for (const [mid, extra] of strictChecks) {
+            const r = await probeZdr(mid, extra, true);
+            console.log(`[ZDR strict=true] ${mid}:`, JSON.stringify(r));
+            if (!r.ok) {
+              console.error(`FAIL: ${mid} failed strict ZDR (zdr: true + data_collection: deny) check!`);
+              process.exit(1);
+            }
+          }
+          const visionFallback = await probeZdr('google/gemini-2.5-flash', { max_tokens: 400 }, false);
+          console.log('[data_collection: deny] google/gemini-2.5-flash:', JSON.stringify(visionFallback));
+          if (visionFallback.status !== 200) {
+            console.error('FAIL: google/gemini-2.5-flash failed data_collection: deny check!');
+            process.exit(1);
+          }
+          console.log('PASS: DeepSeek Flash Latest & Muse Ember verified on strict OpenRouter ZDR; Gemini Vision/OCR verified on data_collection: deny.');
+          NODE
       - name: Live HF AutoTokenizer vs Pure-TS ByteLevel BPE Parity Test (Voyage-4-Nano & Qwen3-Reranker)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: |

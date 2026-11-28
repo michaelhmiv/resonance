@@ -8,9 +8,17 @@
  *     real Scripture and Church Witness passages (zero user-facing prose).
  */
 
+import {
+  DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
+  DEFAULT_OPENROUTER_ESSENCE_MODEL,
+  DEFAULT_OPENROUTER_LIBRARIAN_MODEL,
+  getCanonicalModelRequestTuning,
+} from '@resonance/core';
+
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const ESSENCE_MODEL = 'google/gemini-2.5-flash-lite';
-const LIBRARIAN_MODEL = 'google/gemini-2.5-flash';
+const CANONICAL_MODEL = DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL;
+const ESSENCE_MODEL = DEFAULT_OPENROUTER_ESSENCE_MODEL;
+const LIBRARIAN_MODEL = DEFAULT_OPENROUTER_LIBRARIAN_MODEL;
 const TIMEOUT_MS = 8_000;
 
 export interface ServerDistilledEssence {
@@ -24,6 +32,17 @@ export interface ServerLibrarianCandidate {
   kind: 'scripture' | 'voice';
   source: string;
   text: string;
+}
+
+export interface ServerCanonicalWork {
+  workId: string;
+  author: string;
+  title: string;
+}
+
+export interface ServerCanonicalRecall {
+  bibleRefs: string[];
+  witnessTargets: Array<{ workId: string; themeQuery: string }>;
 }
 
 const ESSENCE_SYSTEM =
@@ -64,7 +83,8 @@ function parseLooseJson(raw: string): Record<string, unknown> {
 
 async function callOpenRouterJson(
   apiKey: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  strictZdr = true
 ): Promise<Record<string, unknown> | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -79,7 +99,9 @@ async function callOpenRouterJson(
       },
       body: JSON.stringify({
         ...body,
-        provider: { data_collection: 'deny' },
+        provider: strictZdr
+          ? { data_collection: 'deny', zdr: true }
+          : { data_collection: 'deny' },
       }),
       signal: controller.signal,
     });
@@ -97,6 +119,80 @@ async function callOpenRouterJson(
   }
 }
 
+export async function recallCanonicalEchoesServer(
+  journalText: string,
+  catalogWorks: ServerCanonicalWork[],
+  apiKey: string
+): Promise<ServerCanonicalRecall | null> {
+  const trimmed = journalText.trim();
+  if (trimmed.length < 16) return null;
+
+  const validIds = new Set(catalogWorks.map((w) => w.workId));
+  const catalogBlock =
+    catalogWorks.length > 0
+      ? `\n\nINSTALLED CLASSIC WORKS CATALOG:\n${catalogWorks
+          .slice(0, 120)
+          .map((w) => `- ${w.workId} (${w.author ? `${w.author} — ` : ''}${w.title})`)
+          .join('\n')}`
+      : '';
+
+  const systemPrompt =
+    'You are a deeply learned, restrained spiritual librarian with encyclopedic knowledge of ' +
+    'Christian Scripture (66-book Protestant canon, World English Bible) and classic Christian literature.\n' +
+    'Given a personal journal entry, your ONLY job is to identify passages that resonate with the ' +
+    'DEEP HUMAN ESSENCE, METAPHOR, EMOTIONAL POSTURE, and SPIRITUAL NEED beneath the surface words.\n' +
+    'STRICT RULES:\n' +
+    '1. NEVER pick shallow literal-keyword matches whose tone or posture contradicts the writer.\n' +
+    "2. For Scripture, return up to 5 specific, real chapter-and-verse references (e.g. 'Psalms 42:1-5', " +
+    "'1 Kings 19:4-12', 'Luke 15:11-32') from DIFFERENT Bible books (max 1 per book). Only cite references you are confident exist.\n" +
+    '3. For classic witnesses, pick up to 4 works ONLY from the installed work_id catalog below, paired with a concise conceptual theme phrase (6-14 words) to locate the best verbatim passage inside that work.\n' +
+    '4. Return STRICTLY valid JSON (no commentary, no prose advice) with schema:\n' +
+    '{"bible_refs": ["Book Chapter:Start-End", ...], "witness_targets": [{"work_id": "...", "theme_query": "..."}]}' +
+    catalogBlock;
+
+  const tuning = getCanonicalModelRequestTuning(CANONICAL_MODEL);
+  const parsed = await callOpenRouterJson(apiKey, {
+    model: CANONICAL_MODEL,
+    temperature: 0.1,
+    max_tokens: tuning.maxTokens,
+    ...(tuning.reasoning ? { reasoning: tuning.reasoning } : {}),
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `Journal entry:\n"""${trimmed.slice(0, 2000)}"""` },
+    ],
+  }, true);
+  if (!parsed) return null;
+
+  const bibleRefs: string[] = [];
+  if (Array.isArray(parsed.bible_refs)) {
+    for (const item of parsed.bible_refs) {
+      if (typeof item === 'string' && item.trim()) {
+        bibleRefs.push(item.trim());
+        if (bibleRefs.length >= 6) break;
+      }
+    }
+  }
+
+  const witnessTargets: Array<{ workId: string; themeQuery: string }> = [];
+  const seenWork = new Set<string>();
+  if (Array.isArray(parsed.witness_targets)) {
+    for (const item of parsed.witness_targets) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const wid = typeof obj.work_id === 'string' ? obj.work_id.trim() : '';
+      const tq = typeof obj.theme_query === 'string' ? obj.theme_query.trim() : '';
+      if (!wid || !tq || !validIds.has(wid) || seenWork.has(wid)) continue;
+      seenWork.add(wid);
+      witnessTargets.push({ workId: wid, themeQuery: tq });
+      if (witnessTargets.length >= 4) break;
+    }
+  }
+
+  if (bibleRefs.length === 0 && witnessTargets.length === 0) return null;
+  return { bibleRefs, witnessTargets };
+}
+
 export async function distillQueryEssenceServer(
   journalText: string,
   apiKey: string
@@ -112,7 +208,7 @@ export async function distillQueryEssenceServer(
       { role: 'system', content: ESSENCE_SYSTEM },
       { role: 'user', content: trimmed.slice(0, 2000) },
     ],
-  });
+  }, false);
   if (!parsed) return null;
   const essence = typeof parsed.essence === 'string' ? parsed.essence.trim() : '';
   const themes = typeof parsed.themes === 'string' ? parsed.themes.trim() : '';
@@ -136,10 +232,12 @@ export async function selectEchoesViaLibrarianServer(
     const compact = c.text.replace(/\s+/g, ' ').trim().slice(0, 420);
     return `[${idx}] (${lib}: ${c.source}) ${compact}`;
   });
+  const tuning = getCanonicalModelRequestTuning(LIBRARIAN_MODEL);
   const parsed = await callOpenRouterJson(apiKey, {
     model: LIBRARIAN_MODEL,
     temperature: 0,
-    max_tokens: 200,
+    max_tokens: tuning.maxTokens,
+    ...(tuning.reasoning ? { reasoning: tuning.reasoning } : {}),
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: LIBRARIAN_SYSTEM },
@@ -148,7 +246,7 @@ export async function selectEchoesViaLibrarianServer(
         content: `JOURNAL ENTRY:\n${journalText.trim().slice(0, 1800)}\n\nCANDIDATE PASSAGES:\n${lines.join('\n')}`,
       },
     ],
-  });
+  }, true);
   if (!parsed) return null;
   const rawIds = Array.isArray(parsed.selected_ids)
     ? parsed.selected_ids

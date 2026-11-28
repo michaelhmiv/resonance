@@ -231,3 +231,86 @@ export function resolveBibleBookName(raw: string | null | undefined): string | n
   return CANONICAL_BY_NORM.get(normalize(stripped)) ?? null;
 }
 
+export interface ParsedScriptureRef {
+  /** Canonical Protestant book name from `BIBLE_BOOKS` (e.g. "Psalms", "1 Kings"). */
+  bookName: string;
+  /** 1-indexed chapter number. */
+  chapter: number;
+  /** 1-indexed start verse, or `null` when citing an entire chapter (e.g. "Psalm 23"). */
+  verseStart: number | null;
+  /** 1-indexed end verse (inclusive), or `null` when citing an entire chapter. */
+  verseEnd: number | null;
+}
+
+const SINGLE_CHAPTER_BOOKS = new Set([
+  'Obadiah',
+  'Philemon',
+  '2 John',
+  '3 John',
+  'Jude',
+]);
+
+/**
+ * Parse a human or model-emitted Scripture reference string such as:
+ *   - "Psalms 42:1-5"
+ *   - "Psalm 127:2"
+ *   - "1 Kings 19:4–12"
+ *   - "1 Cor. 13:4-7"
+ *   - "Song of Songs 2:8-14"
+ *   - "Jude 22" (single-chapter book -> chapter 1, verse 22)
+ *   - "Psalm 23" (chapter-only -> verseStart: null, verseEnd: null)
+ *
+ * Returns `null` if the book is not a valid canonical Bible book or the numbers
+ * are invalid. Always pair with deterministic local SQLite verification.
+ */
+export function parseScriptureReference(raw: string | null | undefined): ParsedScriptureRef | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/\s*\((?:WEB|KJV|ESV|NIV|ASV|NRSV|NKJV|NLT|NASB)\)\s*$/i, '')
+    .replace(/[–—]/g, '-')
+    .trim();
+  if (!cleaned) return null;
+
+  const match = cleaned.match(
+    /^([1-3]?\s*[A-Za-z][A-Za-z.\s]+?)\s+(\d+)(?::(\d+)(?:\s*-\s*(\d+))?)?(?:\s|$|,|;)/
+  );
+  if (!match) return null;
+
+  const bookName = resolveBibleBookName(match[1].replace(/\./g, ''));
+  if (!bookName) return null;
+
+  const firstNum = Number.parseInt(match[2], 10);
+  const secondNum = match[3] ? Number.parseInt(match[3], 10) : null;
+  const thirdNum = match[4] ? Number.parseInt(match[4], 10) : null;
+  if (!Number.isFinite(firstNum) || firstNum <= 0) return null;
+
+  // Handle single-chapter books cited as "Jude 22" or "Jude 22-25"
+  if (secondNum === null && SINGLE_CHAPTER_BOOKS.has(bookName)) {
+    const singleRange = cleaned.match(/(\d+)\s*-\s*(\d+)\s*$/);
+    if (singleRange) {
+      const v1 = Number.parseInt(singleRange[1], 10);
+      const v2 = Number.parseInt(singleRange[2], 10);
+      if (Number.isFinite(v1) && Number.isFinite(v2) && v1 > 0 && v2 >= v1) {
+        return { bookName, chapter: 1, verseStart: v1, verseEnd: v2 };
+      }
+    }
+    return { bookName, chapter: 1, verseStart: firstNum, verseEnd: firstNum };
+  }
+
+  if (secondNum === null) {
+    return { bookName, chapter: firstNum, verseStart: null, verseEnd: null };
+  }
+  if (!Number.isFinite(secondNum) || secondNum <= 0) return null;
+  const verseEnd =
+    thirdNum !== null && Number.isFinite(thirdNum) && thirdNum >= secondNum
+      ? thirdNum
+      : secondNum;
+  return {
+    bookName,
+    chapter: firstNum,
+    verseStart: secondNum,
+    verseEnd,
+  };
+}
+
+

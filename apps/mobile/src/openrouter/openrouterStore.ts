@@ -11,6 +11,7 @@ import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import {
   DEFAULT_LOCAL_EMBEDDING_MODEL,
+  DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
   DEFAULT_OPENROUTER_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_RERANKER_MODEL,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
@@ -32,6 +33,7 @@ const SETTINGS_KEYS = {
   features: 'or_features_json',
   embeddingModel: 'or_embedding_model',
   rerankerModel: 'or_reranker_model',
+  canonicalModel: 'or_canonical_model',
   transcriptionModel: 'or_transcription_model',
   visionModel: 'or_vision_model',
   zeroDataRetention: 'or_zdr_deny',
@@ -41,6 +43,7 @@ const SETTINGS_KEYS = {
 export const DEFAULT_OPENROUTER_FEATURES: OpenRouterFeatureFlags = {
   embeddings: true,
   reranking: true,
+  canonicalRecall: true,
   essenceSearch: true,
   librarianSelection: true,
   voice: true,
@@ -76,6 +79,7 @@ export interface OpenRouterStoreState {
   features: OpenRouterFeatureFlags;
   embeddingModel: string;
   rerankerModel: string;
+  canonicalModel: string;
   transcriptionModel: string;
   visionModel: string;
   zeroDataRetention: boolean;
@@ -95,6 +99,7 @@ export interface OpenRouterStoreState {
   ) => void;
   setEmbeddingModel: (modelId: string) => void;
   setRerankerModel: (modelId: string) => void;
+  setCanonicalModel: (modelId: string) => void;
   setTranscriptionModel: (modelId: string) => void;
   setVisionModel: (modelId: string) => void;
   setZeroDataRetention: (deny: boolean) => void;
@@ -121,6 +126,7 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
   features: { ...DEFAULT_OPENROUTER_FEATURES },
   embeddingModel: DEFAULT_OPENROUTER_EMBEDDING_MODEL,
   rerankerModel: DEFAULT_OPENROUTER_RERANKER_MODEL,
+  canonicalModel: DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
   transcriptionModel: DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   visionModel: DEFAULT_OPENROUTER_VISION_MODEL,
   zeroDataRetention: true,
@@ -142,6 +148,7 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
     let features: OpenRouterFeatureFlags = { ...DEFAULT_OPENROUTER_FEATURES };
     let embeddingModel = DEFAULT_OPENROUTER_EMBEDDING_MODEL;
     let rerankerModel = DEFAULT_OPENROUTER_RERANKER_MODEL;
+    let canonicalModel = DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL;
     let transcriptionModel = DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL;
     let visionModel = DEFAULT_OPENROUTER_VISION_MODEL;
     let zeroDataRetention = true;
@@ -182,6 +189,9 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
         if (map.get(SETTINGS_KEYS.rerankerModel)) {
           rerankerModel = map.get(SETTINGS_KEYS.rerankerModel)!.trim();
         }
+        if (map.get(SETTINGS_KEYS.canonicalModel)) {
+          canonicalModel = map.get(SETTINGS_KEYS.canonicalModel)!.trim();
+        }
         if (map.get(SETTINGS_KEYS.transcriptionModel)) {
           transcriptionModel = map.get(SETTINGS_KEYS.transcriptionModel)!.trim();
         }
@@ -216,6 +226,7 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
       features,
       embeddingModel,
       rerankerModel,
+      canonicalModel,
       transcriptionModel,
       visionModel,
       zeroDataRetention,
@@ -308,6 +319,12 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
     const cleaned = modelId.trim() || DEFAULT_OPENROUTER_RERANKER_MODEL;
     persistSetting(SETTINGS_KEYS.rerankerModel, cleaned);
     set({ rerankerModel: cleaned });
+  },
+
+  setCanonicalModel(modelId) {
+    const cleaned = modelId.trim() || DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL;
+    persistSetting(SETTINGS_KEYS.canonicalModel, cleaned);
+    set({ canonicalModel: cleaned });
   },
 
   setTranscriptionModel(modelId) {

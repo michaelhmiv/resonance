@@ -52,7 +52,7 @@ import {
 } from '../diary/diaryMediaService';
 import { clearHighlightVectors, clearLibraryVectors } from '../embedding/resonanceService';
 
-type ModelSlot = 'embedding' | 'reranker' | 'transcription' | 'vision';
+type ModelSlot = 'embedding' | 'reranker' | 'canonical' | 'transcription' | 'vision';
 
 const BUDGET_PRESETS: Array<{ label: string; value: number | null }> = [
   { label: 'Off', value: null },
@@ -86,6 +86,7 @@ export function OpenRouterSettingsSection({
     features,
     embeddingModel,
     rerankerModel,
+    canonicalModel,
     transcriptionModel,
     visionModel,
     zeroDataRetention,
@@ -99,6 +100,7 @@ export function OpenRouterSettingsSection({
     setFeature,
     setEmbeddingModel,
     setRerankerModel,
+    setCanonicalModel,
     setTranscriptionModel,
     setVisionModel,
     setZeroDataRetention,
@@ -237,6 +239,8 @@ export function OpenRouterSettingsSection({
         }
       } else if (slot === 'reranker') {
         setRerankerModel(cleaned);
+      } else if (slot === 'canonical') {
+        setCanonicalModel(cleaned);
       } else if (slot === 'transcription') {
         setTranscriptionModel(cleaned);
       } else if (slot === 'vision') {
@@ -247,6 +251,7 @@ export function OpenRouterSettingsSection({
       pickerSlot,
       setEmbeddingModel,
       setRerankerModel,
+      setCanonicalModel,
       setTranscriptionModel,
       setVisionModel,
       openReembedSheet,
@@ -563,6 +568,12 @@ export function OpenRouterSettingsSection({
 
                 <View style={styles.divider} />
                 <ModelPickerRow
+                  label="Canonical Echoes model"
+                  value={canonicalModel}
+                  onPress={() => void openModelPicker('canonical')}
+                />
+                <View style={styles.divider} />
+                <ModelPickerRow
                   label="Reranker model"
                   value={rerankerModel}
                   onPress={() => void openModelPicker('reranker')}
@@ -594,8 +605,8 @@ export function OpenRouterSettingsSection({
                   <View style={{ flex: 1, paddingRight: spacing.sm }}>
                     <Text style={styles.label}>Features, Privacy &amp; Spend</Text>
                     <Text style={[styles.hint, budgetWarn && styles.errorText]}>
-                      {enabledFeaturesCount}/5 features · ZDR {zeroDataRetention ? 'on' : 'off'} ·{' '}
-                      {formatUsd(usage.monthCostUsd)}/mo
+                      {enabledFeaturesCount}/{Object.keys(features).length} features · ZDR{' '}
+                      {zeroDataRetention ? 'strict' : 'off'} · {formatUsd(usage.monthCostUsd)}/mo
                     </Text>
                   </View>
                   <Feather
@@ -607,6 +618,13 @@ export function OpenRouterSettingsSection({
 
                 {advancedOpen ? (
                   <View style={styles.advancedDrawer}>
+                    <View style={styles.divider} />
+                    <ToggleLine
+                      label="Direct Canonical Recall"
+                      hint="One fast ZDR call resolves conceptually resonant Scripture & installed classic works verbatim against your local library (zero AI prose)."
+                      value={features.canonicalRecall}
+                      onChange={(v) => setFeature('canonicalRecall', v)}
+                    />
                     <View style={styles.divider} />
                     <ToggleLine
                       label="Cloud Embeddings"
@@ -628,14 +646,14 @@ export function OpenRouterSettingsSection({
                     <View style={styles.divider} />
                     <ToggleLine
                       label="Essence Query Translation"
-                      hint="Distills hidden timeless themes & posture before search (never shown as text) so echoes match ideas, not just literal words."
+                      hint="Fallback query distillation when Canonical Recall is off — distills hidden timeless themes (never shown as text)."
                       value={features.essenceSearch}
                       onChange={(v) => setFeature('essenceSearch', v)}
                     />
                     <View style={styles.divider} />
                     <ToggleLine
                       label="ID-Only Librarian Selection"
-                      hint="Reads top candidates to catch metaphor and posture, returning only real passage IDs (zero generated prose)."
+                      hint="Fallback candidate selector when Canonical Recall is off — returns only real passage IDs (zero generated prose)."
                       value={features.librarianSelection}
                       onChange={(v) => setFeature('librarianSelection', v)}
                     />
@@ -670,8 +688,8 @@ export function OpenRouterSettingsSection({
                     />
                     <View style={styles.divider} />
                     <ToggleLine
-                      label="Zero Data Retention (deny logging)"
-                      hint="Sends provider.data_collection = 'deny' on every request."
+                      label="Strict Zero Data Retention (ZDR)"
+                      hint="Sends provider.zdr = true & data_collection = 'deny' on every chat request so prompts are never retained or trained on."
                       value={zeroDataRetention}
                       onChange={setZeroDataRetention}
                     />
@@ -740,11 +758,13 @@ export function OpenRouterSettingsSection({
               Choose{' '}
               {pickerSlot === 'embedding'
                 ? 'Embedding'
-                : pickerSlot === 'reranker'
-                  ? 'Reranker'
-                  : pickerSlot === 'transcription'
-                    ? 'Transcription'
-                    : 'Vision & Video'}{' '}
+                : pickerSlot === 'canonical'
+                  ? 'Canonical Echoes'
+                  : pickerSlot === 'reranker'
+                    ? 'Reranker'
+                    : pickerSlot === 'transcription'
+                      ? 'Transcription'
+                      : 'Vision & Video'}{' '}
               Model
             </Text>
             <Pressable onPress={() => setPickerSlot(null)} hitSlop={10}>
