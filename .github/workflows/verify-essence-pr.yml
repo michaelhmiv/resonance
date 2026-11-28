@@ -1,8 +1,6 @@
 name: Verify Conceptual Essence Retrieval
 
 on:
-  push:
-    branches: [feat/essence-retrieval]
   workflow_dispatch:
 
 jobs:
