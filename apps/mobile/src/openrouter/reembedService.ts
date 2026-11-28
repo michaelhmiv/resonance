@@ -88,6 +88,33 @@ const CHARS_PER_TOKEN = 4;
 
 let pauseRequested = false;
 
+/**
+ * Clean up any pre-fix corrupted rows where a >512d OpenRouter vector was
+ * truncated to 512 bytes while storing `dim = 1024+`. Safe & idempotent.
+ */
+export async function purgeTruncatedVectors(modelId?: string): Promise<number> {
+  const db = getDatabase();
+  if (!db) return 0;
+  let purged = 0;
+  const whereClause = modelId
+    ? `WHERE model_id = ? AND vector_int8 IS NOT NULL AND dim > 0 AND LENGTH(vector_int8) < dim`
+    : `WHERE vector_int8 IS NOT NULL AND dim > 0 AND LENGTH(vector_int8) < dim`;
+  const params = modelId ? [modelId] : [];
+  for (const table of ['passage_vectors', 'journal_segment_vectors', 'highlight_vectors'] as const) {
+    try {
+      const res = await db.runAsync(`DELETE FROM ${table} ${whereClause};`, params);
+      purged += res.changes ?? 0;
+    } catch {
+      // Table may not exist pre-v5
+    }
+  }
+  if (purged > 0) {
+    clearLibraryVectors();
+    clearHighlightVectors();
+  }
+  return purged;
+}
+
 export async function estimateReembedPlan(
   modelId: string
 ): Promise<ReembedPlanEstimate> {
@@ -105,6 +132,9 @@ export async function estimateReembedPlan(
       totalEstimatedCostUsd: 0,
     };
   }
+
+  // Self-heal any truncated >512d vectors before computing remaining counts
+  await purgeTruncatedVectors(modelId);
 
   const scopes: ReembedScopeEstimate[] = [];
 

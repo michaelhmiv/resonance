@@ -700,11 +700,11 @@ export async function embedTextsViaOpenRouter(
   const modelId = options.modelId ?? useOpenRouterStore.getState().embeddingModel ?? DEFAULT_OPENROUTER_EMBEDDING_MODEL;
   const normId = modelId.toLowerCase();
 
-  // Apply Qwen3 query instruction for significantly better retrieval quality
+  // Apply Qwen3 query instruction tuned for conceptual essence & posture over surface words
   const preparedTexts = texts.map((t) => {
     const trimmed = t.trim();
     if (options.inputType === 'query' && normId.includes('qwen3-embedding')) {
-      return `Instruct: Given a personal journal reflection or question, retrieve faithfully resonant Scripture passages, Christian writings, or personal diary memories.\nQuery: ${trimmed}`;
+      return `Instruct: Given a personal journal reflection, retrieve Scripture, classic Christian writings, or personal diary memories that match the writer's underlying human essence, metaphor, emotional posture, and spiritual direction rather than mere surface keyword overlap.\nQuery: ${trimmed}`;
     }
     return trimmed;
   });

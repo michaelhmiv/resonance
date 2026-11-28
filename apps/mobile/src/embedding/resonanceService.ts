@@ -589,7 +589,8 @@ function searchHighlightMatrix(
   queryVec: Float32Array,
   matrix: PackedHighlightMatrix,
   excludeHighlightId?: string | null,
-  maxResults = 3
+  maxResults = 3,
+  extraQueryVecs: Float32Array[] = []
 ): ResonanceCard[] {
   if (matrix.count === 0 || matrix.dim !== queryVec.length) return [];
   const bestByHl = new Map<
@@ -600,13 +601,26 @@ function searchHighlightMatrix(
   for (let i = 0; i < matrix.count; i++) {
     const m = matrix.meta[i];
     if (excludeHighlightId && m.highlightId === excludeHighlightId) continue;
-    const sim = dotProductFloat32Int8(
+    const offset = i * matrix.dim;
+    const scale = matrix.scales[i];
+    const fullSim = dotProductFloat32Int8(
       queryVec,
       matrix.vectors,
-      i * matrix.dim,
-      matrix.scales[i],
+      offset,
+      scale,
       matrix.dim
     );
+    let sim = fullSim;
+    if (extraQueryVecs.length > 0) {
+      let maxExtra = fullSim;
+      for (let e = 0; e < extraQueryVecs.length; e++) {
+        const ev = extraQueryVecs[e];
+        if (ev.length !== matrix.dim) continue;
+        const s = dotProductFloat32Int8(ev, matrix.vectors, offset, scale, matrix.dim);
+        if (s > maxExtra) maxExtra = s;
+      }
+      sim = 0.65 * fullSim + 0.35 * maxExtra;
+    }
     const threshold = m.kind === 'note' ? NOTE_ECHO_THRESHOLD : HIGHLIGHT_ECHO_THRESHOLD;
     if (sim < threshold) continue;
     // Notes reflect the user's own interpretation, so give a slight edge over raw highlight text
@@ -902,8 +916,14 @@ export async function findResonance(
   }
 
   // Stage 4 runs in parallel or after selection — past journal & highlight echoes
-  const pastEntriesPromise = findResonantPastEntries(queryVec);
-  const highlightEchoes = searchHighlightMatrix(queryVec, hlMatrix, null, 2);
+  // Uses both local sentence facets AND optional cloud essence vector so past-self echoes
+  // match shared ideas instead of only whole-entry averages.
+  const personalQueryExtras: Float32Array[] = [
+    ...subFacetVecs,
+    ...(essenceVec ? [essenceVec] : []),
+  ];
+  const pastEntriesPromise = findResonantPastEntries(queryVec, null, personalQueryExtras);
+  const highlightEchoes = searchHighlightMatrix(queryVec, hlMatrix, null, 2, personalQueryExtras);
 
   // Stage 2A (Optional BYOK): ID-Only Librarian Selection (returns IDs only, zero prose)
   if (pool.length > 0 && isOpenRouterEnabledForFeature('librarianSelection', 'journal')) {
@@ -1092,8 +1112,8 @@ export async function findPassageEchoes(
   scriptureHits.sort((a, b) => b.denseScore - a.denseScore);
   voiceHits.sort((a, b) => b.denseScore - a.denseScore);
 
-  const pastEntriesPromise = findResonantPastEntries(queryVec);
-  const highlights = searchHighlightMatrix(queryVec, hlMatrix, null, 3);
+  const pastEntriesPromise = findResonantPastEntries(queryVec, null, subFacetVecs);
+  const highlights = searchHighlightMatrix(queryVec, hlMatrix, null, 3, subFacetVecs);
 
   const topS = scriptureHits.slice(0, 15);
   const topV = voiceHits.slice(0, 20);
@@ -1103,7 +1123,7 @@ export async function findPassageEchoes(
     hitById.set(`${h.library}:${h.passageId}`, h);
   }
 
-  // Optional BYOK ID-Only Librarian selection for Reader Echoes (conceptual vs literal)
+  // Stage 2A (Optional BYOK): ID-Only Librarian selection for Reader Echoes
   if (candidatePool.length > 0 && isOpenRouterEnabledForFeature('librarianSelection', 'journal')) {
     try {
       const selectedIds = await selectEchoesViaOpenRouterLibrarian(
@@ -1126,7 +1146,67 @@ export async function findPassageEchoes(
         return { scripture, voices, pastEntries, highlights };
       }
     } catch (err) {
-      console.warn('[resonanceService] Reader Librarian fallback to dense:', err);
+      console.warn('[resonanceService] Reader Librarian fallback to reranker:', err);
+    }
+  }
+
+  // Stage 2B (Offline local Qwen3-0.6B OR Cloud Qwen3-8B): neural reranking + fixed fusion
+  const localRerankerInstalled = useOfflineEngineStore.getState().groups.reranker.ready;
+  if (candidatePool.length > 0) {
+    const rerankScores = await rerankCandidatePool(
+      cleaned.slice(0, 1000),
+      candidatePool.map((h) => ({
+        id: `${h.library}:${h.passageId}`,
+        text: h.text,
+        source: h.source,
+      })),
+      localRerankerInstalled
+    );
+
+    if (rerankScores.size > 0) {
+      let usedCloud = false;
+      const fusionInputs: FusionCandidate[] = candidatePool.map((h) => {
+        const id = `${h.library}:${h.passageId}`;
+        const sc = rerankScores.get(id);
+        if (sc?.source === 'cloud') usedCloud = true;
+        return {
+          id,
+          workId: h.workId,
+          library: h.library,
+          bibleBook: h.library === 'scripture' ? extractBibleBookKey(h.source) : null,
+          denseScore: h.denseScore,
+          rerankProb: sc?.prob ?? null,
+          rerankLogit: sc?.logit ?? null,
+        };
+      });
+      const fused = perLibraryZScoreFuse(fusionInputs, {
+        alpha: usedCloud ? 0.40 : OFFLINE_ENGINE_MANIFEST.fusionAlpha,
+        silenceThreshold: 0.03,
+        perWorkCap: 2,
+        perBibleBookCap: 1,
+        topK: 8,
+      });
+      if (!fused.silent && fused.results.length > 0) {
+        const scripture: ResonanceCard[] = [];
+        const voices: ResonanceCard[] = [];
+        for (const item of fused.results) {
+          const h = hitById.get(item.id);
+          if (!h) continue;
+          const card: ResonanceCard = {
+            passageId: h.passageId,
+            bookId: h.bookId,
+            text: h.text,
+            source: h.source,
+            translation: h.translation,
+            similarity: item.rerankProb ?? h.denseScore,
+            kind: h.library === 'scripture' ? 'scripture' : 'voice',
+          };
+          if (card.kind === 'scripture' && scripture.length < 4) scripture.push(card);
+          else if (card.kind === 'voice' && voices.length < 4) voices.push(card);
+        }
+        const pastEntries = await pastEntriesPromise;
+        return { scripture, voices, pastEntries, highlights };
+      }
     }
   }
 
@@ -1351,7 +1431,8 @@ function computeSegmentVectorSim(
 
 async function findResonantPastEntries(
   queryVec: Float32Array,
-  excludeSegmentId?: string | null
+  excludeSegmentId?: string | null,
+  extraQueryVecs: Float32Array[] = []
 ): Promise<ResonanceCard[]> {
   const db = getDatabase();
   if (!db) return [];
@@ -1392,8 +1473,18 @@ async function findResonantPastEntries(
     const bestBySeg = new Map<string, ResonanceCard>();
     for (const row of rows) {
       if (excludeSegmentId && row.segment_id === excludeSegmentId) continue;
-      const sim = computeSegmentVectorSim(queryVec, row);
-      if (sim == null || sim < MIN_SIMILARITY) continue;
+      const fullSim = computeSegmentVectorSim(queryVec, row);
+      if (fullSim == null) continue;
+      let sim = fullSim;
+      if (extraQueryVecs.length > 0) {
+        let maxExtra = fullSim;
+        for (let e = 0; e < extraQueryVecs.length; e++) {
+          const s = computeSegmentVectorSim(extraQueryVecs[e], row);
+          if (s != null && s > maxExtra) maxExtra = s;
+        }
+        sim = 0.65 * fullSim + 0.35 * maxExtra;
+      }
+      if (sim < MIN_SIMILARITY) continue;
 
       const date = new Date(row.created_at);
       const dateLabel = date.toLocaleDateString('en-US', {

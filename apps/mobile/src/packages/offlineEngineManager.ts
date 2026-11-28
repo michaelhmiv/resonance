@@ -622,6 +622,39 @@ export const useOfflineEngineStore = create<OfflineEngineState>((set, get) => {
           if (!catalogWorkerRunning) {
             await get().refreshStatus();
           }
+          // Silently refresh installed lightweight Bible `.vectors.rvec` (~3.2 MB)
+          // when an enriched vector pack with a new SHA-256 is published to Releases.
+          void (async () => {
+            try {
+              for (const pack of remote.packs) {
+                if (pack.kind !== 'bible' || !pack.vectorsSha256 || !pack.vectorsUrl) continue;
+                const { vectorsPath } = getPackLocalPaths(pack.id);
+                const existingSize = await getFileSize(vectorsPath);
+                if (existingSize <= 0) continue;
+                const shaKey = `pack_vectors_sha_${pack.id}`;
+                const installedSha = await getSetting(shaKey);
+                if (installedSha === pack.vectorsSha256) continue;
+                const tmpPath = `${vectorsPath}.refresh.tmp`;
+                const dl = await FileSystem.downloadAsync(pack.vectorsUrl, tmpPath);
+                if (dl.status >= 200 && dl.status < 300) {
+                  const newSize = await getFileSize(tmpPath);
+                  if (newSize > 1024) {
+                    await FileSystem.deleteAsync(vectorsPath, { idempotent: true });
+                    await FileSystem.moveAsync({ from: tmpPath, to: vectorsPath });
+                    await setSetting(shaKey, pack.vectorsSha256);
+                    const { clearLibraryVectors } = await import('../embedding/resonanceService');
+                    clearLibraryVectors();
+                  } else {
+                    await FileSystem.deleteAsync(tmpPath, { idempotent: true });
+                  }
+                } else {
+                  await FileSystem.deleteAsync(tmpPath, { idempotent: true });
+                }
+              }
+            } catch {
+              // Offline or transient network error — keep current pack safely
+            }
+          })();
           return remote;
         }
       } catch {

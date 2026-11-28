@@ -231,6 +231,17 @@ export async function getIndexCoverageReport(): Promise<IndexCoverageReport> {
     };
   }
 
+  // Self-heal any pre-fix truncated >512d OpenRouter vectors so Index Coverage
+  // accurately prompts a clean re-embed rather than counting half-zeroed rows.
+  if (!pipeline.isVoyage4Space) {
+    try {
+      const { purgeTruncatedVectors } = await import('./reembedService');
+      await purgeTruncatedVectors(pipeline.activeSearchModel);
+    } catch {
+      // non-fatal
+    }
+  }
+
   // ── 1. Scripture (WEB Bible) ──────────────────────────────────────────────
   const bibleRow = await db
     .getFirstAsync<{ total: number; sql_done: number; cloud_done: number; local_done: number }>(

@@ -1,6 +1,8 @@
 name: Verify Conceptual Essence Retrieval
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -16,19 +18,24 @@ jobs:
         with:
           node-version: 22
       - uses: actions/setup-python@v5
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         with:
           python-version: "3.12"
-      - name: Install Node & Python dependencies
-        run: |
-          npm ci --ignore-scripts
-          pip install --quiet onnxruntime transformers numpy huggingface_hub
+      - name: Install Node dependencies
+        run: npm ci --ignore-scripts
+      - name: Install Python dependencies (workflow_dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: pip install --quiet onnxruntime transformers numpy huggingface_hub
       - name: Full TypeScript typecheck (core, theme, ui, screens, mobile, web)
         run: |
           npm run typecheck
           npm run typecheck:web
+      - name: Core Essence & Fusion Unit Verification
+        run: node scripts/verify-essence-retrieval.mjs
       - name: Existing OpenRouter SQLite E2E suite
         run: node scripts/test-openrouter-diary-e2e.mjs
       - name: Live HF AutoTokenizer vs Pure-TS ByteLevel BPE Parity Test (Voyage-4-Nano & Qwen3-Reranker)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           python3 - <<'PY'
           import json
@@ -77,6 +84,7 @@ jobs:
           HF_TOKENIZER_PARITY_JSON=/tmp/parity-voyage-4-nano.json node scripts/verify-essence-retrieval.mjs
           HF_TOKENIZER_PARITY_JSON=/tmp/parity-qwen3-reranker-0.6b.json node scripts/verify-essence-retrieval.mjs
       - name: Verify Production Union-Pool Essence + ID-Only Librarian Before/After on 50 Golden Entries
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           python3 scripts/corpus/build_units.py
           python3 scripts/corpus/chunk_v3.py
@@ -265,6 +273,7 @@ jobs:
           Path("prod-union-verify.json").write_text(json.dumps({"recall40_bible": r_bib, "recall40_any": r_any, "eval": ev, "entries": final_res}, indent=2))
           PY
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         with:
           name: prod-union-verify
           path: prod-union-verify.json
