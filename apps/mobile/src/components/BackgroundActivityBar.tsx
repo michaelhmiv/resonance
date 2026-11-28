@@ -1,15 +1,20 @@
 /**
- * BackgroundActivityBar — calm, global, non-blocking status bar docked above
- * the tab bar so the user can freely journal, read, and browse across every
- * tab while Personal Library imports and embeddings run in the background.
+ * BackgroundActivityBar — calm, global, non-blocking status indicator docked
+ * above the tab bar so the user can freely journal, read, and browse across
+ * every tab while Personal Library imports, passage embeddings, and full-library
+ * re-embeddings run in the background.
+ *
+ * Minimizable to a compact 48x48 circular SVG progress ring in the bottom-right
+ * corner so it never covers app content. Tap the circle anytime to expand full
+ * details & controls (Open, Pause, Stop, Retry); tap the chevron to collapse.
  *
  * Clearly separates:
  *   Stage 1 · Loading book into Library (fast file read, text extraction, SQLite save)
  *   Ready   · Book immediately readable with 1-tap "Open"
- *   Stage 2 · Background embedding (Gemini Embedding 2 / Voyage-4-Nano passages)
+ *   Stage 2 · Background embedding / Full-Library re-embedding
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -20,6 +25,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import Svg, { Circle } from 'react-native-svg';
 import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import {
@@ -37,6 +43,117 @@ interface BackgroundActivityBarProps {
 }
 
 const READY_TOAST_TTL_MS = 12_000;
+const AUTO_MINIMIZE_DELAY_MS = 4_000;
+
+const CIRCLE_SIZE = 48;
+const CIRCLE_STROKE = 3.2;
+const CIRCLE_RADIUS = (CIRCLE_SIZE - CIRCLE_STROKE) / 2;
+const CIRCLE_CIRCUMFERENCE = 2 * Math.PI * CIRCLE_RADIUS;
+
+type CircleTone = 'active' | 'ready' | 'error';
+
+interface MinimizedProgressCircleProps {
+  pct: number;
+  indeterminate?: boolean;
+  tone: CircleTone;
+  hasReadyDot?: boolean;
+  accessibilityLabel: string;
+  bottomOffset: number;
+  onExpand: () => void;
+}
+
+function MinimizedProgressCircle({
+  pct,
+  indeterminate = false,
+  tone,
+  hasReadyDot = false,
+  accessibilityLabel,
+  bottomOffset,
+  onExpand,
+}: MinimizedProgressCircleProps): ReactNode {
+  const clampedPct = Math.max(0, Math.min(100, pct));
+  const ringColor =
+    tone === 'error'
+      ? '#a85c5c'
+      : tone === 'ready'
+        ? '#2f603d'
+        : colors.accent;
+  const trackColor =
+    tone === 'error'
+      ? '#ead3cc'
+      : tone === 'ready'
+        ? '#cfe2d4'
+        : colors.border;
+  const progressFrac = indeterminate
+    ? 0.25
+    : tone === 'ready' || tone === 'error'
+      ? 1
+      : Math.max(0.05, clampedPct / 100);
+  const strokeDashoffset = CIRCLE_CIRCUMFERENCE * (1 - progressFrac);
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.circleOverlay, { bottom: bottomOffset }]}
+    >
+      <Pressable
+        onPress={onExpand}
+        style={({ pressed }) => [
+          styles.circleBtn,
+          tone === 'error' && styles.circleBtnError,
+          pressed && styles.circleBtnPressed,
+        ]}
+        hitSlop={6}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+      >
+        <Svg
+          width={CIRCLE_SIZE}
+          height={CIRCLE_SIZE}
+          style={StyleSheet.absoluteFill}
+        >
+          <Circle
+            cx={CIRCLE_SIZE / 2}
+            cy={CIRCLE_SIZE / 2}
+            r={CIRCLE_RADIUS}
+            stroke={trackColor}
+            strokeWidth={CIRCLE_STROKE}
+            fill="none"
+          />
+          <Circle
+            cx={CIRCLE_SIZE / 2}
+            cy={CIRCLE_SIZE / 2}
+            r={CIRCLE_RADIUS}
+            stroke={ringColor}
+            strokeWidth={CIRCLE_STROKE}
+            strokeDasharray={`${CIRCLE_CIRCUMFERENCE} ${CIRCLE_CIRCUMFERENCE}`}
+            strokeDashoffset={strokeDashoffset}
+            strokeLinecap="round"
+            rotation="-90"
+            origin={`${CIRCLE_SIZE / 2}, ${CIRCLE_SIZE / 2}`}
+            fill="none"
+          />
+        </Svg>
+
+        {tone === 'error' ? (
+          <Feather name="alert-circle" size={18} color="#a85c5c" />
+        ) : tone === 'ready' ? (
+          <Feather name="check" size={18} color="#2f603d" />
+        ) : indeterminate ? (
+          <ActivityIndicator size="small" color={colors.accent} />
+        ) : (
+          <Text style={styles.circlePctText} numberOfLines={1}>
+            {clampedPct}%
+          </Text>
+        )}
+
+        {hasReadyDot && tone === 'active' ? (
+          <View style={styles.readyCornerDot} />
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
 
 export function BackgroundActivityBar({
   bottomOffset,
@@ -73,8 +190,10 @@ export function BackgroundActivityBar({
   const activeShortModel = formatShortModelName(getActiveEmbeddingModelId('books'));
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const userToggledRef = useRef(false);
 
-  // Tuck the floating bar away whenever the keyboard is open (e.g. writing in Journal).
+  // Tuck the floating indicator away whenever the keyboard is open (e.g. writing in Journal).
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -89,6 +208,37 @@ export function BackgroundActivityBar({
   const isEmbeddingActive =
     embeddingProgress?.phase === 'loading_model' ||
     embeddingProgress?.phase === 'embedding';
+  const isEmbeddingError = embeddingProgress?.phase === 'error';
+  const hasAnyActivity = Boolean(
+    (batchImporting && batchProgress) ||
+      batchError ||
+      isEmbeddingActive ||
+      reembedRunning ||
+      isEmbeddingError ||
+      lastImportedWork
+  );
+
+  // Reset manual toggle once all background activity finishes so the next job starts fresh.
+  useEffect(() => {
+    if (!hasAnyActivity) {
+      userToggledRef.current = false;
+      setMinimized(false);
+    }
+  }, [hasAnyActivity]);
+
+  // Gently auto-minimize long-running embedding / re-embedding into the small corner
+  // progress circle after a brief preview so it never covers parts of the app.
+  const isLongRunningEmbed =
+    !batchImporting && !batchError && !isEmbeddingError && (isEmbeddingActive || reembedRunning);
+  useEffect(() => {
+    if (!isLongRunningEmbed || minimized || userToggledRef.current) return;
+    const timer = setTimeout(() => {
+      if (!userToggledRef.current) {
+        setMinimized(true);
+      }
+    }, AUTO_MINIMIZE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [isLongRunningEmbed, minimized]);
 
   // Auto-dismiss the standalone "Loaded & ready" notice after 12s once Stage 2 isn't running.
   useEffect(() => {
@@ -101,7 +251,29 @@ export function BackgroundActivityBar({
     return () => clearTimeout(timer);
   }, [lastImportedWork, batchImporting, isEmbeddingActive, dismissLastImported]);
 
-  if (keyboardVisible) return null;
+  const handleMinimize = () => {
+    userToggledRef.current = true;
+    setMinimized(true);
+  };
+
+  const handleExpand = () => {
+    userToggledRef.current = true;
+    setMinimized(false);
+  };
+
+  if (keyboardVisible || !hasAnyActivity) return null;
+
+  const minimizeBtn = (
+    <Pressable
+      onPress={handleMinimize}
+      hitSlop={8}
+      style={styles.iconBtn}
+      accessibilityRole="button"
+      accessibilityLabel="Minimize progress bar to circle"
+    >
+      <Feather name="chevron-down" size={17} color={colors.textSecondary} />
+    </Pressable>
+  );
 
   // ── 1. Stage 1: Fast Book Loading into Library ─────────────────────────
   if (batchImporting && batchProgress) {
@@ -117,6 +289,19 @@ export function BackgroundActivityBar({
       5,
       Math.min(100, Math.round(((done + subFrac) / Math.max(1, batchProgress.total)) * 100))
     );
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          tone="active"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`Loading book into Library (${pct}%). Tap to expand.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
+
     const stageLabel =
       batchProgress.stage === 'reading'
         ? 'Reading file'
@@ -155,6 +340,7 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.ghostBtnText}>Stop</Text>
             </Pressable>
+            {minimizeBtn}
           </View>
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${pct}%` }]} />
@@ -169,6 +355,18 @@ export function BackgroundActivityBar({
 
   // ── 2. Stage 1 Error (never silent after modal closes) ─────────────────
   if (batchError) {
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={100}
+          tone="error"
+          bottomOffset={bottomOffset}
+          accessibilityLabel="Could not load file. Tap to view details."
+          onExpand={handleExpand}
+        />
+      );
+    }
+
     return (
       <View
         pointerEvents="box-none"
@@ -185,6 +383,7 @@ export function BackgroundActivityBar({
                 {batchError}
               </Text>
             </View>
+            {minimizeBtn}
             <Pressable
               onPress={() => clearBatchBanner()}
               hitSlop={8}
@@ -207,6 +406,24 @@ export function BackgroundActivityBar({
     const done = Math.min(total, embeddingProgress.embeddedChunks);
     const pct = Math.min(100, Math.round((done / total) * 100));
     const fillPct = isModelLoad ? 22 : Math.max(4, pct);
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          indeterminate={isModelLoad}
+          tone="active"
+          hasReadyDot={Boolean(lastImportedWork)}
+          bottomOffset={bottomOffset}
+          accessibilityLabel={
+            isModelLoad
+              ? 'Preparing on-device embedder. Tap to expand details.'
+              : `Embedding ${embeddingProgress.bookTitle ?? 'book'} (${pct}%). Tap to expand details.`
+          }
+          onExpand={handleExpand}
+        />
+      );
+    }
 
     return (
       <View
@@ -271,6 +488,7 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.ghostBtnText}>Pause</Text>
             </Pressable>
+            {minimizeBtn}
           </View>
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${fillPct}%` }]} />
@@ -288,6 +506,18 @@ export function BackgroundActivityBar({
     const shortModel = reembedModelId
       ? formatShortModelName(reembedModelId)
       : activeShortModel;
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          tone="active"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`Re-embedding ${reembedScope ?? 'Library'} (${pct}%). Tap to expand details.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
 
     return (
       <View
@@ -314,6 +544,7 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.ghostBtnText}>Pause</Text>
             </Pressable>
+            {minimizeBtn}
           </View>
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${Math.max(4, pct)}%` }]} />
@@ -324,7 +555,19 @@ export function BackgroundActivityBar({
   }
 
   // ── 4. Stage 2 Error ───────────────────────────────────────────────────
-  if (embeddingProgress?.phase === 'error') {
+  if (isEmbeddingError && embeddingProgress) {
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={100}
+          tone="error"
+          bottomOffset={bottomOffset}
+          accessibilityLabel="Embedding paused with an error. Tap to view details."
+          onExpand={handleExpand}
+        />
+      );
+    }
+
     return (
       <View
         pointerEvents="box-none"
@@ -353,6 +596,7 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.openPillText}>Retry</Text>
             </Pressable>
+            {minimizeBtn}
             <Pressable
               onPress={() => clearEmbeddingError()}
               hitSlop={8}
@@ -370,6 +614,18 @@ export function BackgroundActivityBar({
 
   // ── 5. Stage 1 Completed & Ready to Read ───────────────────────────────
   if (lastImportedWork) {
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={100}
+          tone="ready"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`Added ${lastImportedWork.title}. Tap to expand or open.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
+
     return (
       <View
         pointerEvents="box-none"
@@ -385,7 +641,7 @@ export function BackgroundActivityBar({
             <View style={styles.flexOne}>
               <Text style={styles.title} numberOfLines={1}>
                 {lastImportedWork.alreadyInLibrary
-                  ? `Already in Library`
+                  ? 'Already in Library'
                   : `Added "${lastImportedWork.title}"`}
               </Text>
               <Text style={styles.sub} numberOfLines={1}>
@@ -409,6 +665,7 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.openPillText}>Open</Text>
             </Pressable>
+            {minimizeBtn}
             <Pressable
               onPress={() => dismissLastImported()}
               hitSlop={8}
@@ -433,6 +690,48 @@ const styles = StyleSheet.create({
     left: spacing.md,
     right: spacing.md,
     zIndex: 50,
+  },
+  circleOverlay: {
+    position: 'absolute',
+    right: spacing.md,
+    zIndex: 50,
+  },
+  circleBtn: {
+    width: CIRCLE_SIZE,
+    height: CIRCLE_SIZE,
+    borderRadius: CIRCLE_SIZE / 2,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#2c251d',
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  circleBtnError: {
+    backgroundColor: '#fbf2ef',
+  },
+  circleBtnPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.96 }],
+  },
+  circlePctText: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 11,
+    color: colors.textPrimary,
+    letterSpacing: -0.2,
+  },
+  readyCornerDot: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#2f603d',
+    borderWidth: 1.5,
+    borderColor: colors.surface,
   },
   card: {
     backgroundColor: colors.surface,
@@ -522,7 +821,7 @@ const styles = StyleSheet.create({
     color: colors.surface,
   },
   iconBtn: {
-    padding: 2,
+    padding: 3,
   },
   readyBannerRow: {
     flexDirection: 'row',
