@@ -521,6 +521,98 @@ await test('Multi-model vectors coexist non-destructively across passage/journal
   db.close();
 });
 
+await test('Dual-space Gemini Embedding 2 (1024d) + Voyage-4-Nano (512d) offline redundancy & multimodal photo re-embed SQL', () => {
+  const db = openFreshDb(6);
+  const now = Date.now();
+
+  db.prepare(`INSERT INTO books (id, title, author, type, source) VALUES ('augustine_conf', 'Confessions', 'Augustine', 'voice', 'classic');`).run();
+  const pId = Number(
+    db
+      .prepare(
+        `INSERT INTO passages (book_id, chapter, verse_start, verse_end, text, translation)
+         VALUES ('augustine_conf', 1, 1, 1, 'You have made us for yourself, O Lord, and our heart is restless until it rests in you.', NULL);`
+      )
+      .run().lastInsertRowid
+  );
+
+  // Store BOTH 512d local Voyage-4-Nano AND 1024d Gemini Embedding 2 for the same passage
+  db.prepare(
+    `INSERT INTO passage_vectors (passage_id, book_id, model_id, dim, scale, vector_int8, updated_at)
+     VALUES (?, 'augustine_conf', 'voyage-4-nano', 512, 0.01, ?, ?);`
+  ).run(pId, makeInt8Vec(512, 1), now);
+  db.prepare(
+    `INSERT INTO passage_vectors (passage_id, book_id, model_id, dim, scale, vector_int8, updated_at)
+     VALUES (?, 'augustine_conf', 'google/gemini-embedding-2', 1024, 0.008, ?, ?);`
+  ).run(pId, makeInt8Vec(1024, 2), now);
+
+  // Seed a text journal entry AND a captionless photo memory
+  db.prepare(
+    `INSERT INTO journal_segments (id, created_at, updated_at, segment_type, text, position_index, parent_date)
+     VALUES ('seg_txt_1', ?, ?, 'text', 'Feeling restless and longing for stillness in prayer tonight.', 0, '2026-11-28');`
+  ).run(now, now);
+  db.prepare(
+    `INSERT INTO journal_segments (id, created_at, updated_at, segment_type, text, position_index, parent_date)
+     VALUES ('seg_photo_1', ?, ?, 'photo', '', 1, '2026-11-28');`
+  ).run(now, now);
+  db.prepare(
+    `INSERT INTO diary_media (id, segment_id, kind, local_uri, mime_type, byte_size, captured_at, processing_status, created_at, updated_at)
+     VALUES ('dm_photo_1', 'seg_photo_1', 'photo', 'file:///diary_media/photos/sunrise.jpg', 'image/jpeg', 2048, ?, 'ready', ?, ?);`
+  ).run(now, now, now);
+
+  // Verify reembedService.ts multimodal journal query discovers BOTH text entry and captionless photo!
+  const pendingMultimodal = db
+    .prepare(
+      `SELECT js.id, js.text, dm.local_uri AS photo_uri, dm.thumb_uri AS thumb_uri
+       FROM journal_segments js
+       LEFT JOIN diary_media dm ON dm.segment_id = js.id AND dm.kind = 'photo'
+       LEFT JOIN journal_segment_vectors jsv
+         ON jsv.segment_id = js.id AND jsv.model_id = ?
+       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+         AND (LENGTH(TRIM(COALESCE(js.text, ''))) >= 12 OR dm.id IS NOT NULL)
+         AND jsv.segment_id IS NULL
+       GROUP BY js.id
+       ORDER BY js.created_at DESC;`
+    )
+    .all('google/gemini-embedding-2');
+  assert.equal(pendingMultimodal.length, 2);
+  assert.ok(pendingMultimodal.some((r) => r.id === 'seg_photo_1' && r.photo_uri === 'file:///diary_media/photos/sunrise.jpg'));
+
+  // Store mirrored dual-space vectors (Gemini 2 1024d + Voyage-4-Nano 512d) for seg_txt_1
+  db.prepare(
+    `INSERT INTO journal_segment_vectors (segment_id, model_id, dim, scale, vector_int8, vector_blob, updated_at)
+     VALUES ('seg_txt_1', 'google/gemini-embedding-2', 1024, 0.008, ?, NULL, ?);`
+  ).run(makeInt8Vec(1024, 5), now);
+  db.prepare(
+    `INSERT INTO journal_segment_vectors (segment_id, model_id, dim, scale, vector_int8, vector_blob, updated_at)
+     VALUES ('seg_txt_1', 'voyage-4-nano', 512, 0.01, ?, NULL, ?);`
+  ).run(makeInt8Vec(512, 5), now);
+
+  // Verify patternsService.ts & offlinePatternsStore.ts space-isolated queries read vector_int8 cleanly without mixing dims
+  const g2Rows = db
+    .prepare(
+      `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob
+       FROM journal_segment_vectors jsv
+       WHERE jsv.model_id IN (?);`
+    )
+    .all('google/gemini-embedding-2');
+  assert.equal(g2Rows.length, 1);
+  assert.equal(g2Rows[0].dim, 1024);
+  assert.equal(g2Rows[0].vector_int8.byteLength, 1024);
+
+  const localRows = db
+    .prepare(
+      `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob
+       FROM journal_segment_vectors jsv
+       WHERE jsv.model_id IN (?);`
+    )
+    .all('voyage-4-nano');
+  assert.equal(localRows.length, 1);
+  assert.equal(localRows[0].dim, 512);
+  assert.equal(localRows[0].vector_int8.byteLength, 512);
+
+  db.close();
+});
+
 // ── 4. Live OpenRouter Public Catalog Endpoints Verification ────────────────
 
 async function fetchJson(url) {
@@ -531,11 +623,12 @@ async function fetchJson(url) {
   return res.json();
 }
 
-await test('Live OpenRouter /embeddings/models returns defaults (voyage-4-large, qwen3-embedding-8b, embed-5-pro)', async () => {
+await test('Live OpenRouter /embeddings/models returns defaults (gemini-embedding-2, voyage-4-large, qwen3-embedding-8b, embed-5-pro)', async () => {
   const json = await fetchJson('https://openrouter.ai/api/v1/embeddings/models');
   const ids = new Set((json.data ?? []).map((m) => m.id));
   assert.ok(ids.size >= 20, `Expected >=20 embedding models, got ${ids.size}`);
   for (const required of [
+    'google/gemini-embedding-2',
     'mongodb/voyage-4-large',
     'mongodb/voyage-4',
     'mongodb/voyage-4-lite',

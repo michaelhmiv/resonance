@@ -31,10 +31,12 @@ jobs:
           npm run typecheck
           npm run typecheck:web
       - name: Core Essence & Fusion Unit Verification
-        run: node scripts/verify-essence-retrieval.mjs
+        run: |
+          node scripts/verify-essence-retrieval.mjs
+          node scripts/verify-openrouter-diary.mjs
       - name: Existing OpenRouter SQLite E2E suite
         run: node scripts/test-openrouter-diary-e2e.mjs
-      - name: Live OpenRouter Strict ZDR Verification (DeepSeek Flash Latest & Canonical Models)
+      - name: Live OpenRouter Strict ZDR & Gemini Embedding 2 Multimodal Verification
         if: ${{ env.OPENROUTER_API_KEY != '' }}
         run: |
           node - <<'NODE'
@@ -115,7 +117,53 @@ jobs:
             console.error('FAIL: google/gemini-2.5-flash failed data_collection: deny check!');
             process.exit(1);
           }
-          console.log('PASS: DeepSeek Flash Latest & Muse Ember verified on strict OpenRouter ZDR; Gemini Vision/OCR verified on data_collection: deny.');
+
+          // Probe default cloud embedder: google/gemini-embedding-2 (1024d text + multimodal image_url)
+          async function probeEmbed(label, input) {
+            const t0 = Date.now();
+            const res = await fetch('https://openrouter.ai/api/v1/embeddings', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'HTTP-Referer': 'https://resonance.app',
+                'X-Title': 'Resonance Embed CI Check',
+              },
+              body: JSON.stringify({
+                model: 'google/gemini-embedding-2',
+                input,
+                dimensions: 1024,
+                encoding_format: 'float',
+                provider: { data_collection: 'deny' },
+              }),
+            });
+            const ms = Date.now() - t0;
+            const txt = await res.text();
+            if (!res.ok) {
+              console.error(`FAIL [${label}] HTTP ${res.status}: ${txt.slice(0, 300)}`);
+              process.exit(1);
+            }
+            const json = JSON.parse(txt);
+            const dim = json.data?.[0]?.embedding?.length ?? 0;
+            console.log(`[${label}] google/gemini-embedding-2: status=200 dim=${dim} ms=${ms} cost=${json.usage?.cost ?? 'n/a'}`);
+            if (dim !== 1024) {
+              console.error(`FAIL [${label}] expected 1024d vector, got ${dim}`);
+              process.exit(1);
+            }
+          }
+
+          await probeEmbed('text-embed', ['The Lord is my shepherd; I shall not want.']);
+          const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+          await probeEmbed('multimodal-photo-embed', [
+            {
+              content: [
+                { type: 'text', text: 'Quiet morning sunrise journal photo' },
+                { type: 'image_url', image_url: { url: tinyPng } },
+              ],
+            },
+          ]);
+
+          console.log('PASS: DeepSeek Flash Latest & Muse Ember verified on strict ZDR; Gemini 2.5 Flash & Gemini Embedding 2 (1024d text + multimodal) verified on data_collection: deny.');
           NODE
       - name: Live HF AutoTokenizer vs Pure-TS ByteLevel BPE Parity Test (Voyage-4-Nano & Qwen3-Reranker)
         if: ${{ github.event_name == 'workflow_dispatch' }}

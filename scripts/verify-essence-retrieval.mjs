@@ -240,4 +240,89 @@ test('Mobile and Web OpenRouter chat clients enforce strict ZDR (data_collection
   );
 });
 
+test('Gemini Embedding 2 (1024d multimodal) is default OpenRouter embedder & decodeStoredVector handles INT8 + Float32', () => {
+  assert.equal(embMod.DEFAULT_OPENROUTER_EMBEDDING_MODEL, 'google/gemini-embedding-2');
+  assert.equal(embMod.getPreferredOpenRouterEmbedDim('google/gemini-embedding-2'), 1024);
+  assert.equal(embMod.modelSupportsMultimodalEmbeddings('google/gemini-embedding-2'), true);
+  assert.equal(embMod.isVoyage4SharedSpace('google/gemini-embedding-2'), false);
+  assert.equal(embMod.getVectorSpaceId('google/gemini-embedding-2'), 'google/gemini-embedding-2');
+
+  // Round-trip INT8 1024d row (vector_blob = null)
+  const raw1024 = new Float32Array(1024);
+  for (let i = 0; i < 1024; i++) raw1024[i] = Math.cos(i * 0.07);
+  const { quantized, scale } = embMod.quantizeVectorInt8(raw1024, 1024);
+  const qBytes = new Uint8Array(quantized.buffer, quantized.byteOffset, quantized.byteLength);
+  const decodedInt8 = embMod.decodeStoredVector({
+    dim: 1024,
+    scale,
+    vector_int8: qBytes,
+    vector_blob: null,
+  });
+  assert.ok(decodedInt8 && decodedInt8.length === 1024);
+  assert.ok(embMod.cosineSimilarity(raw1024, decodedInt8) > 0.999);
+
+  // Round-trip legacy Float32 vector_blob row (vector_int8 = null)
+  const raw512 = new Float32Array(512);
+  for (let i = 0; i < 512; i++) raw512[i] = Math.sin(i * 0.11);
+  const blob = new Uint8Array(embMod.vectorToBlob(raw512));
+  const decodedBlob = embMod.decodeStoredVector({
+    dim: 512,
+    scale: null,
+    vector_int8: null,
+    vector_blob: blob,
+  });
+  assert.ok(decodedBlob && decodedBlob.length === 512);
+  assert.ok(embMod.cosineSimilarity(raw512, decodedBlob) > 0.99999);
+
+  // Truncated INT8 row with no blob returns null safely
+  assert.equal(
+    embMod.decodeStoredVector({
+      dim: 1024,
+      scale,
+      vector_int8: qBytes.subarray(0, 512),
+      vector_blob: null,
+    }),
+    null
+  );
+});
+
+test('Dual-space offline redundancy, Patterns/Bookshelf isolation & multimodal photo re-embed invariants hold', () => {
+  const patternsSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/embedding/patternsService.ts'),
+    'utf8'
+  );
+  assert.ok(patternsSrc.includes('decodeStoredVector'), 'patternsService must decode vector_int8 & vector_blob');
+  assert.ok(patternsSrc.includes('WHERE model_id IN'), 'patternsService must isolate vector spaces by model_id');
+  assert.ok(patternsSrc.includes("'photo'"), 'patternsService must include photo/voice/video diary segments');
+
+  const bookshelfSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/embedding/offlinePatternsStore.ts'),
+    'utf8'
+  );
+  assert.ok(bookshelfSrc.includes('decodeStoredVector'), 'offlinePatternsStore must decode vector_int8 & vector_blob');
+  assert.ok(bookshelfSrc.includes('AND model_id IN'), 'offlinePatternsStore must filter passage_vectors by model_id');
+
+  const reembedSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/openrouter/reembedService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    reembedSrc.includes('embedMultimodalViaOpenRouter'),
+    'reembedService must re-embed existing diary photos multimodally'
+  );
+
+  const resSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
+    'utf8'
+  );
+  assert.ok(resSrc.includes('loadedMatricesBySpace'), 'resonanceService must cache matrices per vector space');
+  assert.ok(resSrc.includes('mirrorSegmentVectorLocally'), 'resonanceService must mirror cloud segments to local Voyage-4-Nano');
+
+  const hlSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/embedding/highlightEmbeddingService.ts'),
+    'utf8'
+  );
+  assert.ok(hlSrc.includes('mirrorHighlightVectorLocally'), 'highlightEmbeddingService must mirror cloud highlights to local Voyage-4-Nano');
+});
+
 console.log(`\nAll ${passed} checks passed.\n`);

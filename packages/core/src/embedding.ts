@@ -684,9 +684,49 @@ export function blobToVector(blob: Uint8Array | ArrayBuffer): Float32Array {
   return new Float32Array(buf);
 }
 
+/**
+ * Decode a stored SQLite embedding row (`journal_segment_vectors`, `passage_vectors`,
+ * `highlight_vectors`) that may hold either compact INT8 (`vector_int8` + `scale` + `dim`)
+ * or legacy Float32 (`vector_blob`). Returns `null` if invalid or truncated.
+ */
+export function decodeStoredVector(row: {
+  dim?: number | null;
+  scale?: number | null;
+  vector_int8?: Uint8Array | ArrayBuffer | null;
+  vector_blob?: Uint8Array | ArrayBuffer | null;
+}): Float32Array | null {
+  if (
+    row.vector_int8 != null &&
+    row.scale != null &&
+    Number.isFinite(row.scale) &&
+    row.dim != null &&
+    row.dim > 0
+  ) {
+    const raw =
+      row.vector_int8 instanceof Uint8Array
+        ? row.vector_int8
+        : new Uint8Array(row.vector_int8);
+    if (raw.byteLength >= row.dim) {
+      const signed = new Int8Array(raw.buffer, raw.byteOffset, row.dim);
+      return dequantizeVectorInt8(signed, row.scale);
+    }
+  }
+  if (row.vector_blob != null) {
+    const byteLen =
+      row.vector_blob instanceof ArrayBuffer
+        ? row.vector_blob.byteLength
+        : row.vector_blob.byteLength;
+    if (byteLen >= 4 && byteLen % 4 === 0) {
+      const vec = blobToVector(row.vector_blob);
+      if (vec.length > 0) return vec;
+    }
+  }
+  return null;
+}
+
 // ── OpenRouter defaults & Vector-Space compatibility helpers ────────────────
 
-export const DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'mongodb/voyage-4-large';
+export const DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'google/gemini-embedding-2';
 export const DEFAULT_OPENROUTER_RERANKER_MODEL = 'qwen/qwen3-reranker-8b';
 export const DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL = '~deepseek/deepseek-flash-latest';
 export const DEFAULT_OPENROUTER_ESSENCE_MODEL = 'google/gemini-2.5-flash-lite';

@@ -12,7 +12,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 // 1. Core vector-space & OpenRouter helpers exist
 const coreEmb = read('packages/core/src/embedding.ts');
-assert.match(coreEmb, /DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'mongodb\/voyage-4-large'/);
+assert.match(coreEmb, /DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'google\/gemini-embedding-2'/);
 assert.match(coreEmb, /DEFAULT_OPENROUTER_RERANKER_MODEL = 'qwen\/qwen3-reranker-8b'/);
 assert.match(coreEmb, /DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = 'openai\/whisper-large-v3-turbo'/);
 assert.match(coreEmb, /DEFAULT_OPENROUTER_VISION_MODEL = 'google\/gemini-2\.5-flash'/);

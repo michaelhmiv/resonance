@@ -8,12 +8,14 @@
  */
 
 import {
-  blobToVector,
+  VOYAGE4_SHARED_SPACE_MODELS,
   buildBookBridgesFromData,
   buildConcordanceDayDetail,
   buildConcordanceSummary,
   classifyLiteratureGroup,
+  decodeStoredVector,
   dotProductFloat32Int8,
+  isVoyage4SharedSpace,
   LITERATURE_SHELF_GROUPS,
   normalizePatternDate,
   parseBibleBookName,
@@ -32,6 +34,7 @@ import {
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
 import { getCrossReferences } from '../db/queries/readingQueries';
+import { getActiveEmbeddingModelId } from '../openrouter/openrouterStore';
 
 function inWindow(date: string | null, start: string, end: string): boolean {
   return Boolean(date && date >= start && date <= end);
@@ -218,8 +221,10 @@ async function loadLocalRaw(
 }
 
 /**
- * Score a single book's Migration-v3 int8 `passage_vectors` against recent
- * `journal_segment_vectors` for true on-device semantic bridges (512d Voyage-4-Nano).
+ * Score a single book's `passage_vectors` against recent `journal_segment_vectors`
+ * (including text, voice, photo, and video diary memories) within one consistent
+ * vector space (active cloud model such as `google/gemini-embedding-2` first,
+ * falling back cleanly to local `voyage-4-nano` 512d).
  * Returns [] cleanly when vectors haven't been embedded yet so lexical/cross-ref
  * bridges take over seamlessly.
  */
@@ -231,45 +236,85 @@ async function computeBookVectorBridges(
 ): Promise<VectorBridgeHit[]> {
   if (bookIds.length === 0 || bookPassages.length === 0) return [];
 
-  const journalVecRows = await safeAll<{
-    segment_id: string;
-    vector_blob: Uint8Array;
-    text: string | null;
-    created_at: number;
-  }>(
-    `SELECT jsv.segment_id, jsv.vector_blob, js.text, js.created_at
-     FROM journal_segment_vectors jsv
-     JOIN journal_segments js ON js.id = jsv.segment_id
-     WHERE js.segment_type = 'text' AND js.text IS NOT NULL AND jsv.vector_blob IS NOT NULL
-     ORDER BY js.created_at DESC
-     LIMIT 20;`,
-  );
+  const activeModel = getActiveEmbeddingModelId('search');
+  const candidateSpaces: string[][] = isVoyage4SharedSpace(activeModel)
+    ? [[...VOYAGE4_SHARED_SPACE_MODELS]]
+    : [[activeModel], [...VOYAGE4_SHARED_SPACE_MODELS]];
 
-  const queries = journalVecRows
-    .filter((r) => inWindow(normalizePatternDate(r.created_at), start, end))
-    .map((r) => ({
-      vec: blobToVector(r.vector_blob),
-      date: normalizePatternDate(r.created_at),
-      text: r.text ?? '',
-    }))
-    .filter((q) => q.vec.length > 0 && q.text.trim().length >= 12);
+  const bookPlaceholders = bookIds.map(() => '?').join(', ');
 
-  if (queries.length === 0) return [];
-
-  const placeholders = bookIds.map(() => '?').join(', ');
-  const pvRows = await safeAll<{
+  let queries: Array<{ vec: Float32Array; date: string; text: string }> = [];
+  let pvRows: Array<{
     passage_id: number;
     dim: number;
     scale: number;
     vector_int8: Uint8Array;
-  }>(
-    `SELECT passage_id, dim, scale, vector_int8
-     FROM passage_vectors
-     WHERE book_id IN (${placeholders})
-     LIMIT 600;`,
-    bookIds,
-  );
-  if (pvRows.length === 0) return [];
+  }> = [];
+
+  for (const modelIds of candidateSpaces) {
+    const modelPlaceholders = modelIds.map(() => '?').join(', ');
+    const journalVecRows = await safeAll<{
+      segment_id: string;
+      dim: number | null;
+      scale: number | null;
+      vector_int8: Uint8Array | null;
+      vector_blob: Uint8Array | null;
+      text: string | null;
+      created_at: number;
+    }>(
+      `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob,
+              js.text, js.created_at
+       FROM journal_segment_vectors jsv
+       JOIN journal_segments js ON js.id = jsv.segment_id
+       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+         AND jsv.model_id IN (${modelPlaceholders})
+         AND (jsv.vector_int8 IS NOT NULL OR jsv.vector_blob IS NOT NULL)
+       ORDER BY js.created_at DESC
+       LIMIT 30;`,
+      modelIds,
+    );
+
+    const decodedQueries = journalVecRows
+      .filter((r) => inWindow(normalizePatternDate(r.created_at), start, end))
+      .map((r) => {
+        const vec = decodeStoredVector(r);
+        return vec
+          ? {
+              vec,
+              date: normalizePatternDate(r.created_at),
+              text: r.text ?? '',
+            }
+          : null;
+      })
+      .filter(
+        (q): q is { vec: Float32Array; date: string; text: string } =>
+          q !== null && q.vec.length > 0 && q.text.trim().length >= 12,
+      );
+
+    if (decodedQueries.length === 0) continue;
+
+    const candidatePvRows = await safeAll<{
+      passage_id: number;
+      dim: number;
+      scale: number;
+      vector_int8: Uint8Array;
+    }>(
+      `SELECT passage_id, dim, scale, vector_int8
+       FROM passage_vectors
+       WHERE book_id IN (${bookPlaceholders})
+         AND model_id IN (${modelPlaceholders})
+       LIMIT 600;`,
+      [...bookIds, ...modelIds],
+    );
+
+    if (candidatePvRows.length > 0) {
+      queries = decodedQueries;
+      pvRows = candidatePvRows;
+      break;
+    }
+  }
+
+  if (queries.length === 0 || pvRows.length === 0) return [];
 
   const passageById = new Map<number, CandidateBookPassage>();
   for (const p of bookPassages) passageById.set(p.id, p);
