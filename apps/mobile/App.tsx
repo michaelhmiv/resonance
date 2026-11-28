@@ -31,6 +31,7 @@ import { useSettingsStore } from './src/settings/settingsStore';
 import { useOfflineEngineStore } from './src/packages/offlineEngineManager';
 import { usePersonalLibraryStore } from './src/personal/personalLibraryService';
 import { useOpenRouterStore } from './src/openrouter/openrouterStore';
+import { useReembedStore } from './src/openrouter/reembedService';
 import { useDiaryMediaStore } from './src/diary/diaryMediaService';
 import { backfillUnembeddedHighlights } from './src/embedding/highlightEmbeddingService';
 import { RootNavigator } from './src/navigation/RootNavigator';
@@ -68,6 +69,7 @@ function AppContent(): ReactNode {
         ]).finally(() => {
           void useOfflineEngineStore.getState().initialize();
           void usePersonalLibraryStore.getState().initialize();
+          void useReembedStore.getState().resumePendingReembed();
           void useDiaryMediaStore.getState().processPendingMediaQueue();
         });
         return db;
@@ -91,6 +93,7 @@ function AppContent(): ReactNode {
       useOfflineEngineStore.getState().handleAppStateChange(nextState);
       if (nextState === 'active') {
         void usePersonalLibraryStore.getState().resumeBackgroundWork();
+        void useReembedStore.getState().resumePendingReembed();
         void useDiaryMediaStore.getState().processPendingMediaQueue();
         void backfillUnembeddedHighlights();
       }

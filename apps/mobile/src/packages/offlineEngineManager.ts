@@ -32,6 +32,12 @@ import {
   type DownloadArtifactSpec,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
+import {
+  acquireBackgroundTask,
+  isBackgroundKeepAliveActive,
+  releaseBackgroundTask,
+  updateBackgroundTask,
+} from '../utils/backgroundKeepAlive';
 
 // ── Paths ───────────────────────────────────────────────────────────────────
 
@@ -787,7 +793,14 @@ export const useOfflineEngineStore = create<OfflineEngineState>((set, get) => {
       backgroundCheckpointRequested = false;
       set({ phase: 'downloading', errorMessage: null });
       await setSetting(KEY_ENGINE_AUTO_RESUME, 'true');
+      await acquireBackgroundTask('engine_download', {
+        title: 'Downloading Offline Engine',
+        text: 'Voyage-4-Nano & Scripture vectors…',
+        progress: 0,
+        max: 100,
+      });
 
+      try {
       // Best-effort refresh so bible-web URL/SHA is current if published
       await get().syncCorpusManifest();
 
@@ -825,15 +838,23 @@ export const useOfflineEngineStore = create<OfflineEngineState>((set, get) => {
           g.totalBytes += art.sizeBytes;
           if (art.sizeBytes > 0 && dl < art.sizeBytes * 0.99) g.ready = false;
         }
+        const dlBytes =
+          groups.embedder.downloadedBytes + groups.corpus.downloadedBytes;
+        const totBytes =
+          groups.embedder.totalBytes + groups.corpus.totalBytes;
+        const pct =
+          totBytes > 0 ? Math.min(100, Math.round((dlBytes / totBytes) * 100)) : 0;
         set({
           activeArtifactLabel: activeLabel,
           groups,
-          downloadedBytes:
-            groups.embedder.downloadedBytes +
-            groups.corpus.downloadedBytes,
-          totalBytes:
-            groups.embedder.totalBytes +
-            groups.corpus.totalBytes,
+          downloadedBytes: dlBytes,
+          totalBytes: totBytes,
+        });
+        updateBackgroundTask('engine_download', {
+          title: 'Downloading Offline Engine',
+          text: activeLabel ? `${activeLabel} (${pct}%)` : `${pct}% downloaded`,
+          progress: pct,
+          max: 100,
         });
         if (!embedderReadyNotified && groups.embedder.ready) {
           embedderReadyNotified = true;
@@ -997,6 +1018,9 @@ export const useOfflineEngineStore = create<OfflineEngineState>((set, get) => {
         return true;
       }
       return false;
+      } finally {
+        void releaseBackgroundTask('engine_download');
+      }
     },
 
     async pauseDownload() {
@@ -1317,6 +1341,11 @@ export const useOfflineEngineStore = create<OfflineEngineState>((set, get) => {
 
     handleAppStateChange(nextState: string) {
       if (nextState === 'background') {
+        // When Android's dataSync foreground service is actively keeping the process
+        // and network alive, let ongoing downloads finish uninterrupted in background.
+        if (isBackgroundKeepAliveActive()) {
+          return;
+        }
         // Checkpoint active engine resumable without disabling auto-resume
         if (activeDownloadResumable) {
           backgroundCheckpointRequested = true;
@@ -1417,6 +1446,7 @@ async function drainCatalogQueue(
 
   let anyInstalled = false;
   let completedCount = 0;
+  let keepAliveAcquired = false;
 
   try {
     while (true) {
@@ -1437,6 +1467,29 @@ async function drainCatalogQueue(
         set({ catalogQueueIds: rest });
         await setSetting(KEY_CATALOG_QUEUE, JSON.stringify(rest));
         continue;
+      }
+
+      if (!keepAliveAcquired) {
+        keepAliveAcquired = true;
+        await acquireBackgroundTask('catalog_download', {
+          title: `Downloading ${work.title}`,
+          text:
+            totalWorks > 1
+              ? `Book ${currentIndex} of ${totalWorks} · Church Library`
+              : 'Downloading Church Library book…',
+          progress: completedCount,
+          max: totalWorks,
+        });
+      } else {
+        updateBackgroundTask('catalog_download', {
+          title: `Downloading ${work.title}`,
+          text:
+            totalWorks > 1
+              ? `Book ${currentIndex} of ${totalWorks} · Church Library`
+              : 'Downloading Church Library book…',
+          progress: completedCount,
+          max: totalWorks,
+        });
       }
 
       const result = await downloadSingleWorkInternal(
@@ -1474,6 +1527,9 @@ async function drainCatalogQueue(
   } finally {
     catalogWorkerRunning = false;
     set({ activeCatalogDownload: null });
+    if (keepAliveAcquired) {
+      void releaseBackgroundTask('catalog_download');
+    }
   }
 
   return anyInstalled;

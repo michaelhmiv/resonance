@@ -443,6 +443,69 @@ test('Non-blocking Stage 1 loading & separate Stage 2 background embedding invar
   );
   assert.ok(barSrc.includes('pointerEvents="box-none"'), 'BackgroundActivityBar must never block touches on the rest of the app');
   assert.ok(barSrc.includes('Stage 1 of 2'), 'BackgroundActivityBar must clearly distinguish Stage 1 loading from Stage 2 embedding');
+  assert.ok(barSrc.includes('useReembedStore'), 'BackgroundActivityBar must also surface active library re-embedding');
+});
+
+test('Android dataSync Foreground Service keep-alive plugin & uninterrupted background embedding invariants hold', () => {
+  const appJson = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'apps/mobile/app.json'), 'utf8')
+  );
+  assert.ok(
+    appJson.expo.plugins.includes('./plugins/withBackgroundKeepAlive'),
+    'app.json must register ./plugins/withBackgroundKeepAlive'
+  );
+
+  const pluginSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/plugins/withBackgroundKeepAlive.js'),
+    'utf8'
+  );
+  assert.ok(pluginSrc.includes('android.permission.FOREGROUND_SERVICE'), 'Plugin must declare FOREGROUND_SERVICE');
+  assert.ok(pluginSrc.includes('android.permission.FOREGROUND_SERVICE_DATA_SYNC'), 'Plugin must declare FOREGROUND_SERVICE_DATA_SYNC');
+  assert.ok(pluginSrc.includes('android.permission.WAKE_LOCK'), 'Plugin must declare WAKE_LOCK');
+  assert.ok(pluginSrc.includes('android.permission.POST_NOTIFICATIONS'), 'Plugin must declare POST_NOTIFICATIONS');
+  assert.ok(pluginSrc.includes("android:foregroundServiceType': 'dataSync'"), 'Plugin must set foregroundServiceType=dataSync');
+  assert.ok(pluginSrc.includes('ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC'), 'Kotlin service must call startForeground with FOREGROUND_SERVICE_TYPE_DATA_SYNC');
+  assert.ok(pluginSrc.includes('override fun onTimeout(startId: Int, fgsType: Int)'), 'Kotlin service must handle Android 15+ dataSync onTimeout');
+  assert.ok(pluginSrc.includes('PARTIAL_WAKE_LOCK'), 'Kotlin service must hold partial WakeLock while active');
+  assert.ok(pluginSrc.includes('updateNotificationIfRunning'), 'Module must update running service notification without re-calling startForegroundService');
+  assert.ok(pluginSrc.includes('add(ResonanceBackgroundPackage())'), 'Plugin must register ResonanceBackgroundPackage in MainApplication.kt');
+
+  const keepAliveSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/utils/backgroundKeepAlive.ts'),
+    'utf8'
+  );
+  assert.ok(keepAliveSrc.includes('ResonanceBackgroundService'), 'JS coordinator must bridge to NativeModules.ResonanceBackgroundService');
+  assert.ok(keepAliveSrc.includes('POST_NOTIFICATIONS'), 'JS coordinator must gently request POST_NOTIFICATIONS on Android 13+');
+
+  const personalSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/personal/personalLibraryService.ts'),
+    'utf8'
+  );
+  assert.ok(personalSrc.includes("acquireBackgroundTask('personal_import'"), 'Stage 1 import must acquire personal_import keep-alive');
+  assert.ok(personalSrc.includes("acquireBackgroundTask('personal_embed'"), 'Stage 2 embedding must acquire personal_embed keep-alive');
+  assert.ok(personalSrc.includes("releaseBackgroundTask('personal_embed')"), 'Stage 2 embedding must release personal_embed keep-alive');
+  assert.ok(personalSrc.includes('maxAttempts'), 'Stage 2 embedding must retry transient background network hiccups');
+
+  const reembedSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/openrouter/reembedService.ts'),
+    'utf8'
+  );
+  assert.ok(reembedSrc.includes("acquireBackgroundTask('library_reembed'"), 'Re-embed service must acquire library_reembed keep-alive');
+  assert.ok(reembedSrc.includes("releaseBackgroundTask('library_reembed')"), 'Re-embed service must release library_reembed keep-alive');
+  assert.ok(reembedSrc.includes('runWithTransientRetry'), 'Re-embed service must retry transient network errors');
+  assert.ok(reembedSrc.includes('resumePendingReembed'), 'Re-embed service must persist and auto-resume interrupted jobs');
+
+  const engineSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/packages/offlineEngineManager.ts'),
+    'utf8'
+  );
+  assert.ok(engineSrc.includes('isBackgroundKeepAliveActive()'), 'offlineEngineManager must not pause downloads while foreground keep-alive is active');
+
+  const appSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/App.tsx'),
+    'utf8'
+  );
+  assert.ok(appSrc.includes('resumePendingReembed'), 'App.tsx must auto-resume any pending re-embed on startup/foreground');
 });
 
 console.log(`\nAll ${passed} checks passed.\n`);
