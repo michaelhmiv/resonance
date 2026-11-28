@@ -688,10 +688,32 @@ export function blobToVector(blob: Uint8Array | ArrayBuffer): Float32Array {
 
 export const DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'mongodb/voyage-4-large';
 export const DEFAULT_OPENROUTER_RERANKER_MODEL = 'qwen/qwen3-reranker-8b';
+export const DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL = '~deepseek/deepseek-flash-latest';
 export const DEFAULT_OPENROUTER_ESSENCE_MODEL = 'google/gemini-2.5-flash-lite';
-export const DEFAULT_OPENROUTER_LIBRARIAN_MODEL = 'google/gemini-2.5-flash';
+export const DEFAULT_OPENROUTER_LIBRARIAN_MODEL = '~deepseek/deepseek-flash-latest';
 export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = 'openai/whisper-large-v3-turbo';
 export const DEFAULT_OPENROUTER_VISION_MODEL = 'google/gemini-2.5-flash';
+
+/**
+ * Per-model request tuning for fast, structured JSON responses (Canonical Recall &
+ * ID-only Librarian). Benchmarked on 50 golden entries × 102,167 passages:
+ *   - DeepSeek Flash Latest (`reasoning: { enabled: false }`): 43/50 AnyEcho@5, 1.68s, $0.00022/entry
+ *   - Meta Muse Ember (`reasoning: { effort: 'low' }`, 2000 max_tokens): 41/50 AnyEcho@5, 3.15s, $0.00052/entry
+ *   - Gemini 2.5 Flash (default JSON): 38/50 AnyEcho@5, 1.78s, $0.00111/entry
+ */
+export function getCanonicalModelRequestTuning(modelId: string): {
+  maxTokens: number;
+  reasoning?: Record<string, unknown>;
+} {
+  const norm = modelId.trim().toLowerCase();
+  if (norm.includes('deepseek') && norm.includes('flash')) {
+    return { maxTokens: 900, reasoning: { enabled: false } };
+  }
+  if (norm.includes('muse-ember')) {
+    return { maxTokens: 2000, reasoning: { effort: 'low' } };
+  }
+  return { maxTokens: 900 };
+}
 
 /** Maximum video clip size (15 MB) for direct OpenRouter video_url upload before keyframe fallback. */
 export const OPENROUTER_DIRECT_VIDEO_MAX_BYTES = 15 * 1024 * 1024;

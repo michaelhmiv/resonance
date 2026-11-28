@@ -871,6 +871,7 @@ export type OpenRouterRoutingMode = 'local_only' | 'cloud_with_fallback' | 'hybr
 export type OpenRouterTaskKind =
   | 'embedding'
   | 'rerank'
+  | 'canonical_recall'
   | 'essence_distill'
   | 'librarian'
   | 'transcription'
@@ -881,6 +882,8 @@ export type OpenRouterTaskKind =
 export interface OpenRouterFeatureFlags {
   embeddings: boolean;
   reranking: boolean;
+  /** Direct Canonical Recall: 1 fast ZDR call resolving verbatim Scripture & installed classic works. */
+  canonicalRecall: boolean;
   /** Hidden internal query essence translation / multi-lens HyDE (zero prose shown). */
   essenceSearch: boolean;
   /** ID-only Librarian selection over candidate echoes (returns IDs only, zero prose). */

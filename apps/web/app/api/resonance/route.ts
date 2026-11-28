@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { open, readFile, writeFile } from 'fs/promises';
 import { existsSync, readFileSync, statSync } from 'fs';
+import { parseScriptureReference, resolveBibleBookName } from '@resonance/core';
 import { lexicalResonance } from '../../../lib/resonance-fallback';
 import {
   getDevUserId,
@@ -685,10 +686,168 @@ export async function POST(req: NextRequest) {
 
         let topScripture: ReturnType<typeof toCard>[] = [];
         let topVoices: ReturnType<typeof toCard>[] = [];
+        let usedCanonicalRecall = false;
         let usedLibrarian = false;
 
-        // Stage 2: ID-Only Librarian selection over balanced top-18 Scripture + top-22 Voices
+        // Stage 2A: Direct Canonical Recall (~deepseek/deepseek-flash-latest, strict ZDR)
+        // Deterministically verified verbatim against local corpus metadata + HNSW work lookup
         if (text && text.trim().length >= 16 && serverApiKey) {
+          try {
+            const [{ recallCanonicalEchoesServer }, { embedText }] = await Promise.all([
+              import('../../../lib/essence-search'),
+              import('../../../lib/embed-text'),
+            ]);
+            const workMap = new Map<string, { workId: string; author: string; title: string }>();
+            for (const m of meta) {
+              if (m.translation != null) continue;
+              if (!isVoiceBookEnabled(m.book_id, enabledBooks)) continue;
+              if (!workMap.has(m.book_id)) {
+                workMap.set(m.book_id, {
+                  workId: m.book_id,
+                  author: m.author ?? '',
+                  title: m.work ?? m.book_id,
+                });
+              }
+            }
+            const recall = await recallCanonicalEchoesServer(
+              text,
+              Array.from(workMap.values()),
+              serverApiKey,
+            );
+            if (recall && (recall.bibleRefs.length > 0 || recall.witnessTargets.length > 0)) {
+              // 1. Deterministically resolve Bible references against corpus metadata
+              const seenBooks = new Set<string>();
+              const seenPassageKeys = new Set<string>();
+              for (let rIdx = 0; rIdx < recall.bibleRefs.length; rIdx++) {
+                if (topScripture.length >= MAX_PER_CATEGORY) break;
+                const parsed = parseScriptureReference(recall.bibleRefs[rIdx]);
+                if (!parsed) continue;
+                const bk = parsed.bookName.toLowerCase();
+                if (seenBooks.has(bk)) continue;
+
+                const chapterRows = meta.filter(
+                  (m) =>
+                    m.translation != null &&
+                    m.chapter === parsed.chapter &&
+                    resolveBibleBookName(m.book_id) === parsed.bookName,
+                );
+                if (chapterRows.length === 0) continue;
+                const maxV = chapterRows.reduce(
+                  (acc, r) => Math.max(acc, r.verse_end ?? r.verse_start ?? 0),
+                  0,
+                );
+                if (parsed.verseStart !== null && maxV > 0 && parsed.verseStart > maxV) continue;
+
+                let bestRow = chapterRows[0];
+                let bestOv = -1;
+                let bestScore = -999;
+                for (const row of chapterRows) {
+                  let ov = 0;
+                  if (parsed.verseStart !== null) {
+                    const reqS = parsed.verseStart;
+                    const reqE = parsed.verseEnd ?? parsed.verseStart;
+                    const cS = row.verse_start ?? 1;
+                    const cE = row.verse_end ?? cS;
+                    ov = Math.max(0, Math.min(reqE, cE) - Math.max(reqS, cS) + 1);
+                  }
+                  const s = bestSim.get(passageKey(row)) ?? 0;
+                  if (ov > bestOv || (ov === bestOv && s > bestScore)) {
+                    bestOv = ov;
+                    bestScore = s;
+                    bestRow = row;
+                  }
+                }
+                const pk = passageKey(bestRow);
+                if (seenPassageKeys.has(pk)) continue;
+                seenBooks.add(bk);
+                seenPassageKeys.add(pk);
+                topScripture.push(
+                  toCard(bestRow, Math.max(bestScore, Math.min(0.95, 0.9 - rIdx * 0.05)), 'scripture'),
+                );
+              }
+
+              // 2. Resolve targeted classic witnesses via work-scoped HNSW search
+              if (recall.witnessTargets.length > 0) {
+                const tEmbeds = await Promise.all(
+                  recall.witnessTargets.map((t) => embedText(t.themeQuery, serverApiKey).catch(() => null)),
+                );
+                for (let ti = 0; ti < recall.witnessTargets.length; ti++) {
+                  if (topVoices.length >= MAX_PER_CATEGORY) break;
+                  const target = recall.witnessTargets[ti];
+                  const tVec = tEmbeds[ti]?.vector;
+                  let pickedMeta: PassageMeta | null = null;
+                  let pickedSim = 0;
+
+                  if (tVec && tVec.length === corpus.dim) {
+                    for (const hit of corpus.search(tVec, 240, 200)) {
+                      const mi = keyToMeta.get(hit.key);
+                      if (mi === undefined) continue;
+                      const m = meta[mi];
+                      if (m.book_id !== target.workId || seenPassageKeys.has(hit.key)) continue;
+                      pickedMeta = m;
+                      pickedSim = hit.similarity;
+                      break;
+                    }
+                  }
+                  if (!pickedMeta) {
+                    const fromPool = voicePool.find((v) => {
+                      const mi = keyToMeta.get(v.key);
+                      return mi !== undefined && meta[mi].book_id === target.workId && !seenPassageKeys.has(v.key);
+                    });
+                    if (fromPool) {
+                      pickedMeta = meta[keyToMeta.get(fromPool.key)!];
+                      pickedSim = fromPool.sim;
+                    }
+                  }
+                  if (pickedMeta) {
+                    seenPassageKeys.add(passageKey(pickedMeta));
+                    topVoices.push(
+                      toCard(pickedMeta, Math.max(pickedSim, Math.min(0.94, 0.86 - ti * 0.05)), 'voice'),
+                    );
+                  }
+                }
+              }
+
+              if (topScripture.length > 0 || topVoices.length > 0) {
+                usedCanonicalRecall = true;
+                // Backfill any remaining slots from vector pools with diversity caps
+                if (topScripture.length < MAX_PER_CATEGORY) {
+                  for (const s of scripturePool) {
+                    if (topScripture.length >= MAX_PER_CATEGORY) break;
+                    if (seenPassageKeys.has(s.key)) continue;
+                    const m = meta[keyToMeta.get(s.key)!];
+                    const bk = (resolveBibleBookName(m.book_id) ?? m.book_id).toLowerCase();
+                    if (seenBooks.has(bk)) continue;
+                    seenBooks.add(bk);
+                    seenPassageKeys.add(s.key);
+                    topScripture.push(toCard(m, s.sim, 'scripture'));
+                  }
+                }
+                if (topVoices.length < MAX_PER_CATEGORY) {
+                  const workCounts = new Map<string, number>();
+                  for (const v of topVoices) {
+                    workCounts.set(v.bookId.toLowerCase(), (workCounts.get(v.bookId.toLowerCase()) ?? 0) + 1);
+                  }
+                  for (const s of voicePool) {
+                    if (topVoices.length >= MAX_PER_CATEGORY) break;
+                    if (seenPassageKeys.has(s.key)) continue;
+                    const m = meta[keyToMeta.get(s.key)!];
+                    const wk = m.book_id.toLowerCase();
+                    if ((workCounts.get(wk) ?? 0) >= 2) continue;
+                    workCounts.set(wk, (workCounts.get(wk) ?? 0) + 1);
+                    seenPassageKeys.add(s.key);
+                    topVoices.push(toCard(m, s.sim, 'voice'));
+                  }
+                }
+              }
+            }
+          } catch (err) {
+            console.warn('[resonance] Web Canonical Recall fallback to Librarian:', err);
+          }
+        }
+
+        // Stage 2B (Fallback): ID-Only Librarian selection over balanced top-18 Scripture + top-22 Voices
+        if (!usedCanonicalRecall && text && text.trim().length >= 16 && serverApiKey) {
           try {
             const { selectEchoesViaLibrarianServer } = await import('../../../lib/essence-search');
             const libCands = [
@@ -739,7 +898,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Dense fallback with per-Bible-book cap (1) and per-work cap (2)
-        if (!usedLibrarian) {
+        if (!usedCanonicalRecall && !usedLibrarian) {
           const sBookCounts = new Map<string, number>();
           for (const s of scripturePool) {
             const m = keyToMeta.get(s.key)!;
@@ -761,6 +920,7 @@ export async function POST(req: NextRequest) {
         }
 
         const methodParts = ['semantic-vector'];
+        if (usedCanonicalRecall) methodParts.push('canonical-recall');
         if (extraQueryVecs.length > 0) methodParts.push('essence');
         if (usedLibrarian) methodParts.push('librarian');
         if (usedRelevantNotes > 0) methodParts.push('highlight-notes');

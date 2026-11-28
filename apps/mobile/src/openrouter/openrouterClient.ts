@@ -9,6 +9,7 @@
  */
 
 import {
+  DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
   DEFAULT_OPENROUTER_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_ESSENCE_MODEL,
   DEFAULT_OPENROUTER_LIBRARIAN_MODEL,
@@ -17,6 +18,7 @@ import {
   DEFAULT_OPENROUTER_VISION_MODEL,
   QWEN3_RERANKER_INSTRUCTION,
   estimateTokenCostUsd,
+  getCanonicalModelRequestTuning,
   getPreferredOpenRouterEmbedDim,
   l2Normalize,
   modelSupportsContextualEmbeddings,
@@ -302,11 +304,54 @@ export const RECOMMENDED_VISION_MODELS: readonly OpenRouterModelCatalogEntry[] =
   },
 ];
 
+export const RECOMMENDED_CANONICAL_MODELS: readonly OpenRouterModelCatalogEntry[] = [
+  {
+    id: '~deepseek/deepseek-flash-latest',
+    name: 'DeepSeek Flash Latest',
+    description: '86% conceptual echo recall · 1.7s · ~$0.0002/entry · Strict ZDR endpoints only',
+    contextLength: 1048576,
+    promptPricePerMillion: 0.036,
+    completionPricePerMillion: 0.5,
+    supportsImageInput: true,
+    supportsVideoInput: false,
+    supportsAudioInput: false,
+    recommended: true,
+    badge: 'Default · Best Value',
+  },
+  {
+    id: 'meta/muse-ember',
+    name: 'Meta Muse Ember',
+    description: '82% conceptual echo recall · US Meta/Vertex ZDR routing · ~$0.0005/entry',
+    contextLength: 1048576,
+    promptPricePerMillion: 0.1,
+    completionPricePerMillion: 0.5,
+    supportsImageInput: true,
+    supportsVideoInput: true,
+    supportsAudioInput: true,
+    recommended: true,
+    badge: 'US / Vertex ZDR',
+  },
+  {
+    id: 'google/gemini-2.5-flash',
+    name: 'Gemini 2.5 Flash',
+    description: '76% conceptual echo recall · Fast Google Vertex ZDR routing · ~$0.0011/entry',
+    contextLength: 1048576,
+    promptPricePerMillion: 0.3,
+    completionPricePerMillion: 2.5,
+    supportsImageInput: true,
+    supportsVideoInput: true,
+    supportsAudioInput: true,
+    recommended: true,
+    badge: 'Google Vertex',
+  },
+];
+
 // Price cache keyed by model ID (populated when catalog loads)
 const priceCache = new Map<string, { prompt: number; completion: number }>();
 for (const list of [
   RECOMMENDED_EMBEDDING_MODELS,
   RECOMMENDED_RERANKER_MODELS,
+  RECOMMENDED_CANONICAL_MODELS,
   RECOMMENDED_TRANSCRIPTION_MODELS,
   RECOMMENDED_VISION_MODELS,
 ]) {
@@ -337,10 +382,16 @@ function buildHeaders(apiKey: string, contentType = 'application/json'): Record<
   return headers;
 }
 
-function getProviderRouting(): { data_collection: 'deny' } | undefined {
-  return useOpenRouterStore.getState().zeroDataRetention
-    ? { data_collection: 'deny' }
-    : undefined;
+function getProviderRouting(
+  path: string
+): { data_collection: 'deny'; zdr?: true } | undefined {
+  if (!useOpenRouterStore.getState().zeroDataRetention) return undefined;
+  // On chat completions (private journal text, OCR, vision), enforce BOTH
+  // no-training (`data_collection: 'deny'`) AND strict Zero Data Retention (`zdr: true`).
+  if (path === '/chat/completions') {
+    return { data_collection: 'deny', zdr: true };
+  }
+  return { data_collection: 'deny' };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -367,12 +418,13 @@ async function openRouterFetch<T>(
 
   const method = options.method ?? 'POST';
   const maxRetries = options.maxRetries ?? 2;
+  const routing = getProviderRouting(path);
   const payload =
     options.body && method === 'POST'
       ? {
           ...options.body,
-          ...(getProviderRouting() && !('provider' in options.body)
-            ? { provider: getProviderRouting() }
+          ...(routing && !('provider' in options.body)
+            ? { provider: routing }
             : {}),
         }
       : undefined;
@@ -615,16 +667,18 @@ function mergeWithRecommended(
 }
 
 export async function fetchOpenRouterCatalog(
-  slot: 'embedding' | 'reranker' | 'transcription' | 'vision'
+  slot: 'embedding' | 'reranker' | 'canonical' | 'transcription' | 'vision'
 ): Promise<OpenRouterModelCatalogEntry[]> {
   const recommended =
     slot === 'embedding'
       ? RECOMMENDED_EMBEDDING_MODELS
       : slot === 'reranker'
         ? RECOMMENDED_RERANKER_MODELS
-        : slot === 'transcription'
-          ? RECOMMENDED_TRANSCRIPTION_MODELS
-          : RECOMMENDED_VISION_MODELS;
+        : slot === 'canonical'
+          ? RECOMMENDED_CANONICAL_MODELS
+          : slot === 'transcription'
+            ? RECOMMENDED_TRANSCRIPTION_MODELS
+            : RECOMMENDED_VISION_MODELS;
   const recMap = new Map(recommended.map((m) => [m.id, m]));
 
   try {
@@ -653,6 +707,16 @@ export async function fetchOpenRouterCatalog(
       const inMods = m.architecture?.input_modalities ?? [];
       if (slot === 'embedding' || slot === 'reranker' || slot === 'transcription') {
         return true;
+      }
+      if (slot === 'canonical') {
+        return (
+          (outMods.includes('text') || outMods.length === 0) &&
+          !idLower.includes('embed') &&
+          !idLower.includes('rerank') &&
+          !idLower.includes(':batch') &&
+          !idLower.includes('image-gen') &&
+          !idLower.includes('transcribe')
+        );
       }
       // vision / video
       return (
@@ -1209,7 +1273,11 @@ export async function selectEchoesViaOpenRouterLibrarian(
   options?: { modelId?: string; maxSelect?: number; contextKind?: 'journal' | 'passage' }
 ): Promise<string[] | null> {
   if (candidates.length === 0) return [];
-  const modelId = options?.modelId ?? DEFAULT_OPENROUTER_LIBRARIAN_MODEL;
+  const modelId =
+    options?.modelId ??
+    useOpenRouterStore.getState().canonicalModel ??
+    DEFAULT_OPENROUTER_LIBRARIAN_MODEL;
+  const tuning = getCanonicalModelRequestTuning(modelId);
   const maxSelect = options?.maxSelect ?? 6;
   const heading =
     options?.contextKind === 'passage' ? 'PASSAGE BEING READ:' : 'JOURNAL ENTRY:';
@@ -1230,8 +1298,10 @@ export async function selectEchoesViaOpenRouterLibrarian(
   const body: Record<string, unknown> = {
     model: modelId,
     temperature: 0,
-    max_tokens: 200,
+    max_tokens: tuning.maxTokens,
+    ...(tuning.reasoning ? { reasoning: tuning.reasoning } : {}),
     response_format: { type: 'json_object' },
+    usage: { include: true },
     messages: [
       { role: 'system', content: ID_ONLY_LIBRARIAN_SYSTEM_PROMPT },
       { role: 'user', content: userMsg },
@@ -1268,3 +1338,140 @@ export async function selectEchoesViaOpenRouterLibrarian(
   }
   return picked;
 }
+
+export interface InstalledCanonicalWork {
+  workId: string;
+  author: string;
+  title: string;
+}
+
+export interface CanonicalWitnessTarget {
+  workId: string;
+  themeQuery: string;
+}
+
+export interface CanonicalRecallResult {
+  /** Specific Scripture references to verify deterministically against local SQLite Bible. */
+  bibleRefs: string[];
+  /** Targeted installed classic works + short conceptual search phrases for work-scoped vector lookup. */
+  witnessTargets: CanonicalWitnessTarget[];
+  modelUsed: string;
+}
+
+/**
+ * Direct Canonical Recall (strict ZDR, zero user-facing prose):
+ * Single fast LLM call returning ONLY real Scripture chapter:verse references and
+ * targeted work_ids from the user's installed Church Library catalog. Every result
+ * is resolved and verified verbatim against the user's local SQLite corpus.
+ *
+ * Benchmarked on 50 golden entries × 102,167 passages (`~deepseek/deepseek-flash-latest`):
+ *   - 37/50 ExactBible@5 (74%), 43/50 AnyEcho@5 (86%), 250/250 (100%) valid refs,
+ *     1.68s avg latency, ~$0.00022/entry.
+ */
+export async function recallCanonicalEchoesViaOpenRouter(
+  queryText: string,
+  installedWorks: InstalledCanonicalWork[],
+  options?: {
+    modelId?: string;
+    contextKind?: 'journal' | 'passage';
+    excludeSource?: string;
+  }
+): Promise<CanonicalRecallResult | null> {
+  const trimmed = queryText.trim();
+  if (trimmed.length < 16) return null;
+
+  const modelId =
+    options?.modelId ??
+    useOpenRouterStore.getState().canonicalModel ??
+    DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL;
+  const tuning = getCanonicalModelRequestTuning(modelId);
+  const validWorkIds = new Set(installedWorks.map((w) => w.workId));
+
+  const catalogBlock =
+    installedWorks.length > 0
+      ? `\n\nINSTALLED CLASSIC WORKS CATALOG:\n${installedWorks
+          .slice(0, 120)
+          .map((w) => `- ${w.workId} (${w.author ? `${w.author} — ` : ''}${w.title})`)
+          .join('\n')}`
+      : '';
+
+  const witnessRule =
+    installedWorks.length > 0
+      ? '3. For classic witnesses, pick up to 4 works ONLY from the installed work_id catalog below, paired with a concise conceptual theme phrase (6-14 words) to locate the best verbatim passage inside that work.\n'
+      : '3. Return "witness_targets": [] because no classic works are currently installed.\n';
+
+  const excludeHint =
+    options?.contextKind === 'passage' && options.excludeSource
+      ? ` Do NOT return the exact passage currently being read (${options.excludeSource}); return distinct echoing passages from other books/chapters.`
+      : '';
+
+  const systemPrompt =
+    'You are a deeply learned, restrained spiritual librarian with encyclopedic knowledge of ' +
+    'Christian Scripture (66-book Protestant canon, World English Bible) and classic Christian literature.\n' +
+    'Given a personal text, your ONLY job is to identify passages that resonate with the ' +
+    'DEEP HUMAN ESSENCE, METAPHOR, EMOTIONAL POSTURE, and SPIRITUAL NEED beneath the surface words.\n' +
+    'STRICT RULES:\n' +
+    '1. NEVER pick shallow literal-keyword matches whose tone or posture contradicts the writer.\n' +
+    "2. For Scripture, return up to 5 specific, real chapter-and-verse references (e.g. 'Psalms 42:1-5', " +
+    "'1 Kings 19:4-12', 'Luke 15:11-32') from DIFFERENT Bible books (max 1 per book). Only cite references you are confident exist." +
+    `${excludeHint}\n` +
+    witnessRule +
+    '4. Return STRICTLY valid JSON (no commentary, no prose advice) with schema:\n' +
+    '{"bible_refs": ["Book Chapter:Start-End", ...], "witness_targets": [{"work_id": "...", "theme_query": "..."}]}' +
+    catalogBlock;
+
+  const heading =
+    options?.contextKind === 'passage' ? 'Passage being read:' : 'Journal entry:';
+
+  const body: Record<string, unknown> = {
+    model: modelId,
+    temperature: 0.1,
+    max_tokens: tuning.maxTokens,
+    ...(tuning.reasoning ? { reasoning: tuning.reasoning } : {}),
+    response_format: { type: 'json_object' },
+    usage: { include: true },
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `${heading}\n"""${trimmed.slice(0, 2000)}"""` },
+    ],
+  };
+
+  const res = await openRouterFetch<{
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+  }>('/chat/completions', { method: 'POST', body, maxRetries: 1 });
+
+  await logUsage('canonical_recall', modelId, res.usage);
+  const content = res.choices?.[0]?.message?.content ?? '';
+  if (!content) return null;
+
+  const parsed = parseLooseJsonObject(content);
+  const bibleRefs: string[] = [];
+  if (Array.isArray(parsed.bible_refs)) {
+    for (const item of parsed.bible_refs) {
+      if (typeof item === 'string' && item.trim()) {
+        bibleRefs.push(item.trim());
+        if (bibleRefs.length >= 6) break;
+      }
+    }
+  }
+
+  const witnessTargets: CanonicalWitnessTarget[] = [];
+  const seenWork = new Set<string>();
+  if (Array.isArray(parsed.witness_targets)) {
+    for (const item of parsed.witness_targets) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const wid = typeof obj.work_id === 'string' ? obj.work_id.trim() : '';
+      const tq = typeof obj.theme_query === 'string' ? obj.theme_query.trim() : '';
+      if (!wid || !tq || !validWorkIds.has(wid) || seenWork.has(wid)) continue;
+      seenWork.add(wid);
+      witnessTargets.push({ workId: wid, themeQuery: tq });
+      if (witnessTargets.length >= 4) break;
+    }
+  }
+
+  if (bibleRefs.length === 0 && witnessTargets.length === 0) return null;
+  return { bibleRefs, witnessTargets, modelUsed: modelId };
+}
+
