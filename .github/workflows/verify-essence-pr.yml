@@ -247,7 +247,10 @@ jobs:
               ids = parse_js(r["choices"][0]["message"]["content"]).get("selected_ids") or []
               picks, seen = [], set()
               for x in ids:
-                  idx = int(x)
+                  try:
+                      idx = int(x)
+                  except Exception:
+                      continue
                   if 0 <= idx < len(sl) and idx not in seen:
                       seen.add(idx); picks.append(sl[idx])
               return {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": picks[:5]}
