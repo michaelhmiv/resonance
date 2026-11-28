@@ -21,9 +21,14 @@ import { Feather } from '@expo/vector-icons';
 import { modelSupportsMultimodalEmbeddings } from '@resonance/core';
 import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
 import {
+  backfillMissingActiveSpaceItems,
   formatShortModelName,
   getIndexCoverageReport,
+  repairDeviceVectorHealth,
+  runDeviceHealthAudit,
+  type DeviceHealthAuditReport,
   type EngineBadgeKind,
+  type HealthCheckStatus,
   type IndexCoverageReport,
   type ScopeCoverageStatus,
 } from '../openrouter/indexStatusService';
@@ -96,6 +101,16 @@ function StatusDot({ status }: { status: ScopeCoverageStatus }): ReactNode {
   return <View style={[styles.statusDot, { backgroundColor: bg }]} />;
 }
 
+function HealthIcon({ status }: { status: HealthCheckStatus }): ReactNode {
+  if (status === 'ok') {
+    return <Feather name="check-circle" size={13} color="#3f734e" />;
+  }
+  if (status === 'warn') {
+    return <Feather name="alert-circle" size={13} color="#c07a28" />;
+  }
+  return <Feather name="x-circle" size={13} color="#b85449" />;
+}
+
 export function ResonanceEngineOverviewCard({
   onOpenReembedSheet,
 }: Props): ReactNode {
@@ -118,22 +133,66 @@ export function ResonanceEngineOverviewCard({
   const reembedCompleted = useReembedStore((s) => s.completed);
 
   const [report, setReport] = useState<IndexCoverageReport | null>(null);
+  const [health, setHealth] = useState<DeviceHealthAuditReport | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [repairing, setRepairing] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
+  const [actionNote, setActionNote] = useState<string | null>(null);
   const [coverageOpen, setCoverageOpen] = useState(false);
 
   const loadReport = useCallback(async () => {
     setRefreshing(true);
     try {
       const next = await getIndexCoverageReport();
+      const audit = await runDeviceHealthAudit(next);
       setReport(next);
-      // Auto-expand only if custom space needs re-embedding
-      if (next.customSpaceNeedsInitialReembed) {
+      setHealth(audit);
+      // Auto-expand only when initial re-embedding or storage repair is needed
+      if (next.customSpaceNeedsInitialReembed || audit.overallStatus === 'needs_repair') {
         setCoverageOpen(true);
       }
     } finally {
       setRefreshing(false);
     }
   }, []);
+
+  const handleRepairHealth = useCallback(async () => {
+    setRepairing(true);
+    setActionNote(null);
+    try {
+      const { purgedTruncated, cleanedOrphans } = await repairDeviceVectorHealth();
+      const total = purgedTruncated + cleanedOrphans;
+      setActionNote(
+        total > 0
+          ? `Cleaned ${total.toLocaleString()} invalid/orphaned vector rows.`
+          : 'Storage already clean.'
+      );
+      await loadReport();
+    } finally {
+      setRepairing(false);
+    }
+  }, [loadReport]);
+
+  const handleBackfillMissing = useCallback(async () => {
+    setBackfilling(true);
+    setActionNote(null);
+    try {
+      const res = await backfillMissingActiveSpaceItems();
+      const parts = [
+        res.journalEmbedded > 0 ? `${res.journalEmbedded} journal` : null,
+        res.highlightsEmbedded > 0 ? `${res.highlightsEmbedded} highlights` : null,
+        res.personalQueued ? 'personal books queued' : null,
+      ].filter(Boolean);
+      setActionNote(
+        parts.length > 0
+          ? `Indexed: ${parts.join(', ')}.`
+          : 'Everything eligible is already embedded.'
+      );
+      await loadReport();
+    } finally {
+      setBackfilling(false);
+    }
+  }, [loadReport]);
 
   useEffect(() => {
     void loadReport();
@@ -156,23 +215,38 @@ export function ResonanceEngineOverviewCard({
   ]);
 
   const pipeline = report?.pipeline;
+  const needsRepair = health?.overallStatus === 'needs_repair';
   const needsAction = Boolean(
-    report &&
-      ((!report.pipeline.isVoyage4Space && report.totalMissingInActiveSpace > 0 && hasKey) ||
-        (report.pipeline.isVoyage4Space && !report.biblePreembeddedReady))
+    needsRepair ||
+      (report &&
+        (report.totalMissingInActiveSpace > 0 ||
+          (report.pipeline.isVoyage4Space && !report.biblePreembeddedReady)))
   );
 
-  const readyScopes = (report?.scopes ?? []).filter((s) => s.status === 'ready');
+  const accordionDotStatus: ScopeCoverageStatus = needsRepair
+    ? 'missing'
+    : needsAction
+      ? 'partial'
+      : 'ready';
+
   const summaryLine =
     !report
-      ? 'Checking index…'
-      : needsAction
-        ? !report.pipeline.isVoyage4Space
-          ? `${report.totalMissingInActiveSpace.toLocaleString()} items need re-embedding for ${formatShortModelName(report.pipeline.activeSearchModel)}`
-          : 'Pre-embedded Bible pack not downloaded yet'
-        : readyScopes.length > 0
-          ? `${readyScopes.map((s) => s.label.split(' ')[0]).join(', ')} ready`
-          : 'Ready';
+      ? 'Auditing device chunks & vectors…'
+      : health
+        ? health.headline
+        : 'Ready';
+
+  const hasRepairableSqlIssues = Boolean(
+    health && (health.truncatedVectors > 0 || health.orphanedVectors > 0)
+  );
+  const canBackfillMissingDirectly = Boolean(
+    report &&
+      report.totalMissingInActiveSpace > 0 &&
+      (pipeline?.isVoyage4Space
+        ? report.biblePreembeddedReady &&
+          (pipeline.journalEngine === 'cloud' || pipeline.localEmbedderInstalled)
+        : false)
+  );
 
   return (
     <View style={styles.wrapper}>
@@ -182,7 +256,7 @@ export function ResonanceEngineOverviewCard({
           onPress={() => void loadReport()}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel="Refresh engine status"
+          accessibilityLabel="Refresh engine status and run health audit"
         >
           {refreshing ? (
             <ActivityIndicator size="small" color={colors.accent} />
@@ -224,15 +298,15 @@ export function ResonanceEngineOverviewCard({
 
             <View style={styles.divider} />
 
-            {/* Collapsible Index Coverage Row */}
+            {/* Collapsible Index Coverage & Health Audit Row */}
             <Pressable
               onPress={() => setCoverageOpen((v) => !v)}
               style={styles.accordionHeader}
               accessibilityRole="button"
             >
-              <StatusDot status={needsAction ? 'partial' : 'ready'} />
+              <StatusDot status={accordionDotStatus} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.accordionTitle}>Index Coverage</Text>
+                <Text style={styles.accordionTitle}>Index Coverage & Health</Text>
                 <Text style={styles.accordionSub} numberOfLines={1}>
                   {summaryLine}
                 </Text>
@@ -281,6 +355,53 @@ export function ResonanceEngineOverviewCard({
                     </View>
                   ))}
 
+                  {/* On-Device Chunk & Storage Health Audit */}
+                  {health ? (
+                    <View style={styles.auditBox}>
+                      <View style={styles.auditHeader}>
+                        <Text style={styles.auditTitle}>Device Health Audit</Text>
+                        <Pressable
+                          onPress={() => void loadReport()}
+                          hitSlop={8}
+                          disabled={refreshing}
+                        >
+                          <Text style={styles.auditRefreshText}>
+                            {refreshing ? 'Checking…' : 'Re-verify'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      {health.checks.map((chk) => (
+                        <View key={chk.id} style={styles.auditRow}>
+                          <View style={{ marginTop: 2 }}>
+                            <HealthIcon status={chk.status} />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.auditLabel}>{chk.label}</Text>
+                            <Text style={styles.auditDetail}>{chk.detail}</Text>
+                          </View>
+                        </View>
+                      ))}
+                      {actionNote ? (
+                        <Text style={styles.actionNoteText}>{actionNote}</Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+
+                  {hasRepairableSqlIssues ? (
+                    <Pressable
+                      onPress={() => void handleRepairHealth()}
+                      disabled={repairing}
+                      style={styles.ctaBtnSecondary}
+                    >
+                      <Feather name="tool" size={14} color={colors.accent} />
+                      <Text style={styles.ctaBtnSecondaryText}>
+                        {repairing
+                          ? 'Repairing storage…'
+                          : 'Repair & clean invalid/orphaned vectors'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
                   {!pipeline.isVoyage4Space &&
                   report.totalMissingInActiveSpace > 0 &&
                   hasKey ? (
@@ -301,6 +422,19 @@ export function ResonanceEngineOverviewCard({
                       <Feather name="download" size={14} color={colors.accent} />
                       <Text style={styles.ctaBtnSecondaryText}>
                         Download pre-embedded Bible pack (~4 MB)
+                      </Text>
+                    </Pressable>
+                  ) : canBackfillMissingDirectly ? (
+                    <Pressable
+                      onPress={() => void handleBackfillMissing()}
+                      disabled={backfilling}
+                      style={styles.ctaBtnSecondary}
+                    >
+                      <Feather name="zap" size={14} color={colors.accent} />
+                      <Text style={styles.ctaBtnSecondaryText}>
+                        {backfilling
+                          ? 'Embedding missing items…'
+                          : `Embed ${report.totalMissingInActiveSpace.toLocaleString()} missing ${report.totalMissingInActiveSpace === 1 ? 'item' : 'items'} now`}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -517,5 +651,54 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.sansMedium,
     fontSize: 13,
     color: colors.accent,
+  },
+  auditBox: {
+    marginTop: 4,
+    padding: 10,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    gap: 8,
+  },
+  auditHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  auditTitle: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 11.5,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    color: colors.textTertiary,
+  },
+  auditRefreshText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 11.5,
+    color: colors.accent,
+  },
+  auditRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  auditLabel: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 12.5,
+    color: colors.textPrimary,
+  },
+  auditDetail: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 11.5,
+    lineHeight: 15.5,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  actionNoteText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 11.5,
+    color: '#3f734e',
+    marginTop: 2,
   },
 });

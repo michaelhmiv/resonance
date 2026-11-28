@@ -11,7 +11,10 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   DEFAULT_LOCAL_EMBEDDING_MODEL,
+  EMBEDDING_DIM,
+  RVEC_HEADER_BYTES,
   VOYAGE4_SHARED_SPACE_MODELS,
+  base64ToBytes,
   isVoyage4SharedSpace,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
@@ -577,4 +580,459 @@ export async function getIndexCoverageReport(): Promise<IndexCoverageReport> {
     biblePreembeddedReady: bibleRvecReady,
     checkedAt: Date.now(),
   };
+}
+
+// ── Device Chunk & Storage Health Audit ─────────────────────────────────────
+
+export type HealthCheckStatus = 'ok' | 'warn' | 'error';
+
+export interface DeviceHealthCheckItem {
+  id: string;
+  label: string;
+  status: HealthCheckStatus;
+  detail: string;
+}
+
+export interface DeviceHealthAuditReport {
+  overallStatus: 'healthy' | 'needs_embedding' | 'needs_repair';
+  headline: string;
+  checkedAt: number;
+  totalVerifiedChunks: number;
+  totalMissingEmbeddings: number;
+  rvecPacksChecked: number;
+  rvecIssues: number;
+  truncatedVectors: number;
+  orphanedVectors: number;
+  emptyChunks: number;
+  erroredPersonalBooks: number;
+  storageBytes: {
+    rvecBytes: number;
+    sqliteVectorBytes: number;
+    totalBytes: number;
+  };
+  checks: DeviceHealthCheckItem[];
+}
+
+function formatCompactBytes(bytes: number): string {
+  if (bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Validate a single `.vectors.rvec` binary file without loading the entire
+ * matrix into JS heap: reads only the 16-byte RVEC header and verifies exact
+ * expected byte size against the actual file length on disk.
+ */
+async function inspectRvecFileHealth(
+  path: string,
+  expectedMinCount?: number
+): Promise<{ ok: boolean; bytes: number; count: number; dim: number; reason?: string }> {
+  try {
+    const info = await FileSystem.getInfoAsync(path);
+    if (!info.exists) {
+      return { ok: false, bytes: 0, count: 0, dim: 0, reason: 'file missing' };
+    }
+    const bytes = (info as { size?: number }).size ?? 0;
+    if (bytes < RVEC_HEADER_BYTES) {
+      return { ok: false, bytes, count: 0, dim: 0, reason: 'truncated header' };
+    }
+    // Read just the first 16 bytes (24 base64 chars) to validate header magic/dim/count
+    const headB64 = await FileSystem.readAsStringAsync(path, {
+      encoding: FileSystem.EncodingType.Base64,
+      position: 0,
+      length: RVEC_HEADER_BYTES,
+    });
+    const head = base64ToBytes(headB64);
+    if (
+      head.byteLength < RVEC_HEADER_BYTES ||
+      head[0] !== 0x52 ||
+      head[1] !== 0x56 ||
+      head[2] !== 0x45 ||
+      head[3] !== 0x43
+    ) {
+      return { ok: false, bytes, count: 0, dim: 0, reason: 'bad RVEC magic' };
+    }
+    const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+    const version = view.getUint8(4);
+    const dim = view.getUint16(6, true);
+    const count = view.getUint32(8, true);
+    const expectedBytes = RVEC_HEADER_BYTES + count * 4 + count * dim;
+
+    if (version !== 1 || dim !== EMBEDDING_DIM || count === 0) {
+      return { ok: false, bytes, count, dim, reason: `unexpected header (v${version}, ${dim}d, ${count} rows)` };
+    }
+    if (bytes < expectedBytes) {
+      return {
+        ok: false,
+        bytes,
+        count,
+        dim,
+        reason: `incomplete file (${formatCompactBytes(bytes)} / ${formatCompactBytes(expectedBytes)})`,
+      };
+    }
+    if (expectedMinCount && expectedMinCount > 0 && count < Math.floor(expectedMinCount * 0.9)) {
+      return {
+        ok: false,
+        bytes,
+        count,
+        dim,
+        reason: `passage count mismatch (${count} vectors vs ${expectedMinCount} SQLite passages)`,
+      };
+    }
+    return { ok: true, bytes, count, dim };
+  } catch (err) {
+    return {
+      ok: false,
+      bytes: 0,
+      count: 0,
+      dim: 0,
+      reason: err instanceof Error ? err.message : 'unreadable file',
+    };
+  }
+}
+
+/**
+ * Full on-device chunk, vector & storage health audit covering BOTH Offline
+ * (`.rvec` packs + SQLite) and Cloud (OpenRouter custom spaces):
+ *   1. Coverage across all 5 scopes (Bible, Church, Personal, Journal, Highlights)
+ *   2. Binary `.vectors.rvec` header, dimension, byte-size & SQLite passage parity
+ *   3. SQLite vector blob integrity (detects truncated >512d blobs)
+ *   4. Orphaned vector rows (wasted storage from deleted entries/books)
+ *   5. Empty/malformed passage chunks & errored Personal Library books
+ */
+export async function runDeviceHealthAudit(
+  existingCoverage?: IndexCoverageReport | null
+): Promise<DeviceHealthAuditReport> {
+  const coverage = existingCoverage ?? (await getIndexCoverageReport());
+  const db = getDatabase();
+  const offline = useOfflineEngineStore.getState();
+
+  let rvecPacksChecked = 0;
+  let rvecIssues = 0;
+  let rvecBytes = 0;
+  const rvecIssueLabels: string[] = [];
+
+  // 1. Audit installed `.vectors.rvec` files on disk
+  for (const pack of offline.corpusManifest.packs ?? []) {
+    if (pack.kind !== 'bible') continue;
+    const { vectorsPath } = getPackLocalPaths(pack.id);
+    const info = await FileSystem.getInfoAsync(vectorsPath).catch(() => ({ exists: false }));
+    if (!info.exists) continue;
+    rvecPacksChecked++;
+    let sqlBibleCount = 0;
+    if (db) {
+      const r = await db
+        .getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM passages WHERE translation = 'WEB';`)
+        .catch(() => null);
+      sqlBibleCount = r?.cnt ?? 0;
+    }
+    const res = await inspectRvecFileHealth(vectorsPath, sqlBibleCount);
+    rvecBytes += res.bytes;
+    if (!res.ok) {
+      rvecIssues++;
+      rvecIssueLabels.push(`Bible pack (${res.reason})`);
+    }
+  }
+
+  for (const work of offline.corpusManifest.works ?? []) {
+    const { vectorsPath } = getWorkLocalPaths(work.slug);
+    const info = await FileSystem.getInfoAsync(vectorsPath).catch(() => ({ exists: false }));
+    if (!info.exists) continue;
+    rvecPacksChecked++;
+    const res = await inspectRvecFileHealth(vectorsPath);
+    rvecBytes += res.bytes;
+    if (!res.ok) {
+      rvecIssues++;
+      rvecIssueLabels.push(`${work.title} (${res.reason})`);
+    }
+  }
+
+  // 2. Audit SQLite vector integrity, orphans, empty chunks, errored books & storage size
+  let truncatedVectors = 0;
+  let orphanedVectors = 0;
+  let emptyChunks = 0;
+  let erroredPersonalBooks = 0;
+  let sqliteVectorBytes = 0;
+
+  if (db) {
+    const [truncP, truncJ, truncH, orphP, orphJ, orphH, emptyP, errBooks, bytesP, bytesJ, bytesH] =
+      await Promise.all([
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM passage_vectors WHERE vector_int8 IS NOT NULL AND dim > 0 AND LENGTH(vector_int8) < dim;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM journal_segment_vectors WHERE vector_int8 IS NOT NULL AND dim > 0 AND LENGTH(vector_int8) < dim;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM highlight_vectors WHERE vector_int8 IS NOT NULL AND dim > 0 AND LENGTH(vector_int8) < dim;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM passage_vectors pv LEFT JOIN passages p ON p.id = pv.passage_id WHERE p.id IS NULL;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM journal_segment_vectors jsv LEFT JOIN journal_segments js ON js.id = jsv.segment_id WHERE js.id IS NULL;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM highlight_vectors hv LEFT JOIN highlights h ON h.id = hv.highlight_id WHERE h.id IS NULL;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM passages WHERE LENGTH(TRIM(COALESCE(text, ''))) < 5;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM personal_books WHERE embedding_status = 'error' AND ocr_required = 0;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ b: number | null }>(`SELECT SUM(LENGTH(vector_int8)) AS b FROM passage_vectors;`)
+          .catch(() => null),
+        db
+          .getFirstAsync<{ b: number | null }>(
+            `SELECT SUM(COALESCE(LENGTH(vector_int8), LENGTH(vector_blob), 0)) AS b FROM journal_segment_vectors;`
+          )
+          .catch(() => null),
+        db
+          .getFirstAsync<{ b: number | null }>(`SELECT SUM(LENGTH(vector_int8)) AS b FROM highlight_vectors;`)
+          .catch(() => null),
+      ]);
+
+    truncatedVectors = (truncP?.cnt ?? 0) + (truncJ?.cnt ?? 0) + (truncH?.cnt ?? 0);
+    orphanedVectors = (orphP?.cnt ?? 0) + (orphJ?.cnt ?? 0) + (orphH?.cnt ?? 0);
+    emptyChunks = emptyP?.cnt ?? 0;
+    erroredPersonalBooks = errBooks?.cnt ?? 0;
+    sqliteVectorBytes = (bytesP?.b ?? 0) + (bytesJ?.b ?? 0) + (bytesH?.b ?? 0);
+  }
+
+  const totalVerifiedChunks = coverage.scopes.reduce((sum, s) => sum + s.embeddedCount, 0);
+  const totalMissingEmbeddings = coverage.totalMissingInActiveSpace;
+  const biblePackMissingInVoyage = coverage.pipeline.isVoyage4Space && !coverage.biblePreembeddedReady;
+
+  const checks: DeviceHealthCheckItem[] = [];
+
+  // Check 1: Embedding coverage
+  checks.push({
+    id: 'coverage',
+    label: 'Embedding coverage',
+    status:
+      totalMissingEmbeddings === 0 && !biblePackMissingInVoyage && erroredPersonalBooks === 0
+        ? 'ok'
+        : 'warn',
+    detail:
+      totalMissingEmbeddings === 0 && !biblePackMissingInVoyage && erroredPersonalBooks === 0
+        ? `All ${totalVerifiedChunks.toLocaleString()} chunks & entries indexed — nothing needs embedding.`
+        : biblePackMissingInVoyage
+          ? 'Pre-embedded Bible pack (~4 MB) is not downloaded yet.'
+          : `${totalMissingEmbeddings.toLocaleString()} ${totalMissingEmbeddings === 1 ? 'item needs' : 'items need'} embedding${erroredPersonalBooks > 0 ? ` (${erroredPersonalBooks} personal book retryable)` : ''}.`,
+  });
+
+  // Check 2: Pre-embedded RVEC pack binary integrity
+  if (coverage.pipeline.isVoyage4Space || rvecPacksChecked > 0) {
+    checks.push({
+      id: 'rvec',
+      label: 'Pre-embedded pack integrity',
+      status: rvecIssues > 0 ? 'error' : rvecPacksChecked > 0 ? 'ok' : 'warn',
+      detail:
+        rvecIssues > 0
+          ? `${rvecIssues} pack ${rvecIssues === 1 ? 'issue' : 'issues'}: ${rvecIssueLabels.slice(0, 2).join(', ')}.`
+          : rvecPacksChecked > 0
+            ? `${rvecPacksChecked} ${rvecPacksChecked === 1 ? 'pack' : 'packs'} verified (RVEC v1 · 512d INT8 · intact headers & counts).`
+            : 'No offline .rvec packs downloaded yet.',
+    });
+  }
+
+  // Check 3: SQLite chunk & vector hygiene
+  const hasSqlIssues = truncatedVectors > 0 || orphanedVectors > 0 || emptyChunks > 0;
+  checks.push({
+    id: 'sqlite',
+    label: 'Chunk & SQLite vector health',
+    status: truncatedVectors > 0 ? 'error' : hasSqlIssues ? 'warn' : 'ok',
+    detail: !hasSqlIssues
+      ? '0 corrupted vectors · 0 orphaned rows · 0 blank chunks.'
+      : [
+          truncatedVectors > 0 ? `${truncatedVectors} truncated vectors` : null,
+          orphanedVectors > 0 ? `${orphanedVectors} orphaned vectors` : null,
+          emptyChunks > 0 ? `${emptyChunks} blank chunks` : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+  });
+
+  // Check 4: On-device vector storage
+  const totalBytes = rvecBytes + sqliteVectorBytes;
+  checks.push({
+    id: 'storage',
+    label: 'On-device vector storage',
+    status: 'ok',
+    detail: `${formatCompactBytes(totalBytes)} total (${formatCompactBytes(rvecBytes)} packs + ${formatCompactBytes(sqliteVectorBytes)} personal/journal).`,
+  });
+
+  let overallStatus: DeviceHealthAuditReport['overallStatus'] = 'healthy';
+  let headline = `All healthy · ${totalVerifiedChunks.toLocaleString()} chunks verified · nothing needs embedding`;
+
+  if (rvecIssues > 0 || truncatedVectors > 0 || orphanedVectors > 0) {
+    overallStatus = 'needs_repair';
+    const parts = [
+      rvecIssues > 0 ? `${rvecIssues} pack ${rvecIssues === 1 ? 'issue' : 'issues'}` : null,
+      truncatedVectors > 0 ? `${truncatedVectors} truncated` : null,
+      orphanedVectors > 0 ? `${orphanedVectors} orphaned` : null,
+    ].filter(Boolean);
+    headline = `Maintenance recommended: ${parts.join(', ')}`;
+  } else if (totalMissingEmbeddings > 0 || biblePackMissingInVoyage || erroredPersonalBooks > 0) {
+    overallStatus = 'needs_embedding';
+    headline = biblePackMissingInVoyage
+      ? 'Pre-embedded Bible pack not downloaded yet'
+      : `${totalMissingEmbeddings.toLocaleString()} ${totalMissingEmbeddings === 1 ? 'item needs' : 'items need'} embedding`;
+  }
+
+  return {
+    overallStatus,
+    headline,
+    checkedAt: Date.now(),
+    totalVerifiedChunks,
+    totalMissingEmbeddings,
+    rvecPacksChecked,
+    rvecIssues,
+    truncatedVectors,
+    orphanedVectors,
+    emptyChunks,
+    erroredPersonalBooks,
+    storageBytes: {
+      rvecBytes,
+      sqliteVectorBytes,
+      totalBytes,
+    },
+    checks,
+  };
+}
+
+/**
+ * Safely repair SQLite vector hygiene issues: purges truncated >512d vectors
+ * and removes orphaned vector rows whose parent passage/entry/highlight was deleted.
+ */
+export async function repairDeviceVectorHealth(): Promise<{
+  purgedTruncated: number;
+  cleanedOrphans: number;
+}> {
+  const db = getDatabase();
+  if (!db) return { purgedTruncated: 0, cleanedOrphans: 0 };
+
+  const { purgeTruncatedVectors } = await import('./reembedService');
+  const purgedTruncated = await purgeTruncatedVectors();
+
+  let cleanedOrphans = 0;
+  for (const sql of [
+    `DELETE FROM passage_vectors WHERE passage_id NOT IN (SELECT id FROM passages);`,
+    `DELETE FROM journal_segment_vectors WHERE segment_id NOT IN (SELECT id FROM journal_segments);`,
+    `DELETE FROM highlight_vectors WHERE highlight_id NOT IN (SELECT id FROM highlights);`,
+  ]) {
+    try {
+      const res = await db.runAsync(sql);
+      cleanedOrphans += res.changes ?? 0;
+    } catch {
+      // ignore pre-v5 tables
+    }
+  }
+
+  if (purgedTruncated > 0 || cleanedOrphans > 0) {
+    const { clearHighlightVectors, clearLibraryVectors } = await import(
+      '../embedding/resonanceService'
+    );
+    clearLibraryVectors();
+    clearHighlightVectors();
+  }
+
+  return { purgedTruncated, cleanedOrphans };
+}
+
+/**
+ * One-tap backfill for unembedded Personal Library books, Journal entries, and
+ * Highlights in the currently active vector space (works BOTH 100% offline via
+ * local Voyage-4-Nano ONNX AND online via OpenRouter).
+ */
+export async function backfillMissingActiveSpaceItems(): Promise<{
+  journalEmbedded: number;
+  highlightsEmbedded: number;
+  personalQueued: boolean;
+}> {
+  const db = getDatabase();
+  if (!db) return { journalEmbedded: 0, highlightsEmbedded: 0, personalQueued: false };
+
+  const activeModel = getActiveEmbeddingModelId('search');
+  const compatModels = isVoyage4SharedSpace(activeModel)
+    ? [...VOYAGE4_SHARED_SPACE_MODELS]
+    : [activeModel];
+  const placeholders = compatModels.map(() => '?').join(',');
+
+  // 1. Backfill unembedded Journal & Diary entries (up to 60 per pass)
+  let journalEmbedded = 0;
+  try {
+    const missingJournal = await db.getAllAsync<{ id: string; text: string }>(
+      `SELECT js.id, js.text
+       FROM journal_segments js
+       LEFT JOIN journal_segment_vectors jsv
+         ON jsv.segment_id = js.id AND jsv.model_id IN (${placeholders})
+       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+         AND LENGTH(TRIM(COALESCE(js.text, ''))) >= 12
+         AND jsv.segment_id IS NULL
+       ORDER BY js.created_at DESC
+       LIMIT 60;`,
+      compatModels
+    );
+    if (missingJournal.length > 0) {
+      const { storeSegmentVector } = await import('../embedding/resonanceService');
+      for (const row of missingJournal) {
+        await storeSegmentVector(row.id, row.text);
+        journalEmbedded++;
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
+  // 2. Backfill unembedded Highlights & Margin Notes
+  let highlightsEmbedded = 0;
+  try {
+    const { backfillUnembeddedHighlights } = await import(
+      '../embedding/highlightEmbeddingService'
+    );
+    highlightsEmbedded = await backfillUnembeddedHighlights(60);
+  } catch {
+    // non-fatal
+  }
+
+  // 3. Kick pending/errored Personal Library embedding queue
+  let personalQueued = false;
+  try {
+    const { usePersonalLibraryStore } = await import('../personal/personalLibraryService');
+    const pendingCount = await db
+      .getFirstAsync<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM personal_books WHERE ocr_required = 0 AND embedding_status IN ('pending', 'error');`
+      )
+      .catch(() => null);
+    if ((pendingCount?.cnt ?? 0) > 0) {
+      personalQueued = true;
+      void usePersonalLibraryStore
+        .getState()
+        .processEmbeddingQueue({ force: true, retryErrors: true });
+    }
+  } catch {
+    // non-fatal
+  }
+
+  return { journalEmbedded, highlightsEmbedded, personalQueued };
 }
