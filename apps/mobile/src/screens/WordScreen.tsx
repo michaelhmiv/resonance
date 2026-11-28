@@ -19,13 +19,8 @@ export function WordScreen(): ReactNode {
   const route = useRoute<RouteProp<TabParamList, 'Word'>>();
   const dataLayer = useMemo(() => new MobileDataLayer(), []);
 
-  // Personal library state (batch import + background embedding)
+  // Personal library revision trigger so LibraryBrowser refreshes immediately after Stage 1 save
   const personalRevision = usePersonalLibraryStore((s) => s.libraryRevision);
-  const batchImporting = usePersonalLibraryStore((s) => s.batchImporting);
-  const batchProgress = usePersonalLibraryStore((s) => s.batchProgress);
-  const embeddingActiveBookId = usePersonalLibraryStore((s) => s.embeddingActiveBookId);
-  const embeddingProgress = usePersonalLibraryStore((s) => s.embeddingProgress);
-  const personalWorks = usePersonalLibraryStore((s) => s.works);
 
   // Offline engine & Church Library catalog download state
   const catalogRevision = useOfflineEngineStore((s) => s.catalogRevision);
@@ -46,7 +41,7 @@ export function WordScreen(): ReactNode {
     passageId?: number;
   } | null>(null);
 
-  // Sync incoming route params (e.g. from Patterns -> Explore Bookshelf or Journal -> Word)
+  // Sync incoming route params (e.g. from Patterns -> Explore Bookshelf, Journal -> Word, or BackgroundActivityBar -> Open)
   const routeBookId = route.params?.bookId;
   const routeChapter = route.params?.chapter;
   const routeVerse = route.params?.verse;
@@ -112,7 +107,9 @@ export function WordScreen(): ReactNode {
     });
   }, [navigation, enginePhase, downloadedBytes, totalBytes, setEngineSheetVisible]);
 
-  // Compute live background sync status banner for the Word tab browse view
+  // Live catalog download banner for the Word browse view.
+  // Personal Library Stage 1 (loading) & Stage 2 (embedding) are shown globally
+  // across all tabs by BackgroundActivityBar in RootNavigator.
   const backgroundStatus = useMemo<WordBackgroundStatus | null>(() => {
     if (activeCatalogDownload) {
       const pct =
@@ -140,112 +137,8 @@ export function WordScreen(): ReactNode {
       };
     }
 
-    if (batchImporting && batchProgress) {
-      const done =
-        batchProgress.imported + batchProgress.skipped + batchProgress.failed;
-      const pct = Math.min(
-        100,
-        Math.round(((done + 0.25) / Math.max(1, batchProgress.total)) * 100)
-      );
-      return {
-        label: `Importing ${batchProgress.currentIndex} of ${batchProgress.total} books`,
-        detail: `${batchProgress.currentFilename} · running in background`,
-        progressPct: pct,
-        onPress: () => {
-          setEditingWork(null);
-          setImportModalVisible(true);
-        },
-      };
-    }
-
-    if (embeddingProgress?.phase === 'loading_model') {
-      const targetWork = embeddingProgress.bookId
-        ? personalWorks.find((w) => w.bookId === embeddingProgress.bookId) ?? null
-        : null;
-      return {
-        label: 'Loading Voyage-4-Nano embedder…',
-        detail:
-          embeddingProgress.queueTotal > 1
-            ? `Book 1 of ${embeddingProgress.queueTotal} · preparing on-device runtime`
-            : `${embeddingProgress.bookTitle ?? 'Personal Library'} · preparing on-device runtime`,
-        progressPct: 12,
-        onPress: () => {
-          setEditingWork(targetWork);
-          setImportModalVisible(true);
-        },
-      };
-    }
-
-    if (embeddingProgress?.phase === 'embedding') {
-      const targetWork = embeddingProgress.bookId
-        ? personalWorks.find((w) => w.bookId === embeddingProgress.bookId) ?? null
-        : null;
-      const total = Math.max(1, embeddingProgress.totalChunks);
-      const done = Math.min(total, embeddingProgress.embeddedChunks);
-      const pct = Math.min(100, Math.round((done / total) * 100));
-      return {
-        label: `Embedding "${embeddingProgress.bookTitle ?? targetWork?.title ?? 'Book'}"`,
-        detail:
-          embeddingProgress.queueTotal > 1
-            ? `${done}/${total} passages (${pct}%) · book ${embeddingProgress.queueIndex} of ${embeddingProgress.queueTotal}`
-            : `${done}/${total} passages (${pct}%) · running in background`,
-        progressPct: Math.max(3, pct),
-        onPress: () => {
-          setEditingWork(targetWork);
-          setImportModalVisible(true);
-        },
-      };
-    }
-
-    if (embeddingProgress?.phase === 'error') {
-      const targetWork = embeddingProgress.bookId
-        ? personalWorks.find((w) => w.bookId === embeddingProgress.bookId) ?? null
-        : null;
-      return {
-        label: 'Embedding paused — tap to view',
-        detail: embeddingProgress.error ?? 'Tap to retry on-device embedding',
-        onPress: () => {
-          setEditingWork(targetWork);
-          setImportModalVisible(true);
-        },
-      };
-    }
-
-    if (embeddingActiveBookId) {
-      const activeWork = personalWorks.find(
-        (w) => w.bookId === embeddingActiveBookId
-      );
-      if (activeWork) {
-        const pct =
-          activeWork.totalChunks > 0
-            ? Math.min(
-                100,
-                Math.round(
-                  (activeWork.embeddedChunks / activeWork.totalChunks) * 100
-                )
-              )
-            : undefined;
-        return {
-          label: `Embedding "${activeWork.title}"`,
-          detail: `${activeWork.embeddedChunks}/${activeWork.totalChunks} passages · running in background`,
-          progressPct: pct,
-          onPress: () => {
-            setEditingWork(activeWork);
-            setImportModalVisible(true);
-          },
-        };
-      }
-    }
-
     return null;
-  }, [
-    activeCatalogDownload,
-    batchImporting,
-    batchProgress,
-    embeddingActiveBookId,
-    embeddingProgress,
-    personalWorks,
-  ]);
+  }, [activeCatalogDownload]);
 
   const handleOpenCatalog = useCallback(() => {
     setCatalogVisible(true);

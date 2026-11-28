@@ -10,7 +10,7 @@
  * Resonance toggle, re-embed, delete).
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -154,6 +154,10 @@ function PersonalLibraryImportModalInner({
   const [ocrRunningBookId, setOcrRunningBookId] = useState<string | null>(null);
   const [pickingFiles, setPickingFiles] = useState(false);
   const [inspectingFile, setInspectingFile] = useState<string | null>(null);
+  const [inspectingObj, setInspectingObj] = useState<DiscoveredFolderFile | null>(null);
+  const [inspectStage, setInspectStage] = useState<'reading' | 'downloading' | 'extracting'>('reading');
+  const [inspectPct, setInspectPct] = useState<number>(0);
+  const inspectCancelRef = useRef(false);
   const [inspected, setInspected] = useState<InspectedDocument | null>(null);
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -190,9 +194,11 @@ function PersonalLibraryImportModalInner({
     setIncludeInResonance(initial?.includeInResonance ?? true);
   }, []);
 
-  // Closing the modal cancels any in-flight folder browse scan immediately so the JS
-  // thread stays free, while background batch imports & embeddings continue untouched.
+  // Closing the modal cancels any in-flight folder browse scan or preview inspection
+  // immediately so the JS thread stays free, while background batch imports &
+  // embeddings continue untouched.
   const handleClose = useCallback(() => {
+    inspectCancelRef.current = true;
     cancelScan();
     onClose();
   }, [cancelScan, onClose]);
@@ -448,10 +454,19 @@ function PersonalLibraryImportModalInner({
   });
 
   const handleInspectFile = async (file: DiscoveredFolderFile) => {
+    inspectCancelRef.current = false;
     setInspectingFile(file.uri);
+    setInspectingObj(file);
+    setInspectStage('reading');
+    setInspectPct(0);
     setLocalError(null);
     try {
-      const result = await inspectFile(file);
+      const result = await inspectFile(file, {
+        onStage: (stage) => setInspectStage(stage),
+        onProgress: (pct) => setInspectPct(pct),
+        isCancelled: () => inspectCancelRef.current,
+      });
+      if (inspectCancelRef.current) return;
       setInspected(result);
       resetForm({
         title: result.processed.suggestedTitle,
@@ -464,11 +479,36 @@ function PersonalLibraryImportModalInner({
       });
       setStep('review');
     } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : `Could not read ${file.filename}`
-      );
+      if (!inspectCancelRef.current) {
+        setLocalError(
+          err instanceof Error ? err.message : `Could not read ${file.filename}`
+        );
+      }
     } finally {
       setInspectingFile(null);
+      setInspectingObj(null);
+      setInspectPct(0);
+    }
+  };
+
+  const handleCancelInspect = () => {
+    inspectCancelRef.current = true;
+    setInspectingFile(null);
+    setInspectingObj(null);
+    setInspectPct(0);
+  };
+
+  const handleMoveInspectToBackground = () => {
+    const target = inspectingObj;
+    inspectCancelRef.current = true;
+    setInspectingFile(null);
+    setInspectingObj(null);
+    setInspectPct(0);
+    if (target) {
+      setLocalError(null);
+      clearBatchBanner();
+      void startBatchImport([target]);
+      handleClose();
     }
   };
 
@@ -477,15 +517,14 @@ function PersonalLibraryImportModalInner({
     setLocalError(null);
     try {
       const added = await pickFiles();
-      if (added.length === 1) {
-        await handleInspectFile(added[0]);
-      } else if (added.length > 1) {
-        // Pre-select newly picked files so the user can import them in 1 tap
-        setSelectedUris((prev) => {
-          const next = new Set(prev);
-          for (const f of added) next.add(f.uri);
-          return next;
-        });
+      if (added.length > 0) {
+        // Never trap the user on a blocking modal spinner while parsing/saving.
+        // Immediately queue fast Stage 1 loading in the background and dismiss
+        // the sheet so the rest of the app stays 100% usable while the book loads
+        // and Stage 2 embedding runs separately.
+        clearBatchBanner();
+        void startBatchImport(added);
+        handleClose();
       }
     } finally {
       setPickingFiles(false);
@@ -498,6 +537,7 @@ function PersonalLibraryImportModalInner({
     clearBatchBanner();
     setSelectedUris(new Set());
     void startBatchImport(targets);
+    handleClose();
   };
 
   const handleCommitReviewedImport = async (replaceExistingBookId?: string) => {
@@ -688,29 +728,27 @@ function PersonalLibraryImportModalInner({
             </View>
           ) : null}
 
-          {/* Pinned Batch Import Progress Banner (always visible during batch import) */}
+          {/* Pinned Stage 1 Loading Progress Banner (always visible if user re-opens sheet) */}
           {batchImporting && batchProgress ? (
             <View style={styles.batchBanner}>
               <View style={styles.batchBannerTop}>
                 <ActivityIndicator size="small" color={colors.accent} />
                 <View style={styles.flexOne}>
                   <Text style={styles.batchBannerTitle} numberOfLines={1}>
-                    Importing {batchProgress.currentIndex} of {batchProgress.total} (
-                    {Math.round(
-                      ((batchProgress.imported +
-                        batchProgress.skipped +
-                        batchProgress.failed) /
-                        Math.max(1, batchProgress.total)) *
-                        100
-                    )}
-                    %)
+                    {batchProgress.total === 1
+                      ? 'Loading book into Library…'
+                      : `Loading ${batchProgress.currentIndex} of ${batchProgress.total} books…`}
                   </Text>
                   <Text style={styles.batchBannerSub} numberOfLines={1}>
-                    {batchProgress.stage === 'downloading'
-                      ? 'Downloading'
-                      : batchProgress.stage === 'extracting'
-                        ? 'Extracting chapters'
-                        : 'Saving to Library'}
+                    {batchProgress.stage === 'reading'
+                      ? 'Reading file'
+                      : batchProgress.stage === 'downloading'
+                        ? 'Downloading'
+                        : batchProgress.stage === 'extracting'
+                          ? batchProgress.stagePct !== undefined && batchProgress.stagePct > 0
+                            ? `Extracting text (${batchProgress.stagePct}%)`
+                            : 'Extracting text'
+                          : 'Saving to Library'}
                     : {batchProgress.currentFilename}
                   </Text>
                 </View>
@@ -727,14 +765,18 @@ function PersonalLibraryImportModalInner({
                     styles.batchFill,
                     {
                       width: `${Math.max(
-                        4,
+                        5,
                         Math.min(
                           100,
                           Math.round(
                             ((batchProgress.imported +
                               batchProgress.skipped +
                               batchProgress.failed +
-                              0.35) /
+                              (batchProgress.stage === 'saving'
+                                ? 0.9
+                                : batchProgress.stage === 'extracting'
+                                  ? 0.2 + ((batchProgress.stagePct ?? 10) / 100) * 0.7
+                                  : 0.12)) /
                               Math.max(1, batchProgress.total)) *
                               100
                           )
@@ -744,17 +786,89 @@ function PersonalLibraryImportModalInner({
                   ]}
                 />
               </View>
-              <Text style={styles.batchCounts}>
-                {batchProgress.imported} imported
-                {batchProgress.skipped > 0 ? ` · ${batchProgress.skipped} already in Library` : ''}
-                {batchProgress.failed > 0 ? ` · ${batchProgress.failed} failed` : ''}
-                {' · Continues in background if closed'}
-              </Text>
+              <View style={styles.batchFooterRow}>
+                <Text style={[styles.batchCounts, styles.flexOne]} numberOfLines={1}>
+                  {batchProgress.imported > 0 ? `${batchProgress.imported} loaded` : 'Stage 1 of 2'}
+                  {batchProgress.skipped > 0 ? ` · ${batchProgress.skipped} already in Library` : ''}
+                  {batchProgress.failed > 0 ? ` · ${batchProgress.failed} failed` : ''}
+                  {' · Embedding runs separately'}
+                </Text>
+                <Pressable
+                  onPress={handleClose}
+                  style={styles.batchBgBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue in background"
+                >
+                  <Text style={styles.batchBgBtnText}>Use app</Text>
+                </Pressable>
+              </View>
             </View>
           ) : null}
 
-          {/* Pinned Live On-Device Embedding Progress Bar (model load, chunks, or error) */}
-          {!batchImporting ? (
+          {/* Pinned Live Inspection Banner when manually previewing a folder file */}
+          {!batchImporting && inspectingFile && inspectingObj ? (
+            <View style={styles.batchBanner}>
+              <View style={styles.batchBannerTop}>
+                <ActivityIndicator size="small" color={colors.accent} />
+                <View style={styles.flexOne}>
+                  <Text style={styles.batchBannerTitle} numberOfLines={1}>
+                    Reading {inspectingObj.filename}
+                  </Text>
+                  <Text style={styles.batchBannerSub} numberOfLines={1}>
+                    {inspectStage === 'downloading'
+                      ? 'Downloading from cloud…'
+                      : inspectStage === 'extracting'
+                        ? inspectPct > 0
+                          ? `Extracting text (${inspectPct}%)…`
+                          : 'Extracting text…'
+                        : 'Reading local file…'}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={handleCancelInspect}
+                  style={styles.batchCancelBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel reading file"
+                >
+                  <Text style={styles.batchCancelText}>Cancel</Text>
+                </Pressable>
+              </View>
+              <View style={styles.batchTrack}>
+                <View
+                  style={[
+                    styles.batchFill,
+                    {
+                      width: `${Math.max(
+                        8,
+                        Math.min(
+                          100,
+                          inspectStage === 'extracting'
+                            ? 15 + Math.round(inspectPct * 0.85)
+                            : 12
+                        )
+                      )}%`,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.batchFooterRow}>
+                <Text style={[styles.batchCounts, styles.flexOne]} numberOfLines={1}>
+                  You don&apos;t need to wait here.
+                </Text>
+                <Pressable
+                  onPress={handleMoveInspectToBackground}
+                  style={styles.batchBgBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Import in background"
+                >
+                  <Text style={styles.batchBgBtnText}>Import in background</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Pinned Live Embedding Progress Bar (Stage 2: separate background embedding) */}
+          {!batchImporting && !inspectingFile ? (
             <EmbeddingProgressCard compact onOpenEngineSheet={handleClose} />
           ) : null}
 
@@ -791,8 +905,9 @@ function PersonalLibraryImportModalInner({
                     <View style={styles.flexOne}>
                       <Text style={styles.cardTitle}>Import Individual Files</Text>
                       <Text style={styles.cardMeta}>
-                        Pick one or more books from your phone, Google Drive, iCloud, or
-                        Downloads. Copied and embedded locally on your device.
+                        Pick one or more books from your phone, Downloads, Google Drive,
+                        or iCloud. Books load quickly in the background so you can keep
+                        using Resonance right away — embeddings build separately afterward.
                       </Text>
                     </View>
                   </View>
@@ -813,7 +928,7 @@ function PersonalLibraryImportModalInner({
                         <Feather name="file-plus" size={14} color={colors.surface} />
                       )}
                       <Text style={styles.accentFilledText}>
-                        {pickingFiles ? 'Opening files…' : 'Choose files'}
+                        {pickingFiles ? 'Selecting…' : 'Choose files'}
                       </Text>
                     </Pressable>
                   </View>
@@ -2045,6 +2160,23 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.sans,
     fontSize: 11.5,
     color: colors.textTertiary,
+  },
+  batchFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  batchBgBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.sm,
+    backgroundColor: colors.accent,
+  },
+  batchBgBtnText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 12,
+    color: colors.surface,
   },
   scrollBody: {
     gap: spacing.md,

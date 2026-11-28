@@ -409,6 +409,8 @@ function PersonalLibrarySection(): ReactNode {
     connectedFolderLabel,
     works,
     scanning,
+    batchImporting,
+    batchProgress,
     embeddingActiveBookId,
     initialize,
     scanFolders,
@@ -490,6 +492,21 @@ function PersonalLibrarySection(): ReactNode {
             : `${works.length} (${readyCount} embedded)`
         }
       />
+      {batchImporting && batchProgress ? (
+        <>
+          <RowDivider />
+          <InfoRow
+            label="Loading book"
+            value={
+              batchProgress.stage === 'extracting' &&
+              batchProgress.stagePct !== undefined &&
+              batchProgress.stagePct > 0
+                ? `${batchProgress.stagePct}% · ${batchProgress.currentFilename}`
+                : batchProgress.currentFilename
+            }
+          />
+        </>
+      ) : null}
       <RowDivider />
       <ToggleRow
         label="Auto-embed added files"

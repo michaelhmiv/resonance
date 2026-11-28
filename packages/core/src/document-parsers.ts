@@ -59,18 +59,25 @@ export function base64ToBytes(b64: string): Uint8Array {
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
+  const parts: string[] = [];
+  let cur = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i];
     const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
     const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
     const triple = (a << 16) | (b << 8) | c;
-    out += BASE64_CHARS[(triple >> 18) & 63];
-    out += BASE64_CHARS[(triple >> 12) & 63];
-    out += i + 1 < bytes.length ? BASE64_CHARS[(triple >> 6) & 63] : '=';
-    out += i + 2 < bytes.length ? BASE64_CHARS[triple & 63] : '=';
+    cur +=
+      BASE64_CHARS[(triple >> 18) & 63] +
+      BASE64_CHARS[(triple >> 12) & 63] +
+      (i + 1 < bytes.length ? BASE64_CHARS[(triple >> 6) & 63] : '=') +
+      (i + 2 < bytes.length ? BASE64_CHARS[triple & 63] : '=');
+    if (cur.length >= 16384) {
+      parts.push(cur);
+      cur = '';
+    }
   }
-  return out;
+  if (cur) parts.push(cur);
+  return parts.join('');
 }
 
 export function decodeUtf8(bytes: Uint8Array): string {
@@ -116,14 +123,10 @@ export function decodeUtf8(bytes: Uint8Array): string {
 
 export function decodeLatin1(bytes: Uint8Array): string {
   const parts: string[] = [];
-  const step = 16384;
+  const step = 4096;
   for (let i = 0; i < bytes.length; i += step) {
     const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
-    let s = '';
-    for (let j = 0; j < slice.length; j++) {
-      s += String.fromCharCode(slice[j]);
-    }
-    parts.push(s);
+    parts.push(String.fromCharCode.apply(null, slice as unknown as number[]));
   }
   return parts.join('');
 }
@@ -210,18 +213,26 @@ const CODE_LEN_ORDER = [
 ];
 
 /** Decompress a raw RFC 1951 DEFLATE stream. */
-export function inflateRaw(src: Uint8Array, initialCapacity = 4096): Uint8Array {
+export function inflateRaw(
+  src: Uint8Array,
+  initialCapacity = 4096,
+  maxOutputBytes?: number
+): Uint8Array {
   let pos = 0;
   let bitBuf = 0;
   let bitCount = 0;
 
-  let out = new Uint8Array(Math.max(initialCapacity, src.length * 2));
+  let out = new Uint8Array(Math.max(initialCapacity, Math.min(src.length * 2, maxOutputBytes ?? src.length * 2)));
   let outPos = 0;
 
   const ensureOut = (need: number) => {
+    if (maxOutputBytes !== undefined && outPos + need > maxOutputBytes) {
+      throw new Error('Deflate stream exceeded maxOutputBytes limit');
+    }
     if (outPos + need <= out.length) return;
     let nextCap = out.length * 2;
     while (nextCap < outPos + need) nextCap *= 2;
+    if (maxOutputBytes !== undefined) nextCap = Math.min(nextCap, maxOutputBytes);
     const grown = new Uint8Array(nextCap);
     grown.set(out.subarray(0, outPos));
     out = grown;
@@ -339,17 +350,17 @@ export function inflateRaw(src: Uint8Array, initialCapacity = 4096): Uint8Array 
 }
 
 /** Decompress a zlib (RFC 1950) stream (used by PDF /FlateDecode). */
-export function inflateZlib(src: Uint8Array): Uint8Array {
-  if (src.length < 6) return inflateRaw(src);
+export function inflateZlib(src: Uint8Array, maxOutputBytes?: number): Uint8Array {
+  if (src.length < 6) return inflateRaw(src, 4096, maxOutputBytes);
   const cmf = src[0];
   const flg = src[1];
   // Valid zlib header: CM=8 and (CMF*256 + FLG) % 31 === 0
   if ((cmf & 0x0f) === 8 && ((cmf << 8) + flg) % 31 === 0) {
     const hasDict = (flg & 0x20) !== 0;
     const start = hasDict ? 6 : 2;
-    return inflateRaw(src.subarray(start));
+    return inflateRaw(src.subarray(start), 4096, maxOutputBytes);
   }
-  return inflateRaw(src);
+  return inflateRaw(src, 4096, maxOutputBytes);
 }
 
 /** Decompress a GZIP (RFC 1952) buffer (used for .passages.jsonl.gz corpus packs). */
@@ -1298,123 +1309,103 @@ function extractTextFromPdfContentStream(
   return lines.join('\n');
 }
 
-export function parsePdfBytes(bytes: Uint8Array, filename: string): RawDocumentExtraction {
-  const warnings: string[] = [];
-  const rawLatin1 = decodeLatin1(bytes);
+const PDF_NON_TEXT_STREAM_RE =
+  /\/Subtype\s*\/(?:Image|Type1C|CIDFontType0C|OpenType|XML|EmbeddedFile|Form)\b|\/Type\s*\/(?:XRef|ObjStm|Metadata)\b|\/(?:DCTDecode|JPXDecode|CCITTFaxDecode|JBIG2Decode|ASCII85Decode|RunLengthDecode)\b|\/Length[123]\b|\/FontFile[23]?\b|\/ICCBased\b|\/BitsPerComponent\b/;
 
-  if (!rawLatin1.startsWith('%PDF-')) {
-    throw new Error('File does not appear to be a valid PDF (%PDF- header missing).');
+const MAX_PDF_TEXT_STREAM_COMPRESSED_BYTES = 512 * 1024; // 512 KB compressed
+const MAX_PDF_TEXT_STREAM_INFLATED_BYTES = 2 * 1024 * 1024; // 2 MB inflated cap
+
+function findAsciiBytes(
+  haystack: Uint8Array,
+  needle: readonly number[],
+  fromIndex: number
+): number {
+  const nLen = needle.length;
+  const limit = haystack.length - nLen;
+  const first = needle[0];
+  outer: for (let i = fromIndex; i <= limit; i++) {
+    if (haystack[i] !== first) continue;
+    for (let j = 1; j < nLen; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
   }
+  return -1;
+}
 
-  // Extract metadata from /Info dictionary and XMP XML if present
+const STREAM_MARKER = [0x73, 0x74, 0x72, 0x65, 0x61, 0x6d] as const; // "stream"
+const ENDSTREAM_MARKER = [0x65, 0x6e, 0x64, 0x73, 0x74, 0x72, 0x65, 0x61, 0x6d] as const; // "endstream"
+
+function extractPdfHeaderMetadata(bytes: Uint8Array): {
+  detectedMetadata: DetectedDocumentMetadata;
+  pageCount: number;
+} {
   const detectedMetadata: DetectedDocumentMetadata = {};
-  const infoTitle = /\/Title\s*(?:\(([^)]+)\)|<([0-9a-fA-F]+)>)/.exec(rawLatin1);
+  const metaWindow = 131072; // 128 KB head + 128 KB tail
+  const headText = decodeLatin1(bytes.subarray(0, Math.min(bytes.length, metaWindow)));
+  const tailText =
+    bytes.length > metaWindow
+      ? decodeLatin1(bytes.subarray(Math.max(0, bytes.length - metaWindow)))
+      : '';
+  const metaSample = tailText ? `${headText}\n${tailText}` : headText;
+
+  const infoTitle = /\/Title\s*(?:\(([^)]{1,300})\)|<([0-9a-fA-F]{2,600})>)/.exec(metaSample);
   if (infoTitle) {
     detectedMetadata.title = collapseWs(
       infoTitle[1] ? decodePdfLiteralString(infoTitle[1]) : decodePdfHexString(infoTitle[2])
     );
   }
-  const infoAuthor = /\/Author\s*(?:\(([^)]+)\)|<([0-9a-fA-F]+)>)/.exec(rawLatin1);
+  const infoAuthor = /\/Author\s*(?:\(([^)]{1,300})\)|<([0-9a-fA-F]{2,600})>)/.exec(metaSample);
   if (infoAuthor) {
     detectedMetadata.author = collapseWs(
       infoAuthor[1] ? decodePdfLiteralString(infoAuthor[1]) : decodePdfHexString(infoAuthor[2])
     );
   }
-  const infoSubject = /\/Subject\s*(?:\(([^)]+)\)|<([0-9a-fA-F]+)>)/.exec(rawLatin1);
+  const infoSubject = /\/Subject\s*(?:\(([^)]{1,400})\)|<([0-9a-fA-F]{2,800})>)/.exec(metaSample);
   if (infoSubject) {
     detectedMetadata.description = collapseWs(
       infoSubject[1] ? decodePdfLiteralString(infoSubject[1]) : decodePdfHexString(infoSubject[2])
     );
   }
-  // XMP fallback
-  if (!detectedMetadata.title) {
-    const xmpTitles = extractXmlTagText(rawLatin1, 'title');
-    if (xmpTitles[0]) detectedMetadata.title = xmpTitles[0];
-  }
-  if (!detectedMetadata.author) {
-    const xmpCreators = extractXmlTagText(rawLatin1, 'creator');
-    if (xmpCreators[0]) detectedMetadata.author = xmpCreators[0];
+
+  // XMP fallback (scoped strictly to head+tail metadata window)
+  if (!detectedMetadata.title || !detectedMetadata.author) {
+    const xmpMatch = /<x:xmpmeta\b[\s\S]{0,32768}?<\/x:xmpmeta>/i.exec(metaSample);
+    if (xmpMatch) {
+      if (!detectedMetadata.title) {
+        const xmpTitles = extractXmlTagText(xmpMatch[0], 'title');
+        if (xmpTitles[0]) detectedMetadata.title = xmpTitles[0];
+      }
+      if (!detectedMetadata.author) {
+        const xmpCreators = extractXmlTagText(xmpMatch[0], 'creator');
+        if (xmpCreators[0]) detectedMetadata.author = xmpCreators[0];
+      }
+    }
   }
 
-  // Count pages roughly
-  const pageMatches = rawLatin1.match(/\/Type\s*\/Page\b(?!s)/g);
-  const pageCount = pageMatches ? pageMatches.length : 0;
+  // Approximate page count from /Count N in /Pages dictionary (O(1) vs full-file regex)
+  let pageCount = 0;
+  const countMatches = metaSample.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,200}?\/Count\s+(\d+)/g);
+  for (const m of countMatches) {
+    const n = parseInt(m[1], 10);
+    if (Number.isFinite(n) && n > pageCount && n < 20000) pageCount = n;
+  }
+  if (pageCount === 0 && bytes.length <= 2 * 1024 * 1024) {
+    const pageMatches = metaSample.match(/\/Type\s*\/Page\b(?!s)/g);
+    if (pageMatches) pageCount = pageMatches.length;
+  }
   if (pageCount > 0) detectedMetadata.pageCount = pageCount;
 
-  // Scan all streams: collect ToUnicode CMaps first, then text streams
-  const mergedCmap = new Map<number, string>();
-  const decodedStreams: string[] = [];
+  return { detectedMetadata, pageCount };
+}
 
-  let cursor = 0;
-  const maxStreams = 8000;
-  let streamCount = 0;
-
-  while (cursor < rawLatin1.length && streamCount < maxStreams) {
-    const sIdx = rawLatin1.indexOf('stream', cursor);
-    if (sIdx < 0) break;
-
-    // Look back up to 512 bytes for the object dictionary header
-    const dictStart = Math.max(0, sIdx - 512);
-    const dictHeader = rawLatin1.slice(dictStart, sIdx);
-
-    // Verify "stream" is followed by \r\n or \n
-    let dataStart = sIdx + 6;
-    if (rawLatin1[dataStart] === '\r' && rawLatin1[dataStart + 1] === '\n') {
-      dataStart += 2;
-    } else if (rawLatin1[dataStart] === '\n') {
-      dataStart += 1;
-    } else {
-      cursor = sIdx + 6;
-      continue;
-    }
-
-    const endIdx = rawLatin1.indexOf('endstream', dataStart);
-    if (endIdx < 0) break;
-    cursor = endIdx + 9;
-    streamCount++;
-
-    // Skip obvious binary image/font/XRef streams quickly
-    if (
-      /\/Subtype\s*\/Image\b/.test(dictHeader) ||
-      /\/DCTDecode\b|\/JPXDecode\b|\/CCITTFaxDecode\b/.test(dictHeader) ||
-      /\/Type\s*\/XRef\b/.test(dictHeader)
-    ) {
-      continue;
-    }
-
-    let endData = endIdx;
-    if (endData > dataStart && bytes[endData - 1] === 0x0a) endData--;
-    if (endData > dataStart && bytes[endData - 1] === 0x0d) endData--;
-    const rawSlice = bytes.subarray(dataStart, endData);
-
-    let streamText = '';
-    if (/\/FlateDecode\b/.test(dictHeader)) {
-      try {
-        const inflated = inflateZlib(rawSlice);
-        streamText = decodeLatin1(inflated);
-      } catch {
-        continue;
-      }
-    } else if (!/\/Filter\b/.test(dictHeader)) {
-      streamText = decodeLatin1(rawSlice);
-    } else {
-      continue;
-    }
-
-    if (streamText.includes('begincmap') || streamText.includes('beginbfchar')) {
-      const cmap = parseToUnicodeCMap(streamText);
-      for (const [k, v] of cmap.entries()) mergedCmap.set(k, v);
-    } else if (streamText.includes('BT') && (streamText.includes('Tj') || streamText.includes('TJ'))) {
-      decodedStreams.push(streamText);
-    }
-  }
-
-  const pageTexts: string[] = [];
-  for (const st of decodedStreams) {
-    const extracted = extractTextFromPdfContentStream(st, mergedCmap).trim();
-    if (extracted) pageTexts.push(extracted);
-  }
-
+function finalizePdfExtraction(
+  filename: string,
+  detectedMetadata: DetectedDocumentMetadata,
+  pageCount: number,
+  pageTexts: string[],
+  warnings: string[]
+): RawDocumentExtraction {
   const rawText = pageTexts.join('\n\n');
   const wordCount = rawText.split(/\s+/).filter(Boolean).length;
 
@@ -1441,6 +1432,228 @@ export function parsePdfBytes(bytes: Uint8Array, filename: string): RawDocumentE
     ocrRequired,
     warnings,
   };
+}
+
+export function parsePdfBytes(bytes: Uint8Array, filename: string): RawDocumentExtraction {
+  const warnings: string[] = [];
+  const headCheck = decodeLatin1(bytes.subarray(0, Math.min(bytes.length, 64)));
+  if (!headCheck.includes('%PDF-')) {
+    throw new Error('File does not appear to be a valid PDF (%PDF- header missing).');
+  }
+
+  const { detectedMetadata, pageCount } = extractPdfHeaderMetadata(bytes);
+  const mergedCmap = new Map<number, string>();
+  const decodedStreams: string[] = [];
+
+  let cursor = 0;
+  const maxStreams = 4000;
+  let streamCount = 0;
+
+  while (cursor < bytes.length && streamCount < maxStreams) {
+    const sIdx = findAsciiBytes(bytes, STREAM_MARKER, cursor);
+    if (sIdx < 0) break;
+
+    let dataStart = sIdx + 6;
+    if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) {
+      dataStart += 2;
+    } else if (bytes[dataStart] === 0x0a) {
+      dataStart += 1;
+    } else {
+      cursor = sIdx + 6;
+      continue;
+    }
+
+    const endIdx = findAsciiBytes(bytes, ENDSTREAM_MARKER, dataStart);
+    if (endIdx < 0) break;
+    cursor = endIdx + 9;
+    streamCount++;
+
+    // Decode only the 512-byte object dictionary immediately before `stream`
+    const dictStart = Math.max(0, sIdx - 512);
+    const dictHeader = decodeLatin1(bytes.subarray(dictStart, sIdx));
+    if (PDF_NON_TEXT_STREAM_RE.test(dictHeader)) {
+      continue;
+    }
+
+    let endData = endIdx;
+    if (endData > dataStart && bytes[endData - 1] === 0x0a) endData--;
+    if (endData > dataStart && bytes[endData - 1] === 0x0d) endData--;
+    const sliceLen = endData - dataStart;
+    if (sliceLen <= 0 || sliceLen > MAX_PDF_TEXT_STREAM_COMPRESSED_BYTES) {
+      continue;
+    }
+    const rawSlice = bytes.subarray(dataStart, endData);
+
+    let streamText = '';
+    if (/\/FlateDecode\b/.test(dictHeader)) {
+      try {
+        const inflated = inflateZlib(rawSlice, MAX_PDF_TEXT_STREAM_INFLATED_BYTES);
+        streamText = decodeLatin1(inflated);
+      } catch {
+        continue;
+      }
+    } else if (!/\/Filter\b/.test(dictHeader)) {
+      streamText = decodeLatin1(rawSlice);
+    } else {
+      continue;
+    }
+
+    if (streamText.includes('begincmap') || streamText.includes('beginbfchar')) {
+      const cmap = parseToUnicodeCMap(streamText);
+      for (const [k, v] of cmap.entries()) mergedCmap.set(k, v);
+    } else if (streamText.includes('BT') && (streamText.includes('Tj') || streamText.includes('TJ'))) {
+      decodedStreams.push(streamText);
+    }
+  }
+
+  const pageTexts: string[] = [];
+  for (const st of decodedStreams) {
+    const extracted = extractTextFromPdfContentStream(st, mergedCmap).trim();
+    if (extracted) pageTexts.push(extracted);
+  }
+
+  return finalizePdfExtraction(filename, detectedMetadata, pageCount, pageTexts, warnings);
+}
+
+export interface AsyncParseOptions {
+  onProgress?: (fraction: number) => void;
+  isCancelled?: () => boolean;
+  /** Safety wall-clock budget in ms (defaults to 20s) so huge PDFs never hang forever. */
+  timeBudgetMs?: number;
+}
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Cooperative async PDF parser that yields to the UI event loop every ~16ms so
+ * React Native stays 60fps responsive while extracting large books, reports
+ * progress (0..1), supports cancellation, and skips font/image binary streams.
+ */
+export async function parsePdfBytesAsync(
+  bytes: Uint8Array,
+  filename: string,
+  options?: AsyncParseOptions
+): Promise<RawDocumentExtraction> {
+  const warnings: string[] = [];
+  const headCheck = decodeLatin1(bytes.subarray(0, Math.min(bytes.length, 64)));
+  if (!headCheck.includes('%PDF-')) {
+    throw new Error('File does not appear to be a valid PDF (%PDF- header missing).');
+  }
+
+  const startedAt = Date.now();
+  const timeBudgetMs = options?.timeBudgetMs ?? 20_000;
+  let lastYieldAt = startedAt;
+
+  const maybeYield = async (progressFraction?: number) => {
+    const now = Date.now();
+    if (now - lastYieldAt >= 16) {
+      if (progressFraction !== undefined) {
+        options?.onProgress?.(Math.max(0, Math.min(0.99, progressFraction)));
+      }
+      await yieldEventLoop();
+      lastYieldAt = Date.now();
+    }
+    if (options?.isCancelled?.()) {
+      throw new Error('Import cancelled.');
+    }
+  };
+
+  const { detectedMetadata, pageCount } = extractPdfHeaderMetadata(bytes);
+  await maybeYield(0.05);
+
+  const mergedCmap = new Map<number, string>();
+  const decodedStreams: string[] = [];
+
+  let cursor = 0;
+  const maxStreams = 4000;
+  let streamCount = 0;
+  let hitTimeBudget = false;
+
+  while (cursor < bytes.length && streamCount < maxStreams) {
+    if (Date.now() - startedAt > timeBudgetMs) {
+      hitTimeBudget = true;
+      break;
+    }
+
+    const sIdx = findAsciiBytes(bytes, STREAM_MARKER, cursor);
+    if (sIdx < 0) break;
+
+    let dataStart = sIdx + 6;
+    if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) {
+      dataStart += 2;
+    } else if (bytes[dataStart] === 0x0a) {
+      dataStart += 1;
+    } else {
+      cursor = sIdx + 6;
+      continue;
+    }
+
+    const endIdx = findAsciiBytes(bytes, ENDSTREAM_MARKER, dataStart);
+    if (endIdx < 0) break;
+    cursor = endIdx + 9;
+    streamCount++;
+
+    const dictStart = Math.max(0, sIdx - 512);
+    const dictHeader = decodeLatin1(bytes.subarray(dictStart, sIdx));
+    if (PDF_NON_TEXT_STREAM_RE.test(dictHeader)) {
+      if (streamCount % 25 === 0) {
+        await maybeYield(0.05 + 0.65 * (cursor / Math.max(1, bytes.length)));
+      }
+      continue;
+    }
+
+    let endData = endIdx;
+    if (endData > dataStart && bytes[endData - 1] === 0x0a) endData--;
+    if (endData > dataStart && bytes[endData - 1] === 0x0d) endData--;
+    const sliceLen = endData - dataStart;
+    if (sliceLen <= 0 || sliceLen > MAX_PDF_TEXT_STREAM_COMPRESSED_BYTES) {
+      continue;
+    }
+    const rawSlice = bytes.subarray(dataStart, endData);
+
+    let streamText = '';
+    if (/\/FlateDecode\b/.test(dictHeader)) {
+      try {
+        const inflated = inflateZlib(rawSlice, MAX_PDF_TEXT_STREAM_INFLATED_BYTES);
+        streamText = decodeLatin1(inflated);
+      } catch {
+        continue;
+      }
+    } else if (!/\/Filter\b/.test(dictHeader)) {
+      streamText = decodeLatin1(rawSlice);
+    } else {
+      continue;
+    }
+
+    if (streamText.includes('begincmap') || streamText.includes('beginbfchar')) {
+      const cmap = parseToUnicodeCMap(streamText);
+      for (const [k, v] of cmap.entries()) mergedCmap.set(k, v);
+    } else if (streamText.includes('BT') && (streamText.includes('Tj') || streamText.includes('TJ'))) {
+      decodedStreams.push(streamText);
+    }
+
+    await maybeYield(0.05 + 0.65 * (cursor / Math.max(1, bytes.length)));
+  }
+
+  if (hitTimeBudget) {
+    warnings.push(
+      'This PDF is unusually large; Resonance imported the extracted pages so far to keep your phone responsive.'
+    );
+  }
+
+  const pageTexts: string[] = [];
+  for (let i = 0; i < decodedStreams.length; i++) {
+    const extracted = extractTextFromPdfContentStream(decodedStreams[i], mergedCmap).trim();
+    if (extracted) pageTexts.push(extracted);
+    if (i % 5 === 0) {
+      await maybeYield(0.7 + 0.28 * ((i + 1) / Math.max(1, decodedStreams.length)));
+    }
+  }
+
+  options?.onProgress?.(1);
+  return finalizePdfExtraction(filename, detectedMetadata, pageCount, pageTexts, warnings);
 }
 
 // ── Markdown, HTML, & Plain Text Parsers ────────────────────────────────────
@@ -1834,5 +2047,251 @@ export function extractDocumentFromBytes(
       return parseMarkdownText(decodeUtf8(bytes), filename);
     case 'txt':
       return parsePlainText(decodeUtf8(bytes), filename);
+  }
+}
+
+/**
+ * Cooperative async EPUB parser that yields to the UI event loop between
+ * chapters so large EPUBs never freeze animations, taps, or sheet dismissal.
+ */
+export async function parseEpubBytesAsync(
+  bytes: Uint8Array,
+  filename: string,
+  options?: AsyncParseOptions
+): Promise<RawDocumentExtraction> {
+  const warnings: string[] = [];
+  const zip = openZipArchive(bytes);
+  let lastYieldAt = Date.now();
+
+  const maybeYield = async (progressFraction?: number) => {
+    const now = Date.now();
+    if (now - lastYieldAt >= 16) {
+      if (progressFraction !== undefined) {
+        options?.onProgress?.(Math.max(0, Math.min(0.99, progressFraction)));
+      }
+      await yieldEventLoop();
+      lastYieldAt = Date.now();
+    }
+    if (options?.isCancelled?.()) {
+      throw new Error('Import cancelled.');
+    }
+  };
+
+  const containerXml = zip.readText('META-INF/container.xml');
+  if (!containerXml) {
+    throw new Error('Invalid EPUB: missing META-INF/container.xml');
+  }
+  const rootfileMatch = /<rootfile\b([^>]*?)\/?>/i.exec(containerXml);
+  const opfPath = rootfileMatch ? parseXmlAttributes(rootfileMatch[1])['full-path'] : null;
+  if (!opfPath) {
+    throw new Error('Invalid EPUB: container.xml has no rootfile full-path');
+  }
+  const opfXml = zip.readText(opfPath);
+  if (!opfXml) {
+    throw new Error(`Invalid EPUB: missing OPF package at ${opfPath}`);
+  }
+  await maybeYield(0.06);
+
+  const baseDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
+  const titles = extractXmlTagText(opfXml, 'title');
+  const creators = extractXmlTagText(opfXml, 'creator');
+  const dates = extractXmlTagText(opfXml, 'date');
+  const subjects = extractXmlTagText(opfXml, 'subject');
+  const descriptions = extractXmlTagText(opfXml, 'description');
+  const languages = extractXmlTagText(opfXml, 'language');
+
+  const manifest = new Map<string, { href: string; mediaType: string; properties: string }>();
+  let epub3NavHref: string | null = null;
+  let epub2NcxHref: string | null = null;
+
+  const itemRe = /<item\b([^>]*?)\/?>/gi;
+  let im: RegExpExecArray | null;
+  while ((im = itemRe.exec(opfXml)) !== null) {
+    const attrs = parseXmlAttributes(im[1]);
+    if (attrs.id && attrs.href) {
+      const mediaType = (attrs['media-type'] ?? '').toLowerCase();
+      const properties = (attrs.properties ?? '').toLowerCase();
+      manifest.set(attrs.id, { href: attrs.href, mediaType, properties });
+      if (properties.split(/\s+/).includes('nav')) epub3NavHref = attrs.href;
+      if (mediaType === 'application/x-dtbncx+xml' || /\.ncx$/i.test(attrs.href)) {
+        epub2NcxHref = attrs.href;
+      }
+    }
+  }
+
+  let tocEntries: Array<{ title: string; href: string; level: number }> = [];
+  if (epub3NavHref) {
+    const navPath = joinZipPath(baseDir, epub3NavHref);
+    const navHtml = zip.readText(navPath);
+    if (navHtml) {
+      const navDir = navPath.includes('/') ? navPath.slice(0, navPath.lastIndexOf('/')) : '';
+      tocEntries = parseEpub3NavToc(navHtml, navDir);
+    }
+  }
+  if (tocEntries.length === 0 && epub2NcxHref) {
+    const ncxPath = joinZipPath(baseDir, epub2NcxHref);
+    const ncxXml = zip.readText(ncxPath);
+    if (ncxXml) {
+      const ncxDir = ncxPath.includes('/') ? ncxPath.slice(0, ncxPath.lastIndexOf('/')) : '';
+      tocEntries = parseEpub2NcxToc(ncxXml, ncxDir);
+    }
+  }
+
+  const tocByPath = new Map<string, { title: string; level: number; compositeTitle: string }>();
+  let currentLevel1Title: string | null = null;
+  for (const entry of tocEntries) {
+    const key = safeDecodeUri(entry.href).toLowerCase();
+    if (entry.level === 1) currentLevel1Title = entry.title;
+    const compositeTitle =
+      entry.level >= 2 && currentLevel1Title && currentLevel1Title !== entry.title
+        ? `${currentLevel1Title} — ${entry.title}`
+        : entry.title;
+    if (!tocByPath.has(key)) {
+      tocByPath.set(key, { title: entry.title, level: entry.level, compositeTitle });
+    }
+  }
+
+  const spineIds: string[] = [];
+  const spineRe = /<itemref\b([^>]*?)\/?>/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = spineRe.exec(opfXml)) !== null) {
+    const attrs = parseXmlAttributes(sm[1]);
+    if (attrs.idref && attrs.linear !== 'no') spineIds.push(attrs.idref);
+  }
+
+  const blocks: ExtractedBlock[] = [];
+  const detectedToc: Array<{ title: string; level: number; href?: string; blockIndex?: number }> = [];
+  let chapterCount = 0;
+
+  for (let idx = 0; idx < spineIds.length; idx++) {
+    const item = manifest.get(spineIds[idx]);
+    if (!item) continue;
+    const isHtml = item.mediaType.includes('html') || /\.(xhtml|html|htm)$/i.test(item.href);
+    if (!isHtml) continue;
+    if (item.properties.split(/\s+/).includes('nav')) continue;
+
+    const entryPath = joinZipPath(baseDir, item.href);
+    const html = zip.readText(entryPath);
+    if (!html) {
+      warnings.push(`Skipped missing spine file: ${item.href}`);
+      continue;
+    }
+
+    const parsed = extractHtmlBlocks(html);
+    if (parsed.blocks.length === 0) continue;
+    chapterCount++;
+
+    const tocMatch = tocByPath.get(safeDecodeUri(entryPath).toLowerCase());
+    const startBlockIdx = blocks.length;
+
+    if (tocMatch) {
+      detectedToc.push({
+        title: tocMatch.title,
+        level: tocMatch.level,
+        href: entryPath,
+        blockIndex: startBlockIdx,
+      });
+      blocks.push({ kind: 'heading', text: tocMatch.compositeTitle, level: tocMatch.level });
+    } else {
+      const hasHeading = parsed.blocks.some((b) => b.kind === 'heading');
+      if (
+        !hasHeading &&
+        parsed.title &&
+        parsed.title.toLowerCase() !== (titles[0] ?? '').toLowerCase() &&
+        parsed.title.length <= 120
+      ) {
+        detectedToc.push({
+          title: parsed.title,
+          level: 2,
+          href: entryPath,
+          blockIndex: startBlockIdx,
+        });
+        blocks.push({ kind: 'heading', text: parsed.title, level: 2 });
+      }
+    }
+
+    blocks.push(...parsed.blocks);
+    await maybeYield(0.08 + 0.9 * ((idx + 1) / Math.max(1, spineIds.length)));
+  }
+
+  const rawText = blocks.map((b) => b.text).join('\n\n');
+  const detectedMetadata: DetectedDocumentMetadata = {
+    title: titles[0],
+    author: creators[0],
+    era: dates[0] ? inferEraFromDate(dates[0]) : undefined,
+    language: languages[0],
+    description: descriptions[0],
+    tags: subjects.slice(0, 8),
+    chapterCount: detectedToc.length || chapterCount,
+  };
+  if (blocks.length === 0) {
+    warnings.push('No readable text blocks found in EPUB spine.');
+  }
+
+  options?.onProgress?.(1);
+  return {
+    format: 'epub',
+    filename,
+    blocks,
+    rawText,
+    detectedMetadata,
+    detectedToc: detectedToc.length > 0 ? detectedToc : undefined,
+    ocrRequired: false,
+    warnings,
+  };
+}
+
+/**
+ * Cooperative async document extractor — yields between PDF streams and EPUB
+ * chapters so React Native never freezes while loading large books into Library.
+ */
+export async function extractDocumentFromBytesAsync(
+  bytes: Uint8Array,
+  filename: string,
+  explicitFormat?: PersonalSourceFormat,
+  options?: AsyncParseOptions
+): Promise<RawDocumentExtraction> {
+  const format =
+    explicitFormat ??
+    detectPersonalFormat(filename) ??
+    detectPersonalFormatFromBytes(bytes);
+  if (!format) {
+    throw new Error(
+      `Unsupported file type for "${filename}". Supported: EPUB, PDF, DOCX, HTML, Markdown, TXT.`
+    );
+  }
+  switch (format) {
+    case 'epub':
+      return parseEpubBytesAsync(bytes, filename, options);
+    case 'pdf':
+      return parsePdfBytesAsync(bytes, filename, options);
+    case 'docx': {
+      options?.onProgress?.(0.3);
+      await yieldEventLoop();
+      const res = parseDocxBytes(bytes, filename);
+      options?.onProgress?.(1);
+      return res;
+    }
+    case 'html': {
+      options?.onProgress?.(0.3);
+      await yieldEventLoop();
+      const res = parseHtmlBytes(bytes, filename);
+      options?.onProgress?.(1);
+      return res;
+    }
+    case 'md': {
+      options?.onProgress?.(0.3);
+      await yieldEventLoop();
+      const res = parseMarkdownText(decodeUtf8(bytes), filename);
+      options?.onProgress?.(1);
+      return res;
+    }
+    case 'txt': {
+      options?.onProgress?.(0.3);
+      await yieldEventLoop();
+      const res = parsePlainText(decodeUtf8(bytes), filename);
+      options?.onProgress?.(1);
+      return res;
+    }
   }
 }
