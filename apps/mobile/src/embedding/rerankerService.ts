@@ -13,18 +13,16 @@ import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   QWEN3_RERANKER_INSTRUCTION,
+  encodeBpeText,
+  parseHuggingFaceTokenizer,
+  type HuggingFaceTokenizerJson,
+  type LoadedBpeTokenizer,
   type RerankerModelId,
 } from '@resonance/core';
 import { getRerankerModelPaths } from '../packages/offlineEngineManager';
 
-interface RerankerTokenizer {
-  vocab: Map<string, number>;
-  unkId: number;
-  maxLen: number;
-}
-
 let session: unknown | null = null;
-let tokenizer: RerankerTokenizer | null = null;
+let tokenizer: LoadedBpeTokenizer | null = null;
 let activeRerankerId: RerankerModelId = 'none';
 
 export function isRerankerReady(): boolean {
@@ -51,28 +49,13 @@ export async function disposeReranker(): Promise<void> {
   activeRerankerId = 'none';
 }
 
-async function loadRerankerTokenizer(path: string): Promise<RerankerTokenizer | null> {
+async function loadRerankerTokenizer(path: string): Promise<LoadedBpeTokenizer | null> {
   try {
     const info = await FileSystem.getInfoAsync(path);
     if (!info.exists) return null;
     const raw = await FileSystem.readAsStringAsync(path);
-    const parsed = JSON.parse(raw) as {
-      model?: { vocab?: Record<string, number> };
-      added_tokens?: Array<{ id: number; content: string }>;
-    };
-    const vocab = new Map<string, number>();
-    if (parsed.model?.vocab) {
-      for (const [tok, id] of Object.entries(parsed.model.vocab)) {
-        vocab.set(tok, id);
-      }
-    }
-    if (Array.isArray(parsed.added_tokens)) {
-      for (const t of parsed.added_tokens) {
-        vocab.set(t.content, t.id);
-      }
-    }
-    const unkId = vocab.get('<|endoftext|>') ?? vocab.get('<unk>') ?? 0;
-    return { vocab, unkId, maxLen: 768 };
+    const parsed = JSON.parse(raw) as HuggingFaceTokenizerJson;
+    return parseHuggingFaceTokenizer(parsed, 768);
   } catch {
     return null;
   }
@@ -100,53 +83,8 @@ export function formatQwen3RerankerPrompt(
   );
 }
 
-function encodePrompt(tok: RerankerTokenizer, text: string): number[] {
-  const ids: number[] = [];
-  // Split around Qwen3 special tokens first so they map to exact token IDs
-  const segments = text.split(/(<\|im_start\|>|<\|im_end\|>|<think>|<\/think>|\n)/g);
-  for (const seg of segments) {
-    if (!seg || ids.length >= tok.maxLen) continue;
-    const specialId = tok.vocab.get(seg);
-    if (specialId !== undefined) {
-      ids.push(specialId);
-      continue;
-    }
-    const words = seg.split(/(\s+)/);
-    for (let i = 0; i < words.length && ids.length < tok.maxLen; i++) {
-      const w = words[i];
-      if (!w || /^\s+$/.test(w)) continue;
-      const hit =
-        (i > 0 ? tok.vocab.get(`\u0120${w}`) : undefined) ??
-        tok.vocab.get(w) ??
-        tok.vocab.get(`\u0120${w.toLowerCase()}`) ??
-        tok.vocab.get(w.toLowerCase());
-      if (hit !== undefined) {
-        ids.push(hit);
-        continue;
-      }
-      // Subword fallback
-      let pos = 0;
-      while (pos < w.length && ids.length < tok.maxLen) {
-        let bestEnd = pos + 1;
-        let bestId = tok.unkId;
-        const limit = Math.min(w.length, pos + 16);
-        for (let end = limit; end > pos; end--) {
-          const sub = w.slice(pos, end);
-          const id =
-            (pos === 0 && i > 0 ? tok.vocab.get(`\u0120${sub}`) : undefined) ??
-            tok.vocab.get(sub);
-          if (id !== undefined) {
-            bestEnd = end;
-            bestId = id;
-            break;
-          }
-        }
-        ids.push(bestId);
-        pos = bestEnd;
-      }
-    }
-  }
-  return ids;
+function encodePrompt(tok: LoadedBpeTokenizer, text: string): number[] {
+  return encodeBpeText(tok, text, tok.maxLen).inputIds;
 }
 
 let rerankerInitInFlight: Promise<boolean> | null = null;
@@ -304,6 +242,7 @@ export interface RerankPoolInput {
 export interface RerankPoolScore {
   prob: number;
   logit: number;
+  source?: 'cloud' | 'local';
 }
 
 /**
@@ -336,7 +275,7 @@ export async function rerankCandidatePool(
         if (!item) continue;
         const p = Math.max(0.001, Math.min(0.999, r.relevanceScore));
         const logit = Math.log(p / (1 - p));
-        scores.set(item.id, { prob: r.relevanceScore, logit });
+        scores.set(item.id, { prob: r.relevanceScore, logit, source: 'cloud' });
       }
       if (scores.size > 0) return scores;
     } catch (err) {
@@ -351,7 +290,7 @@ export async function rerankCandidatePool(
   for (const c of candidates) {
     const scored = await scoreCandidatePair(query, c.text, c.source);
     if (scored) {
-      scores.set(c.id, scored);
+      scores.set(c.id, { ...scored, source: 'local' });
     }
   }
   return scores;

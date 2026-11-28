@@ -1,0 +1,269 @@
+name: Verify Conceptual Essence Retrieval
+
+on:
+  push:
+    branches: [feat/essence-retrieval]
+  workflow_dispatch:
+
+jobs:
+  verify-all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Node & Python dependencies
+        run: |
+          npm ci --ignore-scripts
+          pip install --quiet onnxruntime transformers numpy huggingface_hub
+      - name: Full TypeScript typecheck (core, theme, ui, screens, mobile, web)
+        run: |
+          npm run typecheck
+          npm run typecheck:web
+      - name: Existing OpenRouter SQLite E2E suite
+        run: node scripts/test-openrouter-diary-e2e.mjs
+      - name: Live HF AutoTokenizer vs Pure-TS ByteLevel BPE Parity Test (Voyage-4-Nano & Qwen3-Reranker)
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          from transformers import AutoTokenizer
+          import sys
+          sys.path.insert(0, "scripts/bakeoff")
+          from evaluate_and_pdf import parse_golden_set
+
+          golden = parse_golden_set()
+          for name, repo, rev, max_len, fmt in [
+              (
+                  "voyage-4-nano",
+                  "onnx-community/voyage-4-nano-ONNX",
+                  "fb6f32cceb63b6eac92e1fdc08e00d03c41cdf5a",
+                  512,
+                  lambda g: f"Represent the query for retrieving supporting documents: {g['journal']}",
+              ),
+              (
+                  "qwen3-reranker-0.6b",
+                  "n24q02m/Qwen3-Reranker-0.6B-ONNX",
+                  "342a8a54de23bba03eb8cce5f5bef503edf18315",
+                  768,
+                  lambda g: (
+                      "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct provided. "
+                      'Note that the answer can only be "yes" or "no".<|im_end|>\n'
+                      "<|im_start|>user\n<Instruct>: Test posture.\n"
+                      f"<Query>: {g['journal']}\n"
+                      "<Document>: [Psalms 42:1-5] My tears have been my food day and night.<|im_end|>\n"
+                      "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+                  ),
+              ),
+          ]:
+              tok_path = hf_hub_download(repo, "tokenizer.json", revision=rev)
+              tok = AutoTokenizer.from_pretrained(repo, revision=rev)
+              cases = []
+              for g in golden:
+                  t = fmt(g)
+                  ids = tok(t, truncation=True, max_length=max_len)["input_ids"]
+                  cases.append({"id": g["id"], "text": t, "expectedIds": [int(x) for x in ids]})
+              Path(f"/tmp/parity-{name}.json").write_text(
+                  json.dumps({"name": name, "tokenizerJsonPath": tok_path, "maxLen": max_len, "cases": cases})
+              )
+          PY
+          HF_TOKENIZER_PARITY_JSON=/tmp/parity-voyage-4-nano.json node scripts/verify-essence-retrieval.mjs
+          HF_TOKENIZER_PARITY_JSON=/tmp/parity-qwen3-reranker-0.6b.json node scripts/verify-essence-retrieval.mjs
+      - name: Verify Production Union-Pool Essence + ID-Only Librarian Before/After on 50 Golden Entries
+        run: |
+          python3 scripts/corpus/build_units.py
+          python3 scripts/corpus/chunk_v3.py
+          python3 scripts/bakeoff/make_subset.py
+          mkdir -p /tmp/packs
+          gh release download corpus-packs-latest --dir /tmp/packs
+          python3 - <<'PY'
+          import gzip, json, os, re, struct, time, urllib.request
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from pathlib import Path
+          import numpy as np
+          import sys
+          sys.path.insert(0, "scripts/bakeoff")
+          import run_retriever as rr
+          from evaluate_and_pdf import evaluate_model, parse_golden_set, score_item_match
+
+          API_KEY = os.environ["OPENROUTER_API_KEY"].strip()
+          golden = parse_golden_set()
+          queries = rr.golden_queries()
+          pool = [json.loads(l) for l in Path("corpus/chunks_subset.jsonl").open()]
+          bible_idx = np.array([i for i, p in enumerate(pool) if p["source"] == "bible"], dtype=np.int32)
+          witness_idx = np.array([i for i, p in enumerate(pool) if p["source"] != "bible"], dtype=np.int32)
+
+          def read_rvec(path: Path):
+              raw = path.read_bytes()
+              _, _, _, dim, count, _ = struct.unpack_from("<4sBBHII", raw, 0)
+              scales = np.frombuffer(raw, dtype="<f4", count=count, offset=16)
+              q = np.frombuffer(raw, dtype=np.int8, count=count * dim, offset=16 + count * 4).reshape(count, dim)
+              return q.astype(np.float32) * scales[:, None]
+
+          packs = Path("/tmp/packs")
+          manifest = json.loads((packs / "packs-manifest.json").read_text())
+          lookup = {}
+          def ingest(wid, pf, vf):
+              if not pf.exists() or not vf.exists(): return
+              vecs = read_rvec(vf)
+              with gzip.open(pf, "rt", encoding="utf-8") as gz:
+                  for idx, line in enumerate(gz):
+                      if idx >= vecs.shape[0]: break
+                      row = json.loads(line)
+                      lookup[(wid, (row.get("text") or "").strip()[:180])] = vecs[idx]
+          for pk in manifest.get("packs") or []:
+              if pk.get("kind") == "bible":
+                  ingest("web", packs / f"{pk['id']}.passages.jsonl.gz", packs / f"{pk['id']}.vectors.rvec")
+          for w in manifest.get("works") or []:
+              ingest(w["id"], packs / f"work_{w['slug']}.passages.jsonl.gz", packs / f"work_{w['slug']}.vectors.rvec")
+
+          tok, sess, cfg = rr.load("voyage-4-nano")
+          emb = np.zeros((len(pool), 512), dtype=np.float32)
+          miss = []
+          for i, p in enumerate(pool):
+              v = lookup.get((p["work_id"], (p.get("text") or "").strip()[:180]))
+              if v is not None: emb[i] = v
+              else: miss.append(i)
+          if miss:
+              mf = rr.embed_texts(tok, sess, cfg, [rr.format_doc("voyage-4-nano", pool[i]) for i in miss])[:, :512]
+              mf /= np.maximum(np.linalg.norm(mf, axis=1, keepdims=True), 1e-12)
+              for j, oi in enumerate(miss): emb[oi] = mf[j]
+
+          def or_post(ep, body):
+              data = json.dumps({**body, "provider": {"data_collection": "deny"}}).encode()
+              req = urllib.request.Request(f"https://openrouter.ai/api/v1{ep}", data=data, headers={
+                  "Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json",
+                  "HTTP-Referer": "https://resonance.app", "X-Title": "Resonance PR Verify"
+              })
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.loads(r.read().decode())
+
+          def l2(a): return a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)
+          def parse_js(s):
+              c = re.sub(r"^```(?:json)?\s*|\s*```$", "", s.strip(), flags=re.I)
+              return json.loads(c)
+
+          # Exact production Essence Distillation + Union Multi-Facet Pool + ID-Only Librarian
+          ESS_SYS = (
+              "You are an internal semantic search query translator for a Christian journaling app. "
+              "Your output is NEVER shown to the user — it is used ONLY as hidden search queries. "
+              "Strip mundane modern nouns and capture deeper human essence, emotional posture, and spiritual need. "
+              'Return strictly valid JSON with keys "essence", "themes", "hypothetical_echo".'
+          )
+          LIB_SYS = (
+              "You are a wise, restrained spiritual librarian selecting passages from a candidate list "
+              "for a personal journal entry. You NEVER write advice or prose — ONLY select integer IDs.\n"
+              "1. Prioritize DEEP ESSENCE, METAPHOR, EMOTIONAL REALITY, and SPIRITUAL POSTURE over literal word overlap.\n"
+              "2. REJECT surface-keyword traps whose tone/posture contradicts where the writer is heading.\n"
+              "3. Prefer genuine resonance across BOTH Scripture and classic witnesses (max 2 per work, max 1 per Bible book).\n"
+              '4. Select 3 to 5 IDs ordered strongest to weakest. Return JSON: {"selected_ids": [...]}.'
+          )
+
+          def split_facets(text, max_f=4):
+              raw = re.sub(r"\s+", " ", text).strip()
+              sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", raw) if len(s.strip()) >= 18]
+              if len(sents) <= 1: return [raw]
+              out = [raw]
+              for s in sents:
+                  if len(out) >= max_f: break
+                  if s not in out: out.append(s)
+              return out
+
+          def distill(j):
+              r = or_post("/chat/completions", {
+                  "model": "google/gemini-2.5-flash-lite", "temperature": 0.1, "max_tokens": 260,
+                  "response_format": {"type": "json_object"},
+                  "messages": [{"role": "system", "content": ESS_SYS}, {"role": "user", "content": j}],
+              })
+              return parse_js(r["choices"][0]["message"]["content"])
+
+          distilled = [None] * len(queries)
+          with ThreadPoolExecutor(max_workers=10) as ex:
+              futs = {ex.submit(distill, q["journal"]): i for i, q in enumerate(queries)}
+              for f in as_completed(futs): distilled[futs[f]] = f.result()
+
+          def or_embed(texts):
+              vecs = []
+              for i in range(0, len(texts), 64):
+                  r = or_post("/embeddings", {"model": "mongodb/voyage-4-large", "input": texts[i:i+64], "encoding_format": "float", "dimensions": 512, "input_type": "query"})
+                  vecs.extend([x["embedding"] for x in sorted(r["data"], key=lambda x: x["index"])])
+              return l2(np.array(vecs, dtype=np.float32))
+
+          # Embed multi-facet raw + essence + HyDE (exact production resonanceService.ts logic!)
+          raw_vecs = or_embed([q["journal"] for q in queries])
+          ess_vecs = or_embed([f"{d.get('essence','')} Themes: {d.get('themes','')}".strip() for d in distilled])
+          hyde_vecs = or_embed([str(d.get("hypothetical_echo") or d.get("essence") or q["journal"]) for d, q in zip(distilled, queries)])
+
+          sims_raw = raw_vecs @ emb.T
+          sims_ess = 0.45 * (ess_vecs @ emb.T) + 0.55 * (hyde_vecs @ emb.T)
+
+          def make_c(j, s):
+              p = pool[j]
+              return {"idx": int(j), "score": float(s), "work_id": p["work_id"], "source": p["source"], "ref": p["chunk_id"] if p["source"]=="bible" else None, "text": p["text"][:420]}
+
+          def union_pool(qi):
+              def merge_lib(lib_idx, k1, k2):
+                  r_top = lib_idx[np.argsort(-sims_raw[qi, lib_idx])[:k1]]
+                  e_top = lib_idx[np.argsort(-sims_ess[qi, lib_idx])[:k2]]
+                  by_j = {}
+                  for j in r_top: by_j[int(j)] = float(sims_raw[qi, j])
+                  for j in e_top:
+                      sc = float(max(sims_raw[qi, j], sims_ess[qi, j]))
+                      if int(j) not in by_j or sc > by_j[int(j)]: by_j[int(j)] = sc
+                  return [make_c(j, sc) for j, sc in sorted(by_j.items(), key=lambda t: -t[1])]
+              return merge_lib(bible_idx, 14, 14)[:18], merge_lib(witness_idx, 18, 18)[:22]
+
+          # Measure Union Pool R@40 AND Final ID-Only Librarian Top-5!
+          r_bib, r_any = 0, 0
+          g_by_id = {g["id"]: g for g in golden}
+          union_slices = []
+          for qi, q in enumerate(queries):
+              bs, ws = union_pool(qi)
+              sl = bs + ws
+              union_slices.append(sl)
+              g = g_by_id[q["id"]]
+              rh = any(score_item_match(it, g)[0] for it in sl)
+              ch = any(score_item_match(it, g)[1] for it in sl)
+              ah = any(score_item_match(it, g)[2] for it in sl)
+              r_bib += int(rh); r_any += int(rh or ch or ah)
+
+          def pick_lib(qi):
+              sl = union_slices[qi]
+              lines = [f"[{i}] ({'Scripture' if c['source']=='bible' else 'Witness'}: {c['ref'] or c['work_id'].split('__')[0]}) {re.sub(r'\\s+', ' ', c['text'])}" for i, c in enumerate(sl)]
+              r = or_post("/chat/completions", {
+                  "model": "google/gemini-2.5-flash", "temperature": 0.0, "max_tokens": 200,
+                  "response_format": {"type": "json_object"},
+                  "messages": [{"role": "system", "content": LIB_SYS}, {"role": "user", "content": f"JOURNAL ENTRY:\n{queries[qi]['journal']}\n\nCANDIDATE PASSAGES:\n" + "\n".join(lines)}],
+              })
+              ids = parse_js(r["choices"][0]["message"]["content"]).get("selected_ids") or []
+              picks, seen = [], set()
+              for x in ids:
+                  idx = int(x)
+                  if 0 <= idx < len(sl) and idx not in seen:
+                      seen.add(idx); picks.append(sl[idx])
+              return {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": picks[:5]}
+
+          final_res = [None] * len(queries)
+          with ThreadPoolExecutor(max_workers=8) as ex:
+              futs = {ex.submit(pick_lib, i): i for i in range(len(queries))}
+              for f in as_completed(futs): final_res[futs[f]] = f.result()
+
+          ev = evaluate_model("PROD AFTER: Union [Raw+Essence] Pool + ID-Only Librarian (zero re-embed)", final_res, golden)
+          print(f"\n=== FINAL PRODUCTION UNION-POOL VERIFICATION (ZERO RE-EMBED ON SHIPPED PACKS) ===")
+          print(f"Union Pool Recall@40: ExactBible={r_bib}/50 | AnyEcho={r_any}/50")
+          print(f"Final Top-5: ExactBible={ev['exact_bible_ref_top5']}/50 | Chap={ev['bible_chapter_top5']}/50 | Author={ev['expected_author_top5']}/50 | AnyEcho={ev['any_expected_echo_top5']}/50 | Scripture={ev['scripture_top5']}/50 | Unique={ev['unique_passages_top5']}/250 | MaxHub={ev['max_hub_top5']}x | HardNeg={len(ev['hard_negative_violations'])} | G09_Job={ev['g09'].get('has_job_bitterness')}")
+          Path("prod-union-verify.json").write_text(json.dumps({"recall40_bible": r_bib, "recall40_any": r_any, "eval": ev, "entries": final_res}, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prod-union-verify
+          path: prod-union-verify.json

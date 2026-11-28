@@ -10,6 +10,8 @@
 
 import {
   DEFAULT_OPENROUTER_EMBEDDING_MODEL,
+  DEFAULT_OPENROUTER_ESSENCE_MODEL,
+  DEFAULT_OPENROUTER_LIBRARIAN_MODEL,
   DEFAULT_OPENROUTER_RERANKER_MODEL,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_OPENROUTER_VISION_MODEL,
@@ -1092,4 +1094,177 @@ export async function ocrPdfViaOpenRouter(params: {
     text: (res.choices?.[0]?.message?.content ?? '').trim(),
     modelUsed: modelId,
   };
+}
+
+// ── 7. Conceptual Essence Retrieval (Hidden Query Translation & ID-Only Librarian) ──
+
+export interface DistilledQueryEssence {
+  /** Plain 1-sentence description of underlying human tension, feeling, and posture. */
+  essence: string;
+  /** Timeless conceptual themes stripped of literal modern nouns. */
+  themes: string;
+  /** Ephemeral hypothetical Scripture/devotional echo (HyDE) for cross-register search. */
+  hypotheticalEcho: string;
+}
+
+const ESSENCE_DISTILL_SYSTEM_PROMPT =
+  'You are an internal semantic search query translator for a Christian journaling app. ' +
+  'Your output is NEVER shown to the user — it is used ONLY as hidden search queries to ' +
+  'retrieve real passages from Scripture and classic Christian writings. ' +
+  'Strip away mundane modern surface nouns (like car brakes, mortgage, spreadsheets, ' +
+  'phone calls, parking lots, apps) and capture the deeper human essence, emotional ' +
+  'posture, and timeless spiritual need. ' +
+  'Return strictly valid JSON with exactly 3 string keys:\n' +
+  '  "essence": 1 plain sentence describing the underlying human tension, feeling, and relational/spiritual posture,\n' +
+  '  "themes": 8-14 timeless conceptual keywords/phrases,\n' +
+  '  "hypothetical_echo": 1-2 short sentences written in the timeless, warm voice of Scripture or a classic devotional witness that genuinely meets this exact posture without scolding or clichés.';
+
+const ID_ONLY_LIBRARIAN_SYSTEM_PROMPT =
+  'You are a wise, restrained spiritual librarian selecting passages from a candidate list ' +
+  'for a personal journal entry. You NEVER write advice, commentary, or prose to the user — ' +
+  'you ONLY select integer passage IDs.\n' +
+  'Rules:\n' +
+  '1. Prioritize DEEP ESSENCE, METAPHOR, EMOTIONAL REALITY, and SPIRITUAL POSTURE over literal word overlap.\n' +
+  '2. REJECT surface-keyword traps (a passage sharing a literal noun whose tone or posture contradicts where the writer is heading — such as bitter protest for someone seeking forgiveness, or condemning doubt for someone honestly wrestling with faith).\n' +
+  '3. Prefer genuine resonance across BOTH Scripture and classic Christian witnesses when both have strong fits. Include at most 2 passages from the same work and at most 1 passage per Bible book.\n' +
+  '4. Select 3 to 6 passage IDs ordered from strongest to weakest fit (fewer, or even [], if fewer truly fit).\n' +
+  'Return strictly valid JSON: {"selected_ids": [12, 4, 19, 7, 25]} using exact integer candidate IDs.';
+
+function parseLooseJsonObject(rawText: string): Record<string, unknown> {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```\s*$/, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      return JSON.parse(match[0]) as Record<string, unknown>;
+    }
+    throw new Error('Malformed JSON from OpenRouter');
+  }
+}
+
+/**
+ * Hidden, ephemeral query translation: distills a modern journal entry into
+ * timeless conceptual lenses (essence, themes, hypothetical echo) strictly for
+ * vector search. Never displayed to the user.
+ */
+export async function distillQueryEssenceViaOpenRouter(
+  journalText: string,
+  options?: { modelId?: string }
+): Promise<DistilledQueryEssence | null> {
+  const trimmed = journalText.trim();
+  if (trimmed.length < 16) return null;
+
+  const modelId = options?.modelId ?? DEFAULT_OPENROUTER_ESSENCE_MODEL;
+  const body: Record<string, unknown> = {
+    model: modelId,
+    temperature: 0.1,
+    max_tokens: 260,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: ESSENCE_DISTILL_SYSTEM_PROMPT },
+      { role: 'user', content: trimmed.slice(0, 2000) },
+    ],
+  };
+
+  const res = await openRouterFetch<{
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+  }>('/chat/completions', { method: 'POST', body, maxRetries: 1 });
+
+  await logUsage('essence_distill', modelId, res.usage);
+  const content = res.choices?.[0]?.message?.content ?? '';
+  if (!content) return null;
+
+  const parsed = parseLooseJsonObject(content);
+  const essence = typeof parsed.essence === 'string' ? parsed.essence.trim() : '';
+  const themes = typeof parsed.themes === 'string' ? parsed.themes.trim() : '';
+  const hypotheticalEcho =
+    typeof parsed.hypothetical_echo === 'string'
+      ? parsed.hypothetical_echo.trim()
+      : '';
+
+  if (!essence && !themes && !hypotheticalEcho) return null;
+  return { essence, themes, hypotheticalEcho };
+}
+
+export interface LibrarianCandidateInput {
+  id: string;
+  library: 'scripture' | 'witness' | 'personal';
+  source: string;
+  text: string;
+}
+
+/**
+ * ID-only Librarian selection over a stratified candidate pool: returns ONLY
+ * ordered candidate IDs (zero generated prose), catching deep metaphor,
+ * emotional posture, and rejecting literal surface-keyword traps.
+ */
+export async function selectEchoesViaOpenRouterLibrarian(
+  queryText: string,
+  candidates: LibrarianCandidateInput[],
+  options?: { modelId?: string; maxSelect?: number; contextKind?: 'journal' | 'passage' }
+): Promise<string[] | null> {
+  if (candidates.length === 0) return [];
+  const modelId = options?.modelId ?? DEFAULT_OPENROUTER_LIBRARIAN_MODEL;
+  const maxSelect = options?.maxSelect ?? 6;
+  const heading =
+    options?.contextKind === 'passage' ? 'PASSAGE BEING READ:' : 'JOURNAL ENTRY:';
+
+  const lines = candidates.map((c, idx) => {
+    const lib =
+      c.library === 'scripture'
+        ? 'Scripture'
+        : c.library === 'personal'
+          ? 'Personal'
+          : 'Witness';
+    const compact = c.text.replace(/\s+/g, ' ').trim().slice(0, 420);
+    return `[${idx}] (${lib}: ${c.source}) ${compact}`;
+  });
+
+  const userMsg = `${heading}\n${queryText.trim().slice(0, 1800)}\n\nCANDIDATE PASSAGES:\n${lines.join('\n')}`;
+
+  const body: Record<string, unknown> = {
+    model: modelId,
+    temperature: 0,
+    max_tokens: 200,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: ID_ONLY_LIBRARIAN_SYSTEM_PROMPT },
+      { role: 'user', content: userMsg },
+    ],
+  };
+
+  const res = await openRouterFetch<{
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+  }>('/chat/completions', { method: 'POST', body, maxRetries: 1 });
+
+  await logUsage('librarian', modelId, res.usage);
+  const content = res.choices?.[0]?.message?.content ?? '';
+  if (!content) return null;
+
+  const parsed = parseLooseJsonObject(content);
+  const rawIds = Array.isArray(parsed.selected_ids)
+    ? parsed.selected_ids
+    : Array.isArray(parsed.ids)
+      ? parsed.ids
+      : null;
+  if (!rawIds) return null;
+
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawIds) {
+    const idx = typeof item === 'number' ? Math.trunc(item) : Number.parseInt(String(item), 10);
+    if (!Number.isFinite(idx) || idx < 0 || idx >= candidates.length) continue;
+    const cid = candidates[idx].id;
+    if (seen.has(cid)) continue;
+    seen.add(cid);
+    picked.push(cid);
+    if (picked.length >= maxSelect) break;
+  }
+  return picked;
 }

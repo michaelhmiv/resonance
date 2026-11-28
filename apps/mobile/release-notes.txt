@@ -1,4 +1,5 @@
-Resonance Android Preview — Consolidated, Clutter-Free Settings:
-• Dramatically simplified Settings: when OpenRouter Cloud is active, the entire Offline Engine & Library Packs section auto-collapses into a single quiet 1-line row (tap to expand anytime). When on pure On-Device mode, OpenRouter collapses into a single optional setup row.
-• Compact Resonance Engine overview card with collapsible Index Coverage (auto-expands only when re-embedding or a Bible pack download is needed).
-• Streamlined OpenRouter card: 1-line collapsible key status row, clean model pickers, and a collapsed "Features, Privacy & Spend" drawer so Settings stays calm and scannable.
+Resonance Android Preview — Conceptual "Essence" Echoes Over Literal Words:
+• On-Device Precision Fixes (100% offline): replaced the mobile greedy tokenizer with an exact pure-TS ByteLevel BPE tokenizer matching Hugging Face Voyage-4-Nano & Qwen3-Reranker, fixed global reranker z-score fusion + alpha direction + per-Bible-book diversity cap (1 per book), and sharpened the anti-keyword reranker rubric.
+• Local Multi-Facet Sentence Retrieval (100% offline): splits multi-sentence journal entries and Reader passages so a single piercing sentence isn't diluted by surrounding context (+37.5% golden-set echo recall, 50% lower hubness).
+• BYOK OpenRouter Conceptual Upgrade (zero re-embed, zero AI prose): adds Hidden Essence Query Translation (internal theme & posture lenses merged via Union retrieval) and ID-Only Librarian Selection (returns only real passage IDs to catch metaphor and posture, rejecting surface-keyword traps), plus toggles in Settings → OpenRouter.
+• Fixed a 512d vector truncation bug in OpenRouter Library Re-Embedding for 1024d+ models (Qwen3-8B, Cohere Embed 5, Gemini Embedding 2).

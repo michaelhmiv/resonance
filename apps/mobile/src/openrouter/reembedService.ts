@@ -321,7 +321,7 @@ export async function embedBookPassagesWithOpenRouter(
     for (let j = 0; j < Math.min(batch.length, vecs.length); j++) {
       const vec = vecs[j];
       if (!vec || vec.length === 0) continue;
-      const { quantized, scale } = quantizeVectorInt8(vec);
+      const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
       const blob = new Uint8Array(
         quantized.buffer,
         quantized.byteOffset,
@@ -443,7 +443,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
           for (let j = 0; j < Math.min(rows.length, vecs.length); j++) {
             const vec = vecs[j];
             if (!vec || vec.length === 0) continue;
-            const { quantized, scale } = quantizeVectorInt8(vec);
+            const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
             const blob = new Uint8Array(
               quantized.buffer,
               quantized.byteOffset,
@@ -507,7 +507,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
           for (let j = 0; j < Math.min(rows.length, vecs.length); j++) {
             const vec = vecs[j];
             if (!vec || vec.length === 0) continue;
-            const { quantized, scale } = quantizeVectorInt8(vec);
+            const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
             const qBlob = new Uint8Array(
               quantized.buffer,
               quantized.byteOffset,
@@ -568,7 +568,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
           for (let j = 0; j < Math.min(rows.length, vecs.length); j++) {
             const vec = vecs[j];
             if (!vec || vec.length === 0) continue;
-            const { quantized, scale } = quantizeVectorInt8(vec);
+            const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
             const blob = new Uint8Array(
               quantized.buffer,
               quantized.byteOffset,
@@ -594,7 +594,7 @@ export const useReembedStore = create<ReembedStoreState>((set, get) => ({
                 inputType: 'document',
               });
               if (noteVec && noteVec.length > 0) {
-                const nq = quantizeVectorInt8(noteVec);
+                const nq = quantizeVectorInt8(noteVec, noteVec.length);
                 const nBlob = new Uint8Array(
                   nq.quantized.buffer,
                   nq.quantized.byteOffset,

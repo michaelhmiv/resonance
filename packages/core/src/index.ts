@@ -4,8 +4,9 @@ export * from './types';
 // ── Bible canon (pure data + helpers) ──────────────────────────────────────
 export * from './bible-canon';
 
-// ── Embedding utilities (pure math) ─────────────────────────────────────────
+// ── Embedding utilities (pure math & exact BPE tokenizer) ───────────────────
 export * from './embedding';
+export * from './bpe-tokenizer';
 
 // ── LLM model catalog + system prompt ───────────────────────────────────────
 export * from './llm';
