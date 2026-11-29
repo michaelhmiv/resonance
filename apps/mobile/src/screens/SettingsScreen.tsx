@@ -109,8 +109,9 @@ export function SettingsScreen(): ReactNode {
       <LicensesSection />
 
       <Text style={styles.footer}>
-        Resonance — a private, offline-first spiritual journal.{'\n'}
-        Everything you read and write stays on this device unless you opt into OpenRouter.
+        Resonance — local-first, zero data stored, ad-free.{'\n'}
+        Everything you read and write stays on this device. Optional cloud features connect
+        directly to zero-data-retention providers.
       </Text>
     </ScrollView>
   );

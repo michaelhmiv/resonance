@@ -1,23 +1,32 @@
 /**
- * OpenRouter BYOK Store — encrypted key storage (`expo-secure-store`),
- * routing mode, per-feature toggles, selected model IDs, Zero Data Retention,
- * and local usage/spend tracking.
+ * Resonance Cloud & OpenRouter Store — encrypted key storage (`expo-secure-store`)
+ * for both Resonance Cloud Credits (provisioned sub-key) and BYOK OpenRouter keys,
+ * packaged 100%-cloud quality presets (`light` / `balanced` / `deep` / `custom`),
+ * routing mode, per-feature toggles, Zero Data Retention, and local usage tracking.
  *
- * Zero-cloud default: until a user explicitly saves an OpenRouter API key and
- * enables a cloud routing mode, nothing leaves the device.
+ * Zero-cloud default: until a user activates Resonance Cloud Credits or saves
+ * their own OpenRouter API key, nothing leaves the device.
  */
 
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import {
+  DEFAULT_CLOUD_QUALITY_PRESET,
   DEFAULT_LOCAL_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
   DEFAULT_OPENROUTER_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_RERANKER_MODEL,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_OPENROUTER_VISION_MODEL,
+  detectQualityTier,
+  getCloudQualityPreset,
   getVectorSpaceId,
   isVoyage4SharedSpace,
+  rawUsdToCredits,
+  type CloudFundingSource,
+  type CloudPresetId,
+  type CloudQualityTier,
+  type CreditWalletMeta,
   type OpenRouterFeatureFlags,
   type OpenRouterKeyStatus,
   type OpenRouterRoutingMode,
@@ -26,9 +35,14 @@ import {
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
 
-const SECURE_KEY_NAME = 'resonance_openrouter_api_key_v1';
+const SECURE_BYOK_KEY_NAME = 'resonance_openrouter_api_key_v1';
+const SECURE_CREDIT_KEY_NAME = 'resonance_credit_key_v1';
+const SECURE_WALLET_AUTH_NAME = 'resonance_wallet_auth_token_v1';
 
 const SETTINGS_KEYS = {
+  fundingSource: 'or_funding_source',
+  qualityTier: 'or_quality_tier',
+  walletMeta: 'or_wallet_meta_json',
   routingMode: 'or_routing_mode',
   features: 'or_features_json',
   embeddingModel: 'or_embedding_model',
@@ -69,11 +83,46 @@ function persistSetting(key: string, value: string): void {
   ).catch(() => {});
 }
 
+function deleteSetting(key: string): void {
+  const db = getDatabase();
+  if (!db) return;
+  db.runAsync(`DELETE FROM app_settings WHERE key = ?;`, [key]).catch(() => {});
+}
+
+async function readSecureItem(name: string): Promise<string | null> {
+  try {
+    return (await SecureStore.getItemAsync(name))?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveActiveKey(
+  fundingSource: CloudFundingSource,
+  creditKey: string | null,
+  byokKey: string | null
+): string | null {
+  if (fundingSource === 'resonance_credits') return creditKey;
+  if (fundingSource === 'byok') return byokKey;
+  return null;
+}
+
 export interface OpenRouterStoreState {
   loaded: boolean;
-  /** Stored securely in Android Keystore / iOS Keychain (cached in memory). */
+  /** Which funding source is currently active (`none` = 100% on-device). */
+  fundingSource: CloudFundingSource;
+  /** Packaged 100%-cloud preset (`light` | `balanced` | `deep`) or `custom` if tweaked. */
+  qualityTier: CloudQualityTier;
+  /** Active OpenRouter key (derived from `fundingSource`, cached in memory). */
   apiKey: string | null;
   hasKey: boolean;
+  /** Separate encrypted keys so users can switch between Credits and BYOK safely. */
+  byokKey: string | null;
+  hasByokKey: boolean;
+  creditKey: string | null;
+  hasCreditKey: boolean;
+  /** Anonymous wallet metadata for Resonance Cloud Credits (zero PII). */
+  walletMeta: CreditWalletMeta | null;
   keyStatus: OpenRouterKeyStatus | null;
   routingMode: OpenRouterRoutingMode;
   features: OpenRouterFeatureFlags;
@@ -89,8 +138,27 @@ export interface OpenRouterStoreState {
   usage: OpenRouterUsageSummary;
 
   load: () => Promise<void>;
+  /** Saves a BYOK OpenRouter key and activates `byok` funding source. */
   saveApiKey: (rawKey: string) => Promise<void>;
+  /** Clears the BYOK OpenRouter key (falls back to Credits if present, else On-Device). */
   clearApiKey: () => Promise<void>;
+  /** Saves a provisioned Resonance Credits key + wallet auth token from Railway API. */
+  saveProvisionedWallet: (params: {
+    apiKey: string;
+    walletAuthToken: string;
+    walletMeta: CreditWalletMeta;
+    applyDefaultPreset?: boolean;
+  }) => Promise<void>;
+  /** Updates wallet metadata (e.g., after top-up or saving Recovery Pass). */
+  updateWalletMeta: (patch: Partial<CreditWalletMeta>) => void;
+  /** Reads the stored opaque wallet auth token for top-up requests. */
+  getWalletAuthToken: () => Promise<string | null>;
+  /** Clears provisioned Resonance Credits credentials from this device. */
+  clearProvisionedWallet: () => Promise<void>;
+  /** Switches active funding source between `none`, `resonance_credits`, and `byok`. */
+  setFundingSource: (source: CloudFundingSource) => void;
+  /** Applies a packaged 100%-cloud quality tier (`light` | `balanced` | `deep`). */
+  applyQualityTier: (tier: CloudPresetId) => void;
   setKeyStatus: (status: OpenRouterKeyStatus | null) => void;
   setRoutingMode: (mode: OpenRouterRoutingMode) => void;
   setFeature: <K extends keyof OpenRouterFeatureFlags>(
@@ -117,18 +185,27 @@ export interface OpenRouterStoreState {
   resetUsageLog: () => Promise<void>;
 }
 
+const DEFAULT_PRESET = getCloudQualityPreset(DEFAULT_CLOUD_QUALITY_PRESET);
+
 export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
   loaded: false,
+  fundingSource: 'none',
+  qualityTier: DEFAULT_CLOUD_QUALITY_PRESET,
   apiKey: null,
   hasKey: false,
+  byokKey: null,
+  hasByokKey: false,
+  creditKey: null,
+  hasCreditKey: false,
+  walletMeta: null,
   keyStatus: null,
   routingMode: 'local_only',
   features: { ...DEFAULT_OPENROUTER_FEATURES },
-  embeddingModel: DEFAULT_OPENROUTER_EMBEDDING_MODEL,
-  rerankerModel: DEFAULT_OPENROUTER_RERANKER_MODEL,
-  canonicalModel: DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
-  transcriptionModel: DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-  visionModel: DEFAULT_OPENROUTER_VISION_MODEL,
+  embeddingModel: DEFAULT_PRESET.models.embedding,
+  rerankerModel: DEFAULT_PRESET.models.reranker,
+  canonicalModel: DEFAULT_PRESET.models.canonical,
+  transcriptionModel: DEFAULT_PRESET.models.transcription,
+  visionModel: DEFAULT_PRESET.models.vision,
   zeroDataRetention: true,
   monthlyBudgetUsd: null,
   creditsExhausted: false,
@@ -136,21 +213,35 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
   usage: { ...EMPTY_USAGE },
 
   async load() {
-    let storedKey: string | null = null;
-    try {
-      storedKey = (await SecureStore.getItemAsync(SECURE_KEY_NAME))?.trim() || null;
-    } catch {
-      storedKey = null;
-    }
+    const [storedByokKey, storedCreditKey] = await Promise.all([
+      readSecureItem(SECURE_BYOK_KEY_NAME),
+      readSecureItem(SECURE_CREDIT_KEY_NAME),
+    ]);
 
     const db = getDatabase();
+    let fundingSource: CloudFundingSource = 'none';
+    let walletMeta: CreditWalletMeta | null = null;
     let routingMode: OpenRouterRoutingMode = 'local_only';
     let features: OpenRouterFeatureFlags = { ...DEFAULT_OPENROUTER_FEATURES };
-    let embeddingModel = DEFAULT_OPENROUTER_EMBEDDING_MODEL;
-    let rerankerModel = DEFAULT_OPENROUTER_RERANKER_MODEL;
-    let canonicalModel = DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL;
-    let transcriptionModel = DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL;
-    let visionModel = DEFAULT_OPENROUTER_VISION_MODEL;
+
+    // Preserve legacy defaults for existing pre-preset BYOK installs; use
+    // zero-reembed Balanced defaults for brand-new installs.
+    const isLegacyByokUpgrade = Boolean(storedByokKey && !storedCreditKey);
+    let embeddingModel = isLegacyByokUpgrade
+      ? DEFAULT_OPENROUTER_EMBEDDING_MODEL
+      : DEFAULT_PRESET.models.embedding;
+    let rerankerModel = isLegacyByokUpgrade
+      ? DEFAULT_OPENROUTER_RERANKER_MODEL
+      : DEFAULT_PRESET.models.reranker;
+    let canonicalModel = isLegacyByokUpgrade
+      ? DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL
+      : DEFAULT_PRESET.models.canonical;
+    let transcriptionModel = isLegacyByokUpgrade
+      ? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL
+      : DEFAULT_PRESET.models.transcription;
+    let visionModel = isLegacyByokUpgrade
+      ? DEFAULT_OPENROUTER_VISION_MODEL
+      : DEFAULT_PRESET.models.vision;
     let zeroDataRetention = true;
     let monthlyBudgetUsd: number | null = null;
 
@@ -162,6 +253,44 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
         const map = new Map<string, string>();
         for (const r of rows) map.set(r.key, r.value);
 
+        const rawSource = map.get(SETTINGS_KEYS.fundingSource);
+        if (
+          rawSource === 'none' ||
+          rawSource === 'resonance_credits' ||
+          rawSource === 'byok'
+        ) {
+          fundingSource = rawSource;
+        } else if (storedCreditKey) {
+          fundingSource = 'resonance_credits';
+        } else if (storedByokKey) {
+          fundingSource = 'byok';
+        }
+
+        // Reconcile fundingSource if stored key is missing
+        if (fundingSource === 'resonance_credits' && !storedCreditKey) {
+          fundingSource = storedByokKey ? 'byok' : 'none';
+        } else if (fundingSource === 'byok' && !storedByokKey) {
+          fundingSource = storedCreditKey ? 'resonance_credits' : 'none';
+        }
+
+        const rawWalletMeta = map.get(SETTINGS_KEYS.walletMeta);
+        if (rawWalletMeta) {
+          try {
+            const parsed = JSON.parse(rawWalletMeta) as CreditWalletMeta;
+            if (parsed && typeof parsed.walletId === 'string') {
+              walletMeta = parsed;
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+
+        const activeKeyNow = resolveActiveKey(
+          fundingSource,
+          storedCreditKey,
+          storedByokKey
+        );
+
         const rawMode = map.get(SETTINGS_KEYS.routingMode);
         if (
           rawMode === 'local_only' ||
@@ -169,7 +298,7 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
           rawMode === 'hybrid_books_only'
         ) {
           routingMode = rawMode;
-        } else if (storedKey) {
+        } else if (activeKeyNow) {
           routingMode = 'cloud_with_fallback';
         }
 
@@ -211,6 +340,9 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
       } catch {
         // ignore pre-init read issues
       }
+    } else {
+      if (storedCreditKey) fundingSource = 'resonance_credits';
+      else if (storedByokKey) fundingSource = 'byok';
     }
 
     // Never leave hybrid_books_only active if user moved to a non-Voyage space
@@ -218,11 +350,34 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
       routingMode = 'cloud_with_fallback';
     }
 
+    const activeKey = resolveActiveKey(fundingSource, storedCreditKey, storedByokKey);
+    const effectiveRoutingMode: OpenRouterRoutingMode = activeKey
+      ? routingMode
+      : 'local_only';
+    const qualityTier = detectQualityTier(
+      {
+        embedding: embeddingModel,
+        reranker: rerankerModel,
+        canonical: canonicalModel,
+        transcription: transcriptionModel,
+        vision: visionModel,
+      },
+      effectiveRoutingMode,
+      features
+    );
+
     set({
       loaded: true,
-      apiKey: storedKey,
-      hasKey: Boolean(storedKey),
-      routingMode: storedKey ? routingMode : 'local_only',
+      fundingSource: activeKey ? fundingSource : 'none',
+      qualityTier,
+      apiKey: activeKey,
+      hasKey: Boolean(activeKey),
+      byokKey: storedByokKey,
+      hasByokKey: Boolean(storedByokKey),
+      creditKey: storedCreditKey,
+      hasCreditKey: Boolean(storedCreditKey),
+      walletMeta,
+      routingMode: effectiveRoutingMode,
       features,
       embeddingModel,
       rerankerModel,
@@ -244,17 +399,22 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
     }
     let secureErr: string | null = null;
     try {
-      await SecureStore.setItemAsync(SECURE_KEY_NAME, cleaned);
+      await SecureStore.setItemAsync(SECURE_BYOK_KEY_NAME, cleaned);
     } catch (err) {
       secureErr = `Warning: keychain save failed (${err instanceof Error ? err.message : String(err)}). Key is active for this session only.`;
       console.warn('[openrouterStore] SecureStore save failed:', err);
     }
     const nextMode: OpenRouterRoutingMode =
       get().routingMode === 'local_only' ? 'cloud_with_fallback' : get().routingMode;
+    persistSetting(SETTINGS_KEYS.fundingSource, 'byok');
     persistSetting(SETTINGS_KEYS.routingMode, nextMode);
     set({
+      fundingSource: 'byok',
+      byokKey: cleaned,
+      hasByokKey: true,
       apiKey: cleaned,
       hasKey: true,
+      keyStatus: null,
       routingMode: nextMode,
       creditsExhausted: false,
       lastError: secureErr,
@@ -263,48 +423,230 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
 
   async clearApiKey() {
     try {
-      await SecureStore.deleteItemAsync(SECURE_KEY_NAME);
+      await SecureStore.deleteItemAsync(SECURE_BYOK_KEY_NAME);
     } catch {
       // ignore
     }
-    persistSetting(SETTINGS_KEYS.routingMode, 'local_only');
+    const { creditKey } = get();
+    const nextSource: CloudFundingSource = creditKey ? 'resonance_credits' : 'none';
+    const nextKey = creditKey ?? null;
+    const nextMode: OpenRouterRoutingMode = nextKey ? 'cloud_with_fallback' : 'local_only';
+    persistSetting(SETTINGS_KEYS.fundingSource, nextSource);
+    persistSetting(SETTINGS_KEYS.routingMode, nextMode);
     set({
-      apiKey: null,
-      hasKey: false,
+      fundingSource: nextSource,
+      byokKey: null,
+      hasByokKey: false,
+      apiKey: nextKey,
+      hasKey: Boolean(nextKey),
       keyStatus: null,
-      routingMode: 'local_only',
+      routingMode: nextMode,
+      creditsExhausted: false,
+      lastError: null,
+    });
+  },
+
+  async saveProvisionedWallet({
+    apiKey,
+    walletAuthToken,
+    walletMeta,
+    applyDefaultPreset = true,
+  }) {
+    const cleanedKey = apiKey.trim();
+    const cleanedAuth = walletAuthToken.trim();
+    let secureErr: string | null = null;
+    try {
+      await SecureStore.setItemAsync(SECURE_CREDIT_KEY_NAME, cleanedKey);
+      if (cleanedAuth) {
+        await SecureStore.setItemAsync(SECURE_WALLET_AUTH_NAME, cleanedAuth);
+      }
+    } catch (err) {
+      secureErr = `Warning: keychain save failed (${err instanceof Error ? err.message : String(err)}).`;
+      console.warn('[openrouterStore] Provisioned wallet SecureStore save failed:', err);
+    }
+
+    persistSetting(SETTINGS_KEYS.fundingSource, 'resonance_credits');
+    persistSetting(SETTINGS_KEYS.walletMeta, JSON.stringify(walletMeta));
+    persistSetting(SETTINGS_KEYS.routingMode, 'cloud_with_fallback');
+
+    set({
+      fundingSource: 'resonance_credits',
+      creditKey: cleanedKey,
+      hasCreditKey: true,
+      apiKey: cleanedKey,
+      hasKey: true,
+      walletMeta,
+      keyStatus: null,
+      routingMode: 'cloud_with_fallback',
+      creditsExhausted: false,
+      lastError: secureErr,
+    });
+
+    if (applyDefaultPreset && !get().hasByokKey) {
+      get().applyQualityTier(DEFAULT_CLOUD_QUALITY_PRESET);
+    }
+  },
+
+  updateWalletMeta(patch) {
+    const cur = get().walletMeta;
+    if (!cur) return;
+    const next: CreditWalletMeta = { ...cur, ...patch };
+    persistSetting(SETTINGS_KEYS.walletMeta, JSON.stringify(next));
+    set({ walletMeta: next });
+  },
+
+  async getWalletAuthToken() {
+    return readSecureItem(SECURE_WALLET_AUTH_NAME);
+  },
+
+  async clearProvisionedWallet() {
+    try {
+      await SecureStore.deleteItemAsync(SECURE_CREDIT_KEY_NAME);
+      await SecureStore.deleteItemAsync(SECURE_WALLET_AUTH_NAME);
+    } catch {
+      // ignore
+    }
+    deleteSetting(SETTINGS_KEYS.walletMeta);
+    const { byokKey } = get();
+    const nextSource: CloudFundingSource = byokKey ? 'byok' : 'none';
+    const nextKey = byokKey ?? null;
+    const nextMode: OpenRouterRoutingMode = nextKey ? 'cloud_with_fallback' : 'local_only';
+    persistSetting(SETTINGS_KEYS.fundingSource, nextSource);
+    persistSetting(SETTINGS_KEYS.routingMode, nextMode);
+    set({
+      fundingSource: nextSource,
+      creditKey: null,
+      hasCreditKey: false,
+      walletMeta: null,
+      apiKey: nextKey,
+      hasKey: Boolean(nextKey),
+      keyStatus: null,
+      routingMode: nextMode,
+      creditsExhausted: false,
+      lastError: null,
+    });
+  },
+
+  setFundingSource(source) {
+    const { creditKey, byokKey } = get();
+    const activeKey = resolveActiveKey(source, creditKey, byokKey);
+    const effectiveSource: CloudFundingSource = activeKey ? source : 'none';
+    const nextMode: OpenRouterRoutingMode = activeKey
+      ? get().routingMode === 'local_only'
+        ? 'cloud_with_fallback'
+        : get().routingMode
+      : 'local_only';
+    persistSetting(SETTINGS_KEYS.fundingSource, effectiveSource);
+    persistSetting(SETTINGS_KEYS.routingMode, nextMode);
+    set({
+      fundingSource: effectiveSource,
+      apiKey: activeKey,
+      hasKey: Boolean(activeKey),
+      keyStatus: null,
+      routingMode: nextMode,
+      creditsExhausted: false,
+      lastError: null,
+    });
+  },
+
+  applyQualityTier(tier) {
+    const preset = getCloudQualityPreset(tier);
+    const nextFeatures: OpenRouterFeatureFlags = { ...DEFAULT_OPENROUTER_FEATURES };
+    const nextMode: OpenRouterRoutingMode = get().hasKey
+      ? 'cloud_with_fallback'
+      : 'local_only';
+
+    persistSetting(SETTINGS_KEYS.qualityTier, preset.id);
+    persistSetting(SETTINGS_KEYS.routingMode, nextMode);
+    persistSetting(SETTINGS_KEYS.features, JSON.stringify(nextFeatures));
+    persistSetting(SETTINGS_KEYS.embeddingModel, preset.models.embedding);
+    persistSetting(SETTINGS_KEYS.rerankerModel, preset.models.reranker);
+    persistSetting(SETTINGS_KEYS.canonicalModel, preset.models.canonical);
+    persistSetting(SETTINGS_KEYS.transcriptionModel, preset.models.transcription);
+    persistSetting(SETTINGS_KEYS.visionModel, preset.models.vision);
+
+    set({
+      qualityTier: preset.id,
+      routingMode: nextMode,
+      features: nextFeatures,
+      embeddingModel: preset.models.embedding,
+      rerankerModel: preset.models.reranker,
+      canonicalModel: preset.models.canonical,
+      transcriptionModel: preset.models.transcription,
+      visionModel: preset.models.vision,
       creditsExhausted: false,
       lastError: null,
     });
   },
 
   setKeyStatus(status) {
+    const isProvisionedExhausted =
+      get().fundingSource === 'resonance_credits' &&
+      status?.valid === true &&
+      status.limitRemainingUsd != null &&
+      status.limitRemainingUsd <= 0.0005;
     set({
       keyStatus: status,
-      creditsExhausted: status?.valid ? false : get().creditsExhausted,
+      creditsExhausted: isProvisionedExhausted
+        ? true
+        : status?.valid
+          ? false
+          : get().creditsExhausted,
     });
   },
 
   setRoutingMode(mode) {
     // Hybrid mode requires shared Voyage-4 space so books + local journal match
+    const s = get();
     const effectiveMode: OpenRouterRoutingMode =
-      mode === 'hybrid_books_only' && !isVoyage4SharedSpace(get().embeddingModel)
+      mode === 'hybrid_books_only' && !isVoyage4SharedSpace(s.embeddingModel)
         ? 'cloud_with_fallback'
         : mode;
+    const nextTier = detectQualityTier(
+      {
+        embedding: s.embeddingModel,
+        reranker: s.rerankerModel,
+        canonical: s.canonicalModel,
+        transcription: s.transcriptionModel,
+        vision: s.visionModel,
+      },
+      effectiveMode,
+      s.features
+    );
     persistSetting(SETTINGS_KEYS.routingMode, effectiveMode);
-    set({ routingMode: effectiveMode, creditsExhausted: false, lastError: null });
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({
+      routingMode: effectiveMode,
+      qualityTier: nextTier,
+      creditsExhausted: false,
+      lastError: null,
+    });
   },
 
   setFeature(key, enabled) {
-    const next = { ...get().features, [key]: enabled };
+    const s = get();
+    const next = { ...s.features, [key]: enabled };
+    const nextTier = detectQualityTier(
+      {
+        embedding: s.embeddingModel,
+        reranker: s.rerankerModel,
+        canonical: s.canonicalModel,
+        transcription: s.transcriptionModel,
+        vision: s.visionModel,
+      },
+      s.routingMode,
+      next
+    );
     persistSetting(SETTINGS_KEYS.features, JSON.stringify(next));
-    set({ features: next });
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({ features: next, qualityTier: nextTier });
   },
 
   setEmbeddingModel(modelId) {
+    const s = get();
     const cleaned = modelId.trim() || DEFAULT_OPENROUTER_EMBEDDING_MODEL;
     persistSetting(SETTINGS_KEYS.embeddingModel, cleaned);
-    const currentMode = get().routingMode;
+    const currentMode = s.routingMode;
     const nextMode: OpenRouterRoutingMode =
       currentMode === 'hybrid_books_only' && !isVoyage4SharedSpace(cleaned)
         ? 'cloud_with_fallback'
@@ -312,31 +654,95 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
     if (nextMode !== currentMode) {
       persistSetting(SETTINGS_KEYS.routingMode, nextMode);
     }
-    set({ embeddingModel: cleaned, routingMode: nextMode });
+    const nextTier = detectQualityTier(
+      {
+        embedding: cleaned,
+        reranker: s.rerankerModel,
+        canonical: s.canonicalModel,
+        transcription: s.transcriptionModel,
+        vision: s.visionModel,
+      },
+      nextMode,
+      s.features
+    );
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({ embeddingModel: cleaned, routingMode: nextMode, qualityTier: nextTier });
   },
 
   setRerankerModel(modelId) {
+    const s = get();
     const cleaned = modelId.trim() || DEFAULT_OPENROUTER_RERANKER_MODEL;
+    const nextTier = detectQualityTier(
+      {
+        embedding: s.embeddingModel,
+        reranker: cleaned,
+        canonical: s.canonicalModel,
+        transcription: s.transcriptionModel,
+        vision: s.visionModel,
+      },
+      s.routingMode,
+      s.features
+    );
     persistSetting(SETTINGS_KEYS.rerankerModel, cleaned);
-    set({ rerankerModel: cleaned });
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({ rerankerModel: cleaned, qualityTier: nextTier });
   },
 
   setCanonicalModel(modelId) {
+    const s = get();
     const cleaned = modelId.trim() || DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL;
+    const nextTier = detectQualityTier(
+      {
+        embedding: s.embeddingModel,
+        reranker: s.rerankerModel,
+        canonical: cleaned,
+        transcription: s.transcriptionModel,
+        vision: s.visionModel,
+      },
+      s.routingMode,
+      s.features
+    );
     persistSetting(SETTINGS_KEYS.canonicalModel, cleaned);
-    set({ canonicalModel: cleaned });
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({ canonicalModel: cleaned, qualityTier: nextTier });
   },
 
   setTranscriptionModel(modelId) {
+    const s = get();
     const cleaned = modelId.trim() || DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL;
+    const nextTier = detectQualityTier(
+      {
+        embedding: s.embeddingModel,
+        reranker: s.rerankerModel,
+        canonical: s.canonicalModel,
+        transcription: cleaned,
+        vision: s.visionModel,
+      },
+      s.routingMode,
+      s.features
+    );
     persistSetting(SETTINGS_KEYS.transcriptionModel, cleaned);
-    set({ transcriptionModel: cleaned });
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({ transcriptionModel: cleaned, qualityTier: nextTier });
   },
 
   setVisionModel(modelId) {
+    const s = get();
     const cleaned = modelId.trim() || DEFAULT_OPENROUTER_VISION_MODEL;
+    const nextTier = detectQualityTier(
+      {
+        embedding: s.embeddingModel,
+        reranker: s.rerankerModel,
+        canonical: s.canonicalModel,
+        transcription: s.transcriptionModel,
+        vision: cleaned,
+      },
+      s.routingMode,
+      s.features
+    );
     persistSetting(SETTINGS_KEYS.visionModel, cleaned);
-    set({ visionModel: cleaned });
+    persistSetting(SETTINGS_KEYS.qualityTier, nextTier);
+    set({ visionModel: cleaned, qualityTier: nextTier });
   },
 
   setZeroDataRetention(deny) {
@@ -492,3 +898,20 @@ export function isMonthlyBudgetExceeded(): boolean {
   const s = useOpenRouterStore.getState();
   return s.monthlyBudgetUsd != null && s.usage.monthCostUsd >= s.monthlyBudgetUsd;
 }
+
+/**
+ * Remaining Resonance Credits derived from the active provisioned key's
+ * OpenRouter `limit_remaining` USD balance (returns null when not on Credits
+ * or balance has not been synced yet).
+ */
+export function getRemainingCredits(): number | null {
+  const s = useOpenRouterStore.getState();
+  if (
+    s.fundingSource !== 'resonance_credits' ||
+    s.keyStatus?.limitRemainingUsd == null
+  ) {
+    return null;
+  }
+  return rawUsdToCredits(s.keyStatus.limitRemainingUsd);
+}
+

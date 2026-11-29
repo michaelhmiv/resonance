@@ -456,16 +456,23 @@ async function openRouterFetch<T>(
       // keep status text
     }
 
-    if (resp.status === 401 || resp.status === 403) {
-      useOpenRouterStore.getState().setLastError(`OpenRouter key rejected: ${detail}`);
-      throw new OpenRouterApiError(detail, resp.status, 'unauthorized');
+    const isKeyLimit403 =
+      resp.status === 403 &&
+      /limit|credit|budget|exceeded|disabled/i.test(detail);
+
+    if (resp.status === 402 || isKeyLimit403) {
+      const isResonanceCredits =
+        useOpenRouterStore.getState().fundingSource === 'resonance_credits';
+      const msg = isResonanceCredits
+        ? 'Your Resonance Credits are empty. Top up anytime in Settings — your on-device engine remains available.'
+        : 'OpenRouter credits exhausted (HTTP 402). Add credits on OpenRouter, then resume.';
+      useOpenRouterStore.getState().setCreditsExhausted(true, msg);
+      throw new OpenRouterApiError(msg, resp.status, 'insufficient_credits');
     }
 
-    if (resp.status === 402) {
-      const msg =
-        'OpenRouter credits exhausted (HTTP 402). Add credits on OpenRouter, then resume.';
-      useOpenRouterStore.getState().setCreditsExhausted(true, msg);
-      throw new OpenRouterApiError(msg, 402, 'insufficient_credits');
+    if (resp.status === 401 || resp.status === 403) {
+      useOpenRouterStore.getState().setLastError(`Cloud key rejected: ${detail}`);
+      throw new OpenRouterApiError(detail, resp.status, 'unauthorized');
     }
 
     if ((resp.status === 429 || resp.status === 529 || resp.status >= 500) && attempt < maxRetries) {

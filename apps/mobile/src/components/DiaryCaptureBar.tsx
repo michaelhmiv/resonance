@@ -29,8 +29,10 @@ import {
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import { formatCredits } from '@resonance/core';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
+import { CreditPacksModal } from './CreditPacksModal';
 
 interface Props {
   activeEntryText?: string | null;
@@ -173,6 +175,8 @@ export function DiaryCaptureBar({
   onTriggerEchoes,
   onMediaAdded,
 }: Props): ReactNode {
+  const fundingSource = useOpenRouterStore((s) => s.fundingSource);
+  const creditsExhausted = useOpenRouterStore((s) => s.creditsExhausted);
   const hasKey = useOpenRouterStore((s) => s.hasKey);
   const routingMode = useOpenRouterStore((s) => s.routingMode);
   const features = useOpenRouterStore((s) => s.features);
@@ -180,6 +184,8 @@ export function DiaryCaptureBar({
   const voiceAllowed = hasKey && routingMode === 'cloud_with_fallback' && features.voice;
   const visualAllowed =
     hasKey && routingMode === 'cloud_with_fallback' && features.photosAndVideos;
+  const showCreditsEmptyPill =
+    fundingSource === 'resonance_credits' && creditsExhausted;
 
   const addVoiceNote = useDiaryMediaStore((s) => s.addVoiceNote);
   const addPhotos = useDiaryMediaStore((s) => s.addPhotos);
@@ -187,6 +193,7 @@ export function DiaryCaptureBar({
 
   const [isRecordingUi, setIsRecordingUi] = useState(false);
   const [pickerSheet, setPickerSheet] = useState<'photo' | 'video' | null>(null);
+  const [topUpVisible, setTopUpVisible] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const startVoiceRecording = useCallback(async () => {
@@ -391,51 +398,63 @@ export function DiaryCaptureBar({
             </Pressable>
           ) : null}
 
-          <View style={styles.floatingCapsule}>
-            {voiceAllowed ? (
-              <Pressable
-                onPress={() => void startVoiceRecording()}
-                disabled={busy}
-                style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel="Record voice diary note"
-              >
-                <Feather name="mic" size={18} color={colors.accent} />
-              </Pressable>
-            ) : null}
-            {voiceAllowed && visualAllowed ? <View style={styles.hairlineDivider} /> : null}
-            {visualAllowed ? (
-              <>
+          {showCreditsEmptyPill ? (
+            <Pressable
+              onPress={() => setTopUpVisible(true)}
+              style={({ pressed }) => [styles.creditsEmptyPill, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Resonance Credits empty. Tap to top up."
+            >
+              <Feather name="alert-circle" size={13} color={colors.accent} />
+              <Text style={styles.creditsEmptyText}>Credits empty · Top up</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.floatingCapsule}>
+              {voiceAllowed ? (
                 <Pressable
-                  onPress={() => setPickerSheet('photo')}
+                  onPress={() => void startVoiceRecording()}
                   disabled={busy}
                   style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
                   hitSlop={4}
                   accessibilityRole="button"
-                  accessibilityLabel="Add diary photo"
+                  accessibilityLabel="Record voice diary note"
                 >
-                  <Feather name="camera" size={18} color={colors.accent} />
+                  <Feather name="mic" size={18} color={colors.accent} />
                 </Pressable>
-                <View style={styles.hairlineDivider} />
-                <Pressable
-                  onPress={() => setPickerSheet('video')}
-                  disabled={busy}
-                  style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                  hitSlop={4}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add diary video"
-                >
-                  <Feather name="video" size={18} color={colors.accent} />
-                </Pressable>
-              </>
-            ) : null}
-            {busy ? (
-              <View style={styles.busyWrap}>
-                <ActivityIndicator size="small" color={colors.accent} />
-              </View>
-            ) : null}
-          </View>
+              ) : null}
+              {voiceAllowed && visualAllowed ? <View style={styles.hairlineDivider} /> : null}
+              {visualAllowed ? (
+                <>
+                  <Pressable
+                    onPress={() => setPickerSheet('photo')}
+                    disabled={busy}
+                    style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add diary photo"
+                  >
+                    <Feather name="camera" size={18} color={colors.accent} />
+                  </Pressable>
+                  <View style={styles.hairlineDivider} />
+                  <Pressable
+                    onPress={() => setPickerSheet('video')}
+                    disabled={busy}
+                    style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add diary video"
+                  >
+                    <Feather name="video" size={18} color={colors.accent} />
+                  </Pressable>
+                </>
+              ) : null}
+              {busy ? (
+                <View style={styles.busyWrap}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                </View>
+              ) : null}
+            </View>
+          )}
         </View>
       )}
 
@@ -486,6 +505,20 @@ export function DiaryCaptureBar({
           </View>
         </Pressable>
       </Modal>
+
+      <CreditPacksModal
+        visible={topUpVisible}
+        isTopUp
+        onClose={() => setTopUpVisible(false)}
+        onPurchased={(res) => {
+          setTopUpVisible(false);
+          Alert.alert(
+            'Credits added',
+            `${formatCredits(res.creditsGranted)} added to your Resonance Cloud balance.`
+          );
+        }}
+        onOpenRecoveryRestore={() => setTopUpVisible(false)}
+      />
     </>
   );
 }
@@ -647,5 +680,26 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.sansMedium,
     fontSize: 15,
     color: colors.textPrimary,
+  },
+  creditsEmptyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: '#2c261e',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  creditsEmptyText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 12.5,
+    color: colors.accent,
   },
 });

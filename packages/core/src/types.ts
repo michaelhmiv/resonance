@@ -931,6 +931,49 @@ export interface OpenRouterUsageSummary {
   requestCount: number;
 }
 
+export type CloudFundingSource = 'none' | 'resonance_credits' | 'byok';
+
+export type CloudQualityTier = 'light' | 'balanced' | 'deep' | 'custom';
+
+export type CloudPresetId = Exclude<CloudQualityTier, 'custom'>;
+
+export interface CloudModelSlotSelection {
+  embedding: string;
+  reranker: string;
+  canonical: string;
+  transcription: string;
+  vision: string;
+}
+
+export interface CloudQualityPreset {
+  id: CloudPresetId;
+  label: string;
+  badge?: string;
+  tagline: string;
+  approxCreditsPerEntry: string;
+  requiresLibraryReembed: boolean;
+  models: CloudModelSlotSelection;
+}
+
+export interface CreditPackProduct {
+  id: 'pack_500' | 'pack_1000' | 'pack_2500';
+  storeProductId: string;
+  label: string;
+  credits: number;
+  retailPriceUsd: number;
+  fallbackDisplayPrice: string;
+  rawOpenRouterUsd: number;
+  approxUsageSummary: string;
+  badge?: string;
+}
+
+export interface CreditWalletMeta {
+  walletId: string;
+  totalCreditsPurchased: number;
+  recoveryPassSaved: boolean;
+  lastSyncedAt: number | null;
+}
+
 export type DiaryMediaKind = 'voice' | 'photo' | 'video';
 
 export type DiaryProcessingStatus =
