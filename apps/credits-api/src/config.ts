@@ -52,7 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CreditsApiConf
     },
     google: {
       serviceAccountJson: env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() || null,
-      packageName: (env.GOOGLE_PACKAGE_NAME ?? 'com.resonance.app').trim(),
+      packageName: (env.GOOGLE_PACKAGE_NAME ?? 'app.resonance.journal').trim(),
       webhookSecret: env.GOOGLE_WEBHOOK_SECRET?.trim() || null,
     },
   };

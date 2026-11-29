@@ -1,3 +1,5 @@
+Resonance Android Preview — new app identity:
+• The Android package is now app.resonance.journal (the old one was already taken on Google Play), so this build installs as a fresh app rather than updating the previous preview — you can uninstall the old one. Same Resonance, same features; the Play Console record, purchase notifications, and credits service are now wired to the new package.
 Resonance Android Preview — Cloud Credits now wired to the live provisioning service:
 • Resonance Cloud: the Light/Balanced/Deep quality presets and credit packs from the previous build now connect to the deployed credits service (Settings → Resonance Cloud). Credit-pack purchases activate once the store listings go live; the free on-device engine is unchanged.
 • Phase 1 EPUB & PDF Parser Overhaul + Clean Study-Edition Imports:
