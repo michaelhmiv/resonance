@@ -11,7 +11,11 @@ COPY apps/credits-api/package.json ./apps/credits-api/package.json
 COPY apps/mobile/package.json ./apps/mobile/package.json
 COPY apps/web/package.json ./apps/web/package.json
 
-RUN npm ci --workspace=@resonance/credits-api --workspace=@resonance/core --include-workspace-root=false
+# npm install, not npm ci: this is a workspace-scoped install, and
+# @resonance/core's wildcard react peer resolves outside the lockfile's
+# pinned tree when the mobile/web workspaces are out of scope, which
+# makes npm ci fail with "Missing: react@19.3.1 from lock file".
+RUN npm install --workspace=@resonance/credits-api --workspace=@resonance/core --include-workspace-root=false --no-audit --no-fund
 
 COPY packages/core/src ./packages/core/src
 COPY apps/credits-api ./apps/credits-api
