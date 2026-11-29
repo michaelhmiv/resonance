@@ -46,6 +46,7 @@ export function cleanPassageText(raw: string): string {
     .replace(/\u00ad/g, '') // soft hyphen
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ')
     .replace(/\r\n?/g, '\n')
+    .replace(/([A-Za-z\u00C0-\u024F]{2,})-\n([a-z\u00DF-\u024F]{2,})/g, '$1$2') // rejoin line-wrapped hyphenations
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -172,6 +173,12 @@ export function processPersonalDocument(
     }
   }
 
+  const hasMajorHeadings = extraction.blocks.some(
+    (b) => b.kind === 'heading' && (b.isTocHeading || (b.level ?? 2) <= 2)
+  );
+  const NOTE_BACKLINK_HEADING_RE =
+    /(?:\(\s*(?:Back|Return|↩|↑)\s*\)\s*$|^(?:Footnote|Cross-reference|Endnote|Study\s+Note)\s+(?:from|on)\b)/i;
+
   for (const block of extraction.blocks) {
     if (block.kind === 'divider') continue;
     const cleaned = cleanPassageText(block.text);
@@ -179,12 +186,20 @@ export function processPersonalDocument(
 
     if (block.kind === 'heading') {
       if (isFurnitureBlock(cleaned)) continue;
-      if (cleaned !== currentDivision) {
-        currentDivision = cleaned.slice(0, 140);
-        if (units.length > 0) currentChapter++;
-        divisions.push(currentDivision);
+      if (!block.isTocHeading && NOTE_BACKLINK_HEADING_RE.test(cleaned)) continue;
+      const level = block.level ?? 2;
+      const createsDivision =
+        Boolean(block.isTocHeading) || level <= 2 || (!hasMajorHeadings && level === 3);
+      if (createsDivision) {
+        if (cleaned !== currentDivision) {
+          currentDivision = cleaned.slice(0, 140);
+          if (units.length > 0) currentChapter++;
+          divisions.push(currentDivision);
+        }
+        continue;
       }
-      continue;
+      // Subheadings (h3–h6) stay within the current chapter/division so minor
+      // section labels or pericope titles never shatter the Table of Contents.
     }
 
     // Skip repeated running page headers/footers

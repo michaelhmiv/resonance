@@ -162,6 +162,8 @@ export interface ExtractedBlock {
   text: string;
   level?: number;
   spans?: InlineSpan[];
+  /** True when injected from authoritative document TOC (EPUB nav/NCX or PDF /Outlines). */
+  isTocHeading?: boolean;
 }
 
 export interface DetectedDocumentMetadata {

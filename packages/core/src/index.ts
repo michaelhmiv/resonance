@@ -27,6 +27,7 @@ export * from './schema';
 export * from './http-cache';
 
 // ── Personal library document parsers & chunking pipeline (pure TS) ────────
+export * from './epub-pdf-enhancements';
 export * from './document-parsers';
 export * from './corpus-pipeline';
 
