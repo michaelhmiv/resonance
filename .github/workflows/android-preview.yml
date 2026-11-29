@@ -107,10 +107,19 @@ jobs:
         run: |
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.p12"
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          UNSIGNED=$(ls app/build/outputs/apk/release/*-unsigned.apk | head -1)
+          # Prefer the unsigned output. Since the expo-iap merge the
+          # generated build can still come out Gradle-signed as
+          # app-release.apk even after the debug signingConfig line is
+          # stripped; apksigner re-signing below replaces that signature,
+          # so the distributed APK always carries the banked key.
+          UNSIGNED=$(ls app/build/outputs/apk/release/*-unsigned.apk 2>/dev/null | head -1)
           if [ -z "$UNSIGNED" ]; then
-            echo "::error::no unsigned APK found"; ls app/build/outputs/apk/release/; exit 1
+            UNSIGNED=$(ls app/build/outputs/apk/release/app-release.apk 2>/dev/null | head -1)
           fi
+          if [ -z "$UNSIGNED" ]; then
+            echo "::error::no release APK found"; ls app/build/outputs/apk/release/; exit 1
+          fi
+          echo "Signing input: $UNSIGNED"
           "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" aligned.apk
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$RUNNER_TEMP/upload-keystore.p12" \
