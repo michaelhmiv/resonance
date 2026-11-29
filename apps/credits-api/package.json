@@ -1,0 +1,19 @@
+{
+  "name": "@resonance/credits-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-storage Railway provisioning API for Resonance Cloud Credits (Apple/Google IAP receipt verification + OpenRouter Management API sub-keys).",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/apps/credits-api/src/server.js",
+    "dev": "npm run build && npm run start",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@resonance/core": "*",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.2"
+  }
+}

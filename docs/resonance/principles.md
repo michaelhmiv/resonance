@@ -23,16 +23,22 @@ Allowed LLM uses:
   packs + `Qwen3-Reranker-0.6B` INT8 ONNX yes/no scorer, both Apache 2.0,
   generating zero user-facing prose; see `bakeoff-v2-decision.md`.)*
 
-- **opt-in BYOK OpenRouter compute (ruled by Michael, 2026-11-27):** the
-  default product remains 100% local, offline, and text-focused. Users who
-  explicitly configure their own OpenRouter API key may opt into cloud
-  embeddings (any model, including non-destructive library re-embedding),
-  cloud reranking, speech-to-text voice transcription, factual photo/video
-  memory indexing, and scanned PDF OCR. Even via OpenRouter, AI remains
-  strictly a *librarian and factual memory indexer — never an author of
-  spiritual advice, diagnoses, or devotional prose*. Zero Data Retention
-  (`data_collection: "deny"`) is enabled by default, and all media and
-  transcripts remain stored locally on the user's device.
+- **opt-in cloud compute — Resonance Cloud Credits or BYOK OpenRouter (ruled by Michael, 2026-11-27; updated 2026-11-28):** the
+  default product remains 100% local, offline, free, ad-free, and text-focused
+  with zero account required. Users who want zero-setup cloud speed and media
+  features may opt into either **Resonance Cloud Credits** (prepaid consumable
+  packs backed by hard-capped provisioned OpenRouter sub-keys; Resonance servers
+  verify store receipts only and never see, log, or store user writing, audio,
+  photos, or prompts) or **Bring Your Own Key (BYOK OpenRouter)**. Both paths
+  offer packaged 100%-cloud quality presets (`Light`, `Balanced`, `Deep`) plus
+  optional per-model customization, unlocking cloud embeddings (including
+  non-destructive library re-embedding), cloud reranking, direct canonical
+  recall, speech-to-text voice transcription, factual photo/video memory
+  indexing, and scanned PDF OCR. Even via cloud compute, AI remains strictly a
+  *librarian and factual memory indexer — never an author of spiritual advice,
+  diagnoses, or devotional prose*. Zero Data Retention (`data_collection: "deny"`)
+  is enabled by default, and all journals, media, and transcripts remain stored
+  locally on the user's device.
 
 Disallowed posture:
 
@@ -40,8 +46,11 @@ Disallowed posture:
 - generated reflection questions or devotional prompts (Michael, 2026-11-24:
   no boilerplate questions wasting the user's time — the app leads people to
   real texts; it does not manufacture engagement filler)
-- any non-opt-in cloud LLM in the default product path (without a user-supplied
-  BYOK OpenRouter key, nothing leaves the device)
+- any non-opt-in cloud LLM in the default product path (without opt-in
+  Resonance Cloud Credits or a user-supplied BYOK OpenRouter key, nothing
+  leaves the device)
+- storing user journals, highlights, media, or prompts on Resonance servers,
+  or introducing ads / subscription retention dark patterns
 - confident spiritual diagnosis
 - treating model interpretations as source-of-truth
 

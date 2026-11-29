@@ -8,6 +8,7 @@
     "icon": "./assets/images/icon.png",
     "scheme": "resonance",
     "ios": {
+      "bundleIdentifier": "com.resonance.app",
       "icon": "./assets/images/icon.png",
       "supportsTablet": true
     },
@@ -21,6 +22,9 @@
       "package": "com.resonance.app",
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "resize"
+    },
+    "extra": {
+      "creditsApiUrl": ""
     },
     "plugins": [
       [
@@ -49,10 +53,11 @@
       "./plugins/withOnnxRuntimeFix",
       "./plugins/withBackgroundKeepAlive",
       "expo-secure-store",
+      "expo-iap",
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Resonance to record voice diary entries when OpenRouter transcription is enabled."
+          "microphonePermission": "Allow Resonance to record voice diary entries when Resonance Cloud transcription is enabled."
         }
       ],
       [

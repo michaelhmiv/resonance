@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/theme/tsconfig.json && tsc --noEmit -p packages/ui/tsconfig.json && tsc --noEmit -p packages/screens/tsconfig.json && tsc --noEmit -p apps/mobile/tsconfig.json",
     "typecheck:mobile": "tsc --noEmit -p apps/mobile/tsconfig.json",
     "typecheck:web": "tsc --noEmit -p apps/web/tsconfig.json",
+    "typecheck:credits-api": "tsc --noEmit -p apps/credits-api/tsconfig.json",
     "typecheck:packages": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/theme/tsconfig.json && tsc --noEmit -p packages/ui/tsconfig.json && tsc --noEmit -p packages/screens/tsconfig.json",
     "verify:resonance-hotpath": "node scripts/verify-resonance-hotpath.mjs",
     "verify:journal-loading": "node scripts/verify-journal-loading-contract.mjs",
@@ -20,6 +21,8 @@
     "verify:adaptive-resonance": "node scripts/verify-adaptive-resonance-contract.mjs",
     "verify:reader-v2": "node scripts/verify-reader-v2.mjs",
     "verify:reader-parsers": "node scripts/verify-reader-parsers.mjs",
+    "verify:cloud-credits": "node scripts/verify-cloud-credits-contract.mjs",
+    "verify:credits-api": "node scripts/verify-credits-api.mjs",
     "simulate:adaptive-resonance": "node scripts/simulate-adaptive-resonance-live.mjs"
   },
   "version": "2.0.0",

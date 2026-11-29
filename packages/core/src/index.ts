@@ -37,4 +37,7 @@ export * from './patterns-engine';
 // ── Reader v2 utilities (blocks, chapters, anchors, search, citations) ──────
 export * from './reader-utils';
 
+// ── Resonance Cloud Credits & packaged quality presets (pure TS) ───────────
+export * from './cloud-credits';
+
 

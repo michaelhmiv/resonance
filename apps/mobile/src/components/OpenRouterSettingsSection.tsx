@@ -22,8 +22,14 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import {
+  CLOUD_QUALITY_PRESETS,
+  CREDIT_PACK_CATALOG,
+  estimateCreditsFromRawUsd,
+  formatCredits,
   isVoyage4SharedSpace,
   modelSupportsMultimodalEmbeddings,
+  rawUsdToCredits,
+  type CloudPresetId,
   type OpenRouterModelCatalogEntry,
   type OpenRouterRoutingMode,
 } from '@resonance/core';
@@ -51,6 +57,10 @@ import {
   type DiaryStorageStats,
 } from '../diary/diaryMediaService';
 import { clearHighlightVectors, clearLibraryVectors } from '../embedding/resonanceService';
+import { formatShortModelName } from '../openrouter/indexStatusService';
+import type { PurchaseRedemptionResult } from '../openrouter/creditsService';
+import { CreditPacksModal } from './CreditPacksModal';
+import { RecoveryPassModal } from './RecoveryPassModal';
 
 type ModelSlot = 'embedding' | 'reranker' | 'canonical' | 'transcription' | 'vision';
 
@@ -80,7 +90,12 @@ export function OpenRouterSettingsSection({
   reembedTrigger?: { modelId: string; nonce: number } | null;
 } = {}): ReactNode {
   const {
+    fundingSource,
+    qualityTier,
     hasKey,
+    hasByokKey,
+    hasCreditKey,
+    walletMeta,
     keyStatus,
     routingMode,
     features,
@@ -96,6 +111,9 @@ export function OpenRouterSettingsSection({
     usage,
     saveApiKey,
     clearApiKey,
+    clearProvisionedWallet,
+    setFundingSource,
+    applyQualityTier,
     setRoutingMode,
     setFeature,
     setEmbeddingModel,
@@ -114,8 +132,34 @@ export function OpenRouterSettingsSection({
   const [editingKey, setEditingKey] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [setupTab, setSetupTab] = useState<'credits' | 'byok'>('credits');
   const [keyManageOpen, setKeyManageOpen] = useState(false);
+  const [modelsCustomizeOpen, setModelsCustomizeOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [creditsModalVisible, setCreditsModalVisible] = useState(false);
+  const [recoveryModal, setRecoveryModal] = useState<{
+    visible: boolean;
+    mode: 'save' | 'restore';
+    recoveryPass?: string | null;
+    creditsSummary?: number | null;
+  }>({ visible: false, mode: 'restore' });
+
+  const isCreditsMode = fundingSource === 'resonance_credits';
+  const remainingCredits =
+    isCreditsMode && keyStatus?.limitRemainingUsd != null
+      ? rawUsdToCredits(keyStatus.limitRemainingUsd)
+      : null;
+
+  const formatCostDisplay = useCallback(
+    (rawUsd: number): string => {
+      if (isCreditsMode) {
+        if (rawUsd <= 0) return '0 credits';
+        return `~${formatCredits(estimateCreditsFromRawUsd(rawUsd))}`;
+      }
+      return formatUsd(rawUsd);
+    },
+    [isCreditsMode]
+  );
 
   // Live Model Picker modal state
   const [pickerSlot, setPickerSlot] = useState<ModelSlot | null>(null);
@@ -258,6 +302,40 @@ export function OpenRouterSettingsSection({
     ]
   );
 
+  const handleSelectPreset = useCallback(
+    (tierId: CloudPresetId) => {
+      const preset = CLOUD_QUALITY_PRESETS.find((p) => p.id === tierId);
+      if (!preset) return;
+      applyQualityTier(tierId);
+      clearLibraryVectors();
+      clearHighlightVectors();
+      if (preset.requiresLibraryReembed) {
+        void openReembedSheet(preset.models.embedding);
+      }
+    },
+    [applyQualityTier, openReembedSheet]
+  );
+
+  const handleDisconnectCredits = useCallback(() => {
+    Alert.alert(
+      'Disconnect Resonance Credits?',
+      'Make sure you have saved your Recovery Pass before disconnecting. Your local journal, highlights, and media stay safely on your phone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Disconnect',
+          style: 'destructive',
+          onPress: () => {
+            void clearProvisionedWallet().then(() => {
+              clearLibraryVectors();
+              clearHighlightVectors();
+            });
+          },
+        },
+      ]
+    );
+  }, [clearProvisionedWallet]);
+
   const openStorageManager = useCallback(async () => {
     setStorageVisible(true);
     const [vecs, diary] = await Promise.all([
@@ -330,10 +408,10 @@ export function OpenRouterSettingsSection({
 
   return (
     <View style={styles.wrapper}>
-      <Text style={styles.sectionTitle}>OpenRouter Cloud</Text>
+      <Text style={styles.sectionTitle}>Resonance Cloud</Text>
 
       <View style={styles.card}>
-        {/* A. No key yet -> collapses to a single quiet expandable row */}
+        {/* A. No cloud source active yet -> quiet expandable row */}
         {!hasKey && !setupOpen ? (
           <Pressable
             onPress={() => setSetupOpen(true)}
@@ -341,9 +419,9 @@ export function OpenRouterSettingsSection({
             accessibilityRole="button"
           >
             <View style={{ flex: 1, paddingRight: spacing.sm }}>
-              <Text style={styles.label}>Add OpenRouter API key (optional)</Text>
+              <Text style={styles.label}>Resonance Cloud (optional)</Text>
               <Text style={styles.hint}>
-                Unlock cloud models, cloud reranking, PDF OCR &amp; Life Diary
+                Prepaid credit packs or OpenRouter key · Voice, photos, OCR &amp; deeper echoes
               </Text>
             </View>
             <Feather name="chevron-down" size={16} color={colors.textTertiary} />
@@ -351,117 +429,164 @@ export function OpenRouterSettingsSection({
         ) : !hasKey || editingKey ? (
           <View style={styles.block}>
             <View style={styles.keyHeaderRow}>
-              <Text style={styles.label}>OpenRouter API Key</Text>
+              <Text style={styles.label}>
+                {editingKey ? 'Update OpenRouter Key' : 'Choose Cloud Option'}
+              </Text>
               {!hasKey ? (
                 <Pressable onPress={() => setSetupOpen(false)} hitSlop={8}>
                   <Feather name="chevron-up" size={16} color={colors.textTertiary} />
                 </Pressable>
               ) : null}
             </View>
-            <Text style={styles.hint}>
-              Encrypted in Android Keystore / iOS Keychain. Zero Data Retention is on by default.
-            </Text>
-            <TextInput
-              value={keyDraft}
-              onChangeText={setKeyDraft}
-              placeholder="sk-or-v1-..."
-              placeholderTextColor={colors.textTertiary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-              style={styles.input}
-            />
-            <View style={styles.btnRow}>
-              <Pressable
-                onPress={() => void handleSaveKey()}
-                disabled={verifying || !keyDraft.trim()}
-                style={[
-                  styles.primaryBtn,
-                  (!keyDraft.trim() || verifying) && styles.btnDisabled,
-                ]}
-              >
-                {verifying ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Save &amp; Verify Key</Text>
-                )}
-              </Pressable>
-              {editingKey ? (
-                <Pressable
-                  onPress={() => {
-                    setEditingKey(false);
-                    setKeyDraft('');
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Text style={styles.ghostBtnText}>Cancel</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={() => void Linking.openURL('https://openrouter.ai/keys')}
-                  style={styles.ghostBtn}
-                >
-                  <Text style={styles.ghostBtnText}>Get a key ↗</Text>
-                </Pressable>
-              )}
-            </View>
+
+            {!editingKey ? (
+              <>
+                <Text style={styles.hint}>
+                  Local-first by default. Zero ads, no account required, and zero journal data
+                  stored on Resonance servers.
+                </Text>
+                <View style={styles.pillGroup}>
+                  <Pressable
+                    onPress={() => setSetupTab('credits')}
+                    style={[
+                      styles.modePill,
+                      setupTab === 'credits' && styles.modePillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.modePillText,
+                        setupTab === 'credits' && styles.modePillTextActive,
+                      ]}
+                    >
+                      Resonance Credits
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setSetupTab('byok')}
+                    style={[
+                      styles.modePill,
+                      setupTab === 'byok' && styles.modePillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.modePillText,
+                        setupTab === 'byok' && styles.modePillTextActive,
+                      ]}
+                    >
+                      Bring Your Own Key
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : null}
+
+            {!editingKey && setupTab === 'credits' ? (
+              <View style={styles.creditsPreviewWrap}>
+                <Text style={styles.hint}>
+                  Prepaid credit packs — no subscription, no API keys to configure. Your writing
+                  and media go directly from your phone to zero-data-retention providers.
+                </Text>
+                <View style={styles.packList}>
+                  {CREDIT_PACK_CATALOG.map((pack) => (
+                    <Pressable
+                      key={pack.id}
+                      onPress={() => setCreditsModalVisible(true)}
+                      style={styles.packCard}
+                    >
+                      <View style={styles.packTopRow}>
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.packTitleRow}>
+                            <Text style={styles.label}>
+                              {pack.credits.toLocaleString()} Credits
+                            </Text>
+                            {pack.badge ? (
+                              <View style={styles.badge}>
+                                <Text style={styles.badgeText}>{pack.badge}</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text style={styles.hint}>{pack.approxUsageSummary}</Text>
+                        </View>
+                        <Text style={styles.packPrice}>{pack.fallbackDisplayPrice}</Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={[styles.btnRow, { flexWrap: 'wrap' }]}>
+                  <Pressable
+                    onPress={() => setCreditsModalVisible(true)}
+                    style={styles.primaryBtn}
+                  >
+                    <Text style={styles.primaryBtnText}>Buy Credit Pack</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() =>
+                      setRecoveryModal({ visible: true, mode: 'restore' })
+                    }
+                    style={styles.ghostBtn}
+                  >
+                    <Text style={styles.ghostBtnText}>Restore Pass</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <>
+                <Text style={styles.hint}>
+                  Encrypted in Android Keystore / iOS Keychain. Zero Data Retention is on by
+                  default.
+                </Text>
+                <TextInput
+                  value={keyDraft}
+                  onChangeText={setKeyDraft}
+                  placeholder="sk-or-v1-..."
+                  placeholderTextColor={colors.textTertiary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  style={styles.input}
+                />
+                <View style={styles.btnRow}>
+                  <Pressable
+                    onPress={() => void handleSaveKey()}
+                    disabled={verifying || !keyDraft.trim()}
+                    style={[
+                      styles.primaryBtn,
+                      (!keyDraft.trim() || verifying) && styles.btnDisabled,
+                    ]}
+                  >
+                    {verifying ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Save &amp; Verify Key</Text>
+                    )}
+                  </Pressable>
+                  {editingKey ? (
+                    <Pressable
+                      onPress={() => {
+                        setEditingKey(false);
+                        setKeyDraft('');
+                      }}
+                      style={styles.ghostBtn}
+                    >
+                      <Text style={styles.ghostBtnText}>Cancel</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => void Linking.openURL('https://openrouter.ai/keys')}
+                      style={styles.ghostBtn}
+                    >
+                      <Text style={styles.ghostBtnText}>Get a key ↗</Text>
+                    </Pressable>
+                  )}
+                </View>
+              </>
+            )}
           </View>
         ) : (
           <>
-            {/* 1. Compact Routing Mode Bar */}
-            <View style={styles.block}>
-              <Text style={styles.label}>Mode</Text>
-              <View style={styles.pillGroup}>
-                {(
-                  [
-                    { id: 'local_only', label: 'On-Device' },
-                    { id: 'cloud_with_fallback', label: 'OpenRouter Cloud' },
-                    { id: 'hybrid_books_only', label: 'Hybrid (Books)' },
-                  ] as Array<{ id: OpenRouterRoutingMode; label: string }>
-                ).map((opt) => {
-                  const disabled = opt.id === 'hybrid_books_only' && !isVoyage4;
-                  const active = routingMode === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      disabled={disabled}
-                      onPress={() => {
-                        setRoutingMode(opt.id);
-                        clearLibraryVectors();
-                        clearHighlightVectors();
-                      }}
-                      style={[
-                        styles.modePill,
-                        active && styles.modePillActive,
-                        disabled && styles.btnDisabled,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.modePillText,
-                          active && styles.modePillTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.hint}>
-                {routingMode === 'local_only'
-                  ? 'Cloud paused — everything runs strictly on-device.'
-                  : routingMode === 'hybrid_books_only'
-                    ? 'Books & PDF OCR run on OpenRouter; Journal stays strictly local.'
-                    : features.voice || features.photosAndVideos
-                      ? 'Life Diary (Voice, Photo, Video) & Cloud models are active.'
-                      : 'Cloud models active · Life Diary media toggles are off below.'}
-              </Text>
-            </View>
-
-            <View style={styles.divider} />
-
-            {/* 2. Collapsible 1-line Key Status Row */}
+            {/* 1. Funding & Balance Status Row (expandable for management) */}
             <Pressable
               onPress={() => setKeyManageOpen((v) => !v)}
               style={styles.actionRow}
@@ -473,25 +598,39 @@ export function OpenRouterSettingsSection({
                     {
                       backgroundColor: creditsExhausted
                         ? '#a85c5c'
-                        : keyStatus?.valid === false
-                          ? '#a85c5c'
-                          : '#4a7c59',
+                        : routingMode === 'local_only'
+                          ? '#b7afa1'
+                          : keyStatus?.valid === false
+                            ? '#a85c5c'
+                            : '#4a7c59',
                     },
                   ]}
                 />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label} numberOfLines={1}>
                     {creditsExhausted
-                      ? 'Credits exhausted (HTTP 402)'
-                      : keyStatus?.valid
-                        ? 'OpenRouter Connected'
-                        : 'API key saved'}
+                      ? isCreditsMode
+                        ? 'Resonance Credits empty'
+                        : 'Credits exhausted (HTTP 402)'
+                      : isCreditsMode
+                        ? 'Resonance Cloud Credits'
+                        : keyStatus?.valid
+                          ? 'OpenRouter Connected (BYOK)'
+                          : 'OpenRouter Key Saved (BYOK)'}
                   </Text>
-                  {keyStatus?.limitRemainingUsd != null ? (
-                    <Text style={styles.hint}>
-                      {formatUsd(keyStatus.limitRemainingUsd)} remaining
-                    </Text>
-                  ) : null}
+                  <Text style={styles.hint} numberOfLines={1}>
+                    {isCreditsMode
+                      ? remainingCredits != null
+                        ? `${formatCredits(remainingCredits)} remaining${
+                            walletMeta?.recoveryPassSaved ? '' : ' · Save Recovery Pass'
+                          }`
+                        : 'Tap to check remaining credits'
+                      : keyStatus?.limitRemainingUsd != null
+                        ? `${formatUsd(keyStatus.limitRemainingUsd)} remaining`
+                        : routingMode === 'local_only'
+                          ? 'Cloud paused · running on-device'
+                          : 'Direct device to OpenRouter · Strict ZDR'}
+                  </Text>
                 </View>
               </View>
               <Feather
@@ -509,7 +648,15 @@ export function OpenRouterSettingsSection({
 
             {keyManageOpen ? (
               <View style={[styles.block, { paddingTop: 0 }]}>
-                <View style={styles.btnRow}>
+                <View style={[styles.btnRow, { flexWrap: 'wrap' }]}>
+                  {isCreditsMode ? (
+                    <Pressable
+                      onPress={() => setCreditsModalVisible(true)}
+                      style={styles.primaryBtn}
+                    >
+                      <Text style={styles.primaryBtnText}>Top Up</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPress={() => void handleRefreshKey()}
                     style={styles.ghostBtn}
@@ -518,81 +665,301 @@ export function OpenRouterSettingsSection({
                       {verifying ? 'Checking…' : 'Check balance'}
                     </Text>
                   </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setKeyDraft('');
-                      setEditingKey(true);
-                    }}
-                    style={styles.ghostBtn}
-                  >
-                    <Text style={styles.ghostBtnText}>Change key</Text>
-                  </Pressable>
-                  <Pressable onPress={handleRemoveKey} style={styles.dangerGhostBtn}>
-                    <Text style={styles.dangerGhostText}>Remove</Text>
-                  </Pressable>
+                  {isCreditsMode ? (
+                    <>
+                      <Pressable
+                        onPress={() =>
+                          setRecoveryModal({ visible: true, mode: 'restore' })
+                        }
+                        style={styles.ghostBtn}
+                      >
+                        <Text style={styles.ghostBtnText}>Restore Pass</Text>
+                      </Pressable>
+                      {hasByokKey ? (
+                        <Pressable
+                          onPress={() => {
+                            setFundingSource('byok');
+                            clearLibraryVectors();
+                            clearHighlightVectors();
+                          }}
+                          style={styles.ghostBtn}
+                        >
+                          <Text style={styles.ghostBtnText}>Switch to BYOK</Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        onPress={handleDisconnectCredits}
+                        style={styles.dangerGhostBtn}
+                      >
+                        <Text style={styles.dangerGhostText}>Disconnect</Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <>
+                      {hasCreditKey ? (
+                        <Pressable
+                          onPress={() => {
+                            setFundingSource('resonance_credits');
+                            clearLibraryVectors();
+                            clearHighlightVectors();
+                          }}
+                          style={styles.ghostBtn}
+                        >
+                          <Text style={styles.ghostBtnText}>Use Credits</Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          onPress={() => setCreditsModalVisible(true)}
+                          style={styles.ghostBtn}
+                        >
+                          <Text style={styles.ghostBtnText}>Buy Credits</Text>
+                        </Pressable>
+                      )}
+                      <Pressable
+                        onPress={() => {
+                          setKeyDraft('');
+                          setEditingKey(true);
+                        }}
+                        style={styles.ghostBtn}
+                      >
+                        <Text style={styles.ghostBtnText}>Change key</Text>
+                      </Pressable>
+                      <Pressable onPress={handleRemoveKey} style={styles.dangerGhostBtn}>
+                        <Text style={styles.dangerGhostText}>Remove</Text>
+                      </Pressable>
+                    </>
+                  )}
                 </View>
               </View>
             ) : null}
 
-            {/* 3. Models & Advanced — only shown when NOT paused to On-Device */}
+            <View style={styles.divider} />
+
+            {/* 2. Packaged 100%-Cloud Quality Tiers (Light / Balanced / Deep) */}
+            <View style={styles.block}>
+              <View style={styles.keyHeaderRow}>
+                <Text style={styles.label}>Cloud Quality &amp; Spend</Text>
+                {routingMode === 'local_only' ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>Paused · On-Device</Text>
+                  </View>
+                ) : qualityTier === 'custom' ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>Custom</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.hint}>
+                All three tiers run 100% in the cloud — no local model download required.
+              </Text>
+
+              <View style={styles.presetList}>
+                {CLOUD_QUALITY_PRESETS.map((preset) => {
+                  const selected =
+                    routingMode === 'cloud_with_fallback' && qualityTier === preset.id;
+                  return (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => handleSelectPreset(preset.id)}
+                      style={[
+                        styles.presetCard,
+                        selected && styles.presetCardSelected,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <View style={styles.presetTopRow}>
+                        <View style={styles.presetTitleWrap}>
+                          <View
+                            style={[
+                              styles.presetRadio,
+                              selected && styles.presetRadioSelected,
+                            ]}
+                          >
+                            {selected ? <View style={styles.presetRadioDot} /> : null}
+                          </View>
+                          <Text style={styles.presetTitle}>{preset.label}</Text>
+                          {preset.badge ? (
+                            <View style={styles.badge}>
+                              <Text style={styles.badgeText}>{preset.badge}</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      </View>
+                      <Text style={styles.presetDesc}>{preset.tagline}</Text>
+                      <View style={styles.presetMetaRow}>
+                        <Text style={styles.presetMetaText}>
+                          {preset.approxCreditsPerEntry}
+                        </Text>
+                        <Text style={styles.presetMetaDivider}>·</Text>
+                        <Text style={styles.presetMetaText}>
+                          {preset.requiresLibraryReembed
+                            ? 'One-time library index'
+                            : 'Instant · no re-index'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Quick pause / resume toggle to stay On-Device anytime */}
+              <View style={styles.pauseRow}>
+                <Pressable
+                  onPress={() => {
+                    const nextMode: OpenRouterRoutingMode =
+                      routingMode === 'local_only'
+                        ? 'cloud_with_fallback'
+                        : 'local_only';
+                    setRoutingMode(nextMode);
+                    clearLibraryVectors();
+                    clearHighlightVectors();
+                  }}
+                  style={styles.pauseBtn}
+                >
+                  <Feather
+                    name={routingMode === 'local_only' ? 'cloud' : 'smartphone'}
+                    size={13}
+                    color={colors.accent}
+                  />
+                  <Text style={styles.linkText}>
+                    {routingMode === 'local_only'
+                      ? 'Resume Resonance Cloud'
+                      : 'Pause cloud & run strictly on-device'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* 3. Collapsible Power-User Drawer: Customize Individual Models & Routing */}
             {routingMode !== 'local_only' ? (
               <>
                 <View style={styles.divider} />
 
-                <ModelPickerRow
-                  label="Embedding model"
-                  value={embeddingModel}
-                  badge={
-                    isVoyage4
-                      ? 'Zero re-embed'
-                      : modelSupportsMultimodalEmbeddings(embeddingModel)
-                        ? 'Pixel + Text'
-                        : 'Custom space'
-                  }
-                  onPress={() => void openModelPicker('embedding')}
-                />
                 <Pressable
-                  onPress={() => void openReembedSheet(embeddingModel)}
-                  style={styles.reembedCallout}
+                  onPress={() => setModelsCustomizeOpen((v) => !v)}
+                  style={styles.actionRow}
                 >
-                  <Feather name="layers" size={14} color={colors.accent} />
-                  <Text style={styles.reembedCalloutText}>
-                    {reembed.running
-                      ? `Re-embedding (${reembed.completed}/${reembed.total})…`
-                      : isVoyage4
-                        ? 'Re-embed or inspect library vectors'
-                        : 'Re-embed libraries for this model'}
-                  </Text>
-                  <Feather name="chevron-right" size={15} color={colors.accent} />
+                  <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                    <Text style={styles.label}>Customize individual models &amp; routing</Text>
+                    <Text style={styles.hint} numberOfLines={1}>
+                      {formatShortModelName(embeddingModel)} ·{' '}
+                      {formatShortModelName(rerankerModel)}
+                      {routingMode === 'hybrid_books_only' ? ' · Hybrid (Books)' : ''}
+                    </Text>
+                  </View>
+                  <Feather
+                    name={modelsCustomizeOpen ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={colors.textTertiary}
+                  />
                 </Pressable>
 
-                <View style={styles.divider} />
-                <ModelPickerRow
-                  label="Canonical Echoes model"
-                  value={canonicalModel}
-                  onPress={() => void openModelPicker('canonical')}
-                />
-                <View style={styles.divider} />
-                <ModelPickerRow
-                  label="Reranker model"
-                  value={rerankerModel}
-                  onPress={() => void openModelPicker('reranker')}
-                />
-                {routingMode === 'cloud_with_fallback' ? (
-                  <>
+                {modelsCustomizeOpen ? (
+                  <View style={styles.advancedDrawer}>
+                    <View style={styles.divider} />
+                    <View style={styles.block}>
+                      <Text style={styles.label}>Routing Mode</Text>
+                      <View style={styles.pillGroup}>
+                        {(
+                          [
+                            { id: 'local_only', label: 'On-Device' },
+                            { id: 'cloud_with_fallback', label: 'Full Cloud' },
+                            { id: 'hybrid_books_only', label: 'Hybrid (Books)' },
+                          ] as Array<{ id: OpenRouterRoutingMode; label: string }>
+                        ).map((opt) => {
+                          const disabled = opt.id === 'hybrid_books_only' && !isVoyage4;
+                          const active = routingMode === opt.id;
+                          return (
+                            <Pressable
+                              key={opt.id}
+                              disabled={disabled}
+                              onPress={() => {
+                                setRoutingMode(opt.id);
+                                clearLibraryVectors();
+                                clearHighlightVectors();
+                              }}
+                              style={[
+                                styles.modePill,
+                                active && styles.modePillActive,
+                                disabled && styles.btnDisabled,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.modePillText,
+                                  active && styles.modePillTextActive,
+                                ]}
+                              >
+                                {opt.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      <Text style={styles.hint}>
+                        {routingMode === 'hybrid_books_only'
+                          ? 'Books & PDF OCR run in the cloud; Journal stays strictly local.'
+                          : 'Everything runs in the cloud with automatic on-device fallback if offline.'}
+                      </Text>
+                    </View>
+
                     <View style={styles.divider} />
                     <ModelPickerRow
-                      label="Voice transcription"
-                      value={transcriptionModel}
-                      onPress={() => void openModelPicker('transcription')}
+                      label="Embedding model"
+                      value={embeddingModel}
+                      badge={
+                        isVoyage4
+                          ? 'Zero re-embed'
+                          : modelSupportsMultimodalEmbeddings(embeddingModel)
+                            ? 'Pixel + Text'
+                            : 'Custom space'
+                      }
+                      onPress={() => void openModelPicker('embedding')}
+                    />
+                    <Pressable
+                      onPress={() => void openReembedSheet(embeddingModel)}
+                      style={styles.reembedCallout}
+                    >
+                      <Feather name="layers" size={14} color={colors.accent} />
+                      <Text style={styles.reembedCalloutText}>
+                        {reembed.running
+                          ? `Re-embedding (${reembed.completed}/${reembed.total})…`
+                          : isVoyage4
+                            ? 'Re-embed or inspect library vectors'
+                            : 'Re-embed libraries for this model'}
+                      </Text>
+                      <Feather name="chevron-right" size={15} color={colors.accent} />
+                    </Pressable>
+
+                    <View style={styles.divider} />
+                    <ModelPickerRow
+                      label="Canonical Echoes model"
+                      value={canonicalModel}
+                      onPress={() => void openModelPicker('canonical')}
                     />
                     <View style={styles.divider} />
                     <ModelPickerRow
-                      label="Vision / Video / OCR"
-                      value={visionModel}
-                      onPress={() => void openModelPicker('vision')}
+                      label="Reranker model"
+                      value={rerankerModel}
+                      onPress={() => void openModelPicker('reranker')}
                     />
-                  </>
+                    {routingMode === 'cloud_with_fallback' ? (
+                      <>
+                        <View style={styles.divider} />
+                        <ModelPickerRow
+                          label="Voice transcription"
+                          value={transcriptionModel}
+                          onPress={() => void openModelPicker('transcription')}
+                        />
+                        <View style={styles.divider} />
+                        <ModelPickerRow
+                          label="Vision / Video / OCR"
+                          value={visionModel}
+                          onPress={() => void openModelPicker('vision')}
+                        />
+                      </>
+                    ) : null}
+                  </View>
                 ) : null}
 
                 <View style={styles.divider} />
@@ -606,7 +973,10 @@ export function OpenRouterSettingsSection({
                     <Text style={styles.label}>Features, Privacy &amp; Spend</Text>
                     <Text style={[styles.hint, budgetWarn && styles.errorText]}>
                       {enabledFeaturesCount}/{Object.keys(features).length} features · ZDR{' '}
-                      {zeroDataRetention ? 'strict' : 'off'} · {formatUsd(usage.monthCostUsd)}/mo
+                      {zeroDataRetention ? 'strict' : 'off'} ·{' '}
+                      {isCreditsMode
+                        ? `${formatCredits(rawUsdToCredits(usage.monthCostUsd), { compact: true })}/mo`
+                        : `${formatUsd(usage.monthCostUsd)}/mo`}
                     </Text>
                   </View>
                   <Feather
@@ -628,7 +998,7 @@ export function OpenRouterSettingsSection({
                     <View style={styles.divider} />
                     <ToggleLine
                       label="Cloud Embeddings"
-                      hint="Use OpenRouter for books, journal, highlights & search."
+                      hint="Use cloud embeddings for books, journal, highlights & search."
                       value={features.embeddings}
                       onChange={(v) => {
                         setFeature('embeddings', v);
@@ -639,7 +1009,7 @@ export function OpenRouterSettingsSection({
                     <View style={styles.divider} />
                     <ToggleLine
                       label="Cloud Neural Reranking"
-                      hint="Rerank top echoes via OpenRouter without the 583 MB local model."
+                      hint="Rerank top echoes in the cloud without the 583 MB local model."
                       value={features.reranking}
                       onChange={(v) => setFeature('reranking', v)}
                     />
@@ -662,8 +1032,8 @@ export function OpenRouterSettingsSection({
                       label="Voice Diary & Transcription"
                       hint={
                         routingMode === 'cloud_with_fallback'
-                          ? 'Show Voice capture in Journal with OpenRouter speech-to-text.'
-                          : 'Switch to OpenRouter Cloud to unlock in Journal.'
+                          ? 'Show Voice capture in Journal with cloud speech-to-text.'
+                          : 'Switch to Full Cloud to unlock in Journal.'
                       }
                       value={features.voice}
                       onChange={(v) => setFeature('voice', v)}
@@ -674,7 +1044,7 @@ export function OpenRouterSettingsSection({
                       hint={
                         routingMode === 'cloud_with_fallback'
                           ? 'Show Photo & Video capture, People tags, OCR & Memories.'
-                          : 'Switch to OpenRouter Cloud to unlock in Journal.'
+                          : 'Switch to Full Cloud to unlock in Journal.'
                       }
                       value={features.photosAndVideos}
                       onChange={(v) => setFeature('photosAndVideos', v)}
@@ -689,38 +1059,43 @@ export function OpenRouterSettingsSection({
                     <View style={styles.divider} />
                     <ToggleLine
                       label="Strict Zero Data Retention (ZDR)"
-                      hint="Sends provider.zdr = true & data_collection = 'deny' on every chat request so prompts are never retained or trained on."
+                      hint="Sends provider.zdr = true & data_collection = 'deny' on every request so prompts are never retained or trained on."
                       value={zeroDataRetention}
                       onChange={setZeroDataRetention}
                     />
                     <View style={styles.divider} />
                     <View style={styles.block}>
-                      <Text style={styles.label}>Monthly spend alert</Text>
-                      <View style={styles.pillGroup}>
-                        {BUDGET_PRESETS.map((p) => {
-                          const active = monthlyBudgetUsd === p.value;
-                          return (
-                            <Pressable
-                              key={p.label}
-                              onPress={() => setMonthlyBudgetUsd(p.value)}
-                              style={[styles.budgetPill, active && styles.modePillActive]}
-                            >
-                              <Text
-                                style={[
-                                  styles.modePillText,
-                                  active && styles.modePillTextActive,
-                                ]}
+                      <Text style={styles.label}>
+                        {isCreditsMode ? 'Usage log' : 'Monthly spend alert'}
+                      </Text>
+                      {!isCreditsMode ? (
+                        <View style={styles.pillGroup}>
+                          {BUDGET_PRESETS.map((p) => {
+                            const active = monthlyBudgetUsd === p.value;
+                            return (
+                              <Pressable
+                                key={p.label}
+                                onPress={() => setMonthlyBudgetUsd(p.value)}
+                                style={[styles.budgetPill, active && styles.modePillActive]}
                               >
-                                {p.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                                <Text
+                                  style={[
+                                    styles.modePillText,
+                                    active && styles.modePillTextActive,
+                                  ]}
+                                >
+                                  {p.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ) : null}
                       <View style={styles.usageRow}>
                         <Text style={[styles.hint, budgetWarn && styles.errorText]}>
-                          Month: {formatUsd(usage.monthCostUsd)} · Lifetime:{' '}
-                          {formatUsd(usage.totalCostUsd)} ({usage.requestCount} calls)
+                          {isCreditsMode
+                            ? `Month: ~${formatCredits(rawUsdToCredits(usage.monthCostUsd), { compact: true })} · Lifetime: ~${formatCredits(rawUsdToCredits(usage.totalCostUsd), { compact: true })} (${usage.requestCount} calls)`
+                            : `Month: ${formatUsd(usage.monthCostUsd)} · Lifetime: ${formatUsd(usage.totalCostUsd)} (${usage.requestCount} calls)`}
                         </Text>
                         {usage.requestCount > 0 ? (
                           <Pressable onPress={() => void resetUsageLog()} hitSlop={8}>
@@ -926,7 +1301,9 @@ export function OpenRouterSettingsSection({
                           {s.alreadyEmbedded}/{s.totalItems} done · {s.remainingItems} remaining
                         </Text>
                       </View>
-                      <Text style={styles.costCol}>{formatUsd(s.estimatedCostUsd)}</Text>
+                      <Text style={styles.costCol}>
+                        {formatCostDisplay(s.estimatedCostUsd)}
+                      </Text>
                     </Pressable>
                   );
                 })}
@@ -937,7 +1314,7 @@ export function OpenRouterSettingsSection({
                   </Text>
                   <Text style={styles.hint}>
                     ~{Math.round(selectedPlanSummary.tokens / 1000).toLocaleString()}k tokens ·
-                    est. {formatUsd(selectedPlanSummary.cost)}
+                    est. {formatCostDisplay(selectedPlanSummary.cost)}
                   </Text>
                 </View>
 
@@ -997,7 +1374,7 @@ export function OpenRouterSettingsSection({
                       <Text style={styles.primaryBtnText}>
                         {selectedPlanSummary.items === 0
                           ? 'All selected libraries embedded'
-                          : `Start Re-embed (${formatUsd(selectedPlanSummary.cost)})`}
+                          : `Start Re-embed (${formatCostDisplay(selectedPlanSummary.cost)})`}
                       </Text>
                     </Pressable>
                   )}
@@ -1062,6 +1439,39 @@ export function OpenRouterSettingsSection({
           </ScrollView>
         </View>
       </Modal>
+      <CreditPacksModal
+        visible={creditsModalVisible}
+        isTopUp={hasCreditKey}
+        onClose={() => setCreditsModalVisible(false)}
+        onPurchased={(result: PurchaseRedemptionResult) => {
+          setCreditsModalVisible(false);
+          setSetupOpen(false);
+          if (result.recoveryPass) {
+            setRecoveryModal({
+              visible: true,
+              mode: 'save',
+              recoveryPass: result.recoveryPass,
+              creditsSummary: result.remainingCredits ?? result.creditsGranted,
+            });
+          } else {
+            Alert.alert(
+              'Credits added',
+              `${formatCredits(result.creditsGranted)} added to your Resonance Cloud balance.`
+            );
+          }
+        }}
+        onOpenRecoveryRestore={() =>
+          setRecoveryModal({ visible: true, mode: 'restore' })
+        }
+      />
+
+      <RecoveryPassModal
+        visible={recoveryModal.visible}
+        mode={recoveryModal.mode}
+        recoveryPass={recoveryModal.recoveryPass}
+        creditsSummary={recoveryModal.creditsSummary}
+        onClose={() => setRecoveryModal((prev) => ({ ...prev, visible: false }))}
+      />
     </View>
   );
 }
@@ -1519,5 +1929,140 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  creditsPreviewWrap: {
+    marginTop: spacing.xs,
+    gap: spacing.sm,
+  },
+  packList: {
+    gap: spacing.xs,
+    marginTop: 2,
+  },
+  packCard: {
+    backgroundColor: colors.background,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.sm,
+  },
+  packTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  packTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  packPrice: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 14,
+    color: colors.textPrimary,
+  },
+  comingSoonBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: spacing.sm,
+    borderRadius: radii.sm,
+    backgroundColor: '#f3efe6',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  comingSoonText: {
+    flex: 1,
+    fontFamily: fontFamilies.sans,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textSecondary,
+  },
+  presetList: {
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+  },
+  presetCard: {
+    backgroundColor: colors.background,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.sm,
+    gap: 4,
+  },
+  presetCardSelected: {
+    borderColor: colors.accent,
+    backgroundColor: '#f6f2ea',
+  },
+  presetTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
+  presetTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    flex: 1,
+  },
+  presetRadio: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: colors.textTertiary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetRadioSelected: {
+    borderColor: colors.accent,
+  },
+  presetRadioDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.accent,
+  },
+  presetTitle: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 14,
+    color: colors.textPrimary,
+  },
+  presetDesc: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textSecondary,
+    paddingLeft: 24,
+  },
+  presetMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingLeft: 24,
+    marginTop: 2,
+  },
+  presetMetaText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 11,
+    color: colors.accent,
+  },
+  presetMetaDivider: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 11,
+    color: colors.textTertiary,
+  },
+  pauseRow: {
+    marginTop: spacing.sm,
+    alignItems: 'flex-start',
+  },
+  pauseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
   },
 });

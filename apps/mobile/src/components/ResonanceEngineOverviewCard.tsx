@@ -18,7 +18,11 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { modelSupportsMultimodalEmbeddings } from '@resonance/core';
+import {
+  formatCredits,
+  modelSupportsMultimodalEmbeddings,
+  rawUsdToCredits,
+} from '@resonance/core';
 import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
 import {
   backfillMissingActiveSpaceItems,
@@ -114,6 +118,9 @@ function HealthIcon({ status }: { status: HealthCheckStatus }): ReactNode {
 export function ResonanceEngineOverviewCard({
   onOpenReembedSheet,
 }: Props): ReactNode {
+  const fundingSource = useOpenRouterStore((s) => s.fundingSource);
+  const qualityTier = useOpenRouterStore((s) => s.qualityTier);
+  const keyStatus = useOpenRouterStore((s) => s.keyStatus);
   const hasKey = useOpenRouterStore((s) => s.hasKey);
   const routingMode = useOpenRouterStore((s) => s.routingMode);
   const features = useOpenRouterStore((s) => s.features);
@@ -291,9 +298,30 @@ export function ResonanceEngineOverviewCard({
                     ? 'Voyage-4 shared space (zero re-embed)'
                     : 'Custom vector space'}
                   {pipeline.diaryEngine === 'cloud' ? ' · Life Diary active' : ''}
+                  {fundingSource === 'resonance_credits' &&
+                  keyStatus?.limitRemainingUsd != null
+                    ? ` · ${formatCredits(rawUsdToCredits(keyStatus.limitRemainingUsd), { compact: true })}`
+                    : ''}
                 </Text>
               </View>
-              <ModePill kind={pipeline.overallMode} text={pipeline.overallLabel} />
+              <ModePill
+                kind={pipeline.overallMode}
+                text={
+                  pipeline.overallMode === 'cloud'
+                    ? `${
+                        fundingSource === 'resonance_credits' ? 'Cloud' : 'BYOK'
+                      } · ${
+                        qualityTier === 'light'
+                          ? 'Light'
+                          : qualityTier === 'balanced'
+                            ? 'Balanced'
+                            : qualityTier === 'deep'
+                              ? 'Deep'
+                              : 'Custom'
+                      }`
+                    : pipeline.overallLabel
+                }
+              />
             </View>
 
             <View style={styles.divider} />

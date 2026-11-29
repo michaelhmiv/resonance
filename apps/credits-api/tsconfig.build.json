@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "node10",
+    "ignoreDeprecations": "6.0",
+    "noEmit": false,
+    "outDir": "./dist",
+    "rootDir": "../..",
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": [
+    "src/**/*.ts",
+    "../../packages/core/src/cloud-credits.ts",
+    "../../packages/core/src/embedding.ts",
+    "../../packages/core/src/bpe-tokenizer.ts",
+    "../../packages/core/src/types.ts"
+  ]
+}
