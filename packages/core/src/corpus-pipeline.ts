@@ -46,6 +46,7 @@ export function cleanPassageText(raw: string): string {
     .replace(/\u00ad/g, '') // soft hyphen
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ')
     .replace(/\r\n?/g, '\n')
+    .replace(/([a-z]{2,})-\n([a-z]{2,})/g, '$1$2') // rejoin line-wrapped hyphenations
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -97,7 +98,7 @@ export function isQuarantinedGarbage(text: string): boolean {
       c === 10 ||
       c === 9 ||
       (c >= 48 && c <= 57) ||
-      '.,;:!?\'"()-—–…[]/'.includes(t[i]);
+      '.,;:!?\'\"()-—–…[]/'.includes(t[i]);
     if (isAsciiLetter || isLatinExt) letters++;
     else if (!isSpaceOrCommon) weird++;
   }
@@ -179,12 +180,17 @@ export function processPersonalDocument(
 
     if (block.kind === 'heading') {
       if (isFurnitureBlock(cleaned)) continue;
-      if (cleaned !== currentDivision) {
-        currentDivision = cleaned.slice(0, 140);
-        if (units.length > 0) currentChapter++;
-        divisions.push(currentDivision);
+      const level = block.level ?? 2;
+      if (level <= 2) {
+        if (cleaned !== currentDivision) {
+          currentDivision = cleaned.slice(0, 140);
+          if (units.length > 0) currentChapter++;
+          divisions.push(currentDivision);
+        }
+        continue;
       }
-      continue;
+      // Subheadings (h3–h6) stay within the current chapter/division so minor
+      // section labels or note headings never shatter the Table of Contents.
     }
 
     // Skip repeated running page headers/footers
