@@ -1,4 +1,6 @@
-Resonance Android Preview — Phase 1 EPUB & PDF Parser Overhaul + Clean Study-Edition Imports:
+Resonance Android Preview — Cloud Credits now wired to the live provisioning service:
+• Resonance Cloud: the Light/Balanced/Deep quality presets and credit packs from the previous build now connect to the deployed credits service (Settings → Resonance Cloud). Credit-pack purchases activate once the store listings go live; the free on-device engine is unchanged.
+• Phase 1 EPUB & PDF Parser Overhaul + Clean Study-Edition Imports:
 • Study-Edition EPUB Apparatus Separation: automatically separates footnote, cross-reference, study-note, and index/frontmatter spine files (Crossway Study Bibles, Standard Ebooks, W3C EPUB 3) from reading prose while carrying forward official book TOC entries so large study editions import with clean chapters instead of thousands of note fragments.
 • Cleaner Inline Prose & EPUB 3 Pop-Up Stripping: removes inline study-apparatus markers (`[†]`, `[^]`, crossref letters, `epub:type="noteref"`) and `<aside epub:type="footnote|endnote">` pop-ups, fixes spacing after verse/chapter numbers, and extracts exact UTF-16 inline formatting spans (italic, bold, small-caps, superscript).
 • Better PDF Imports: extracts 1–3 level PDF `/Outlines` bookmark trees (literal, UTF-16BE, UTF-8, and PDF 1.5+ `/ObjStm` compressed streams), rejoins soft-hyphenated line wraps cleanly, and raises PDF stream/time budgets (12,000 streams / 30s) for book-length PDFs.
