@@ -19,7 +19,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png",
         "backgroundColor": "#E9E7D3"
       },
-      "package": "com.resonance.app",
+      "package": "app.resonance.journal",
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "resize"
     },
