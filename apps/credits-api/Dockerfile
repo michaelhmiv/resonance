@@ -4,7 +4,12 @@ WORKDIR /repo
 
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/core/package.json ./packages/core/package.json
+COPY packages/screens/package.json ./packages/screens/package.json
+COPY packages/theme/package.json ./packages/theme/package.json
+COPY packages/ui/package.json ./packages/ui/package.json
 COPY apps/credits-api/package.json ./apps/credits-api/package.json
+COPY apps/mobile/package.json ./apps/mobile/package.json
+COPY apps/web/package.json ./apps/web/package.json
 
 RUN npm ci --workspace=@resonance/credits-api --workspace=@resonance/core --include-workspace-root=false
 
