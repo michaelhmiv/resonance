@@ -20,6 +20,16 @@ import type {
   PersonalSourceFormat,
   RawDocumentExtraction,
 } from './types';
+import {
+  classifyEpubSpineRole,
+  decodeHtmlEntities,
+  dehyphenatePdfText,
+  extractInlineTextAndSpans,
+  extractPdfOutlines,
+  formatAuxiliarySummary,
+  stripEpubAsideNotes,
+  type EpubSpineRole,
+} from './epub-pdf-enhancements';
 
 // ── UTF-8 & Base64 helpers (Hermes-safe, no Node Buffer required) ───────────
 
@@ -493,39 +503,6 @@ function safeDecodeUri(s: string): string {
 
 // ── HTML & XML utilities ────────────────────────────────────────────────────
 
-const HTML_ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  mdash: '\u2014',
-  ndash: '\u2013',
-  lsquo: '\u2018',
-  rsquo: '\u2019',
-  ldquo: '\u201c',
-  rdquo: '\u201d',
-  hellip: '\u2026',
-  copy: '\u00a9',
-  sect: '\u00a7',
-  para: '\u00b6',
-};
-
-export function decodeHtmlEntities(input: string): string {
-  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (_m, ent: string) => {
-    if (ent.startsWith('#x') || ent.startsWith('#X')) {
-      const cp = parseInt(ent.slice(2), 16);
-      return Number.isFinite(cp) ? safeFromCodePoint(cp) : '';
-    }
-    if (ent.startsWith('#')) {
-      const cp = parseInt(ent.slice(1), 10);
-      return Number.isFinite(cp) ? safeFromCodePoint(cp) : '';
-    }
-    return HTML_ENTITIES[ent.toLowerCase()] ?? '';
-  });
-}
-
 function safeFromCodePoint(cp: number): string {
   if (cp <= 0 || cp > 0x10ffff) return '';
   try {
@@ -580,7 +557,7 @@ export function extractHtmlBlocks(html: string): {
     }
   }
 
-  // Strip scripts, styles, nav, comments
+  // Strip scripts, styles, nav, EPUB 3 pop-up aside footnotes, and comments
   let body = html;
   const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
   if (bodyMatch) body = bodyMatch[1];
@@ -589,6 +566,7 @@ export function extractHtmlBlocks(html: string): {
     .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
     .replace(/<nav\b[\s\S]*?<\/nav>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ');
+  body = stripEpubAsideNotes(body);
 
   const blocks: ExtractedBlock[] = [];
   // Match headings, blockquotes, paragraphs, lists, pre, and <hr/> scene breaks in order
@@ -601,35 +579,60 @@ export function extractHtmlBlocks(html: string): {
       continue;
     }
     const tag = m[2].toLowerCase();
-    const inner = m[3]
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, '');
-    const decoded = decodeHtmlEntities(inner);
+    if (tag === 'pre') {
+      const text = decodeHtmlEntities(
+        m[3].replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
+      ).trim();
+      if (text) blocks.push({ kind: 'poetry', text });
+      continue;
+    }
+
+    const extracted = extractInlineTextAndSpans(m[3]);
+    if (!extracted.text) continue;
+
     if (tag.startsWith('h')) {
-      const text = collapseWs(decoded);
+      const text = collapseWs(extracted.text);
       if (text) {
         blocks.push({ kind: 'heading', text, level: parseInt(tag[1], 10) || 2 });
       }
-    } else if (tag === 'pre') {
-      const text = decoded.trim();
-      if (text) blocks.push({ kind: 'poetry', text });
     } else if (tag === 'blockquote') {
-      const text = collapseWs(decoded);
-      if (text) blocks.push({ kind: 'blockquote', text });
+      const hasDoubleNl = extracted.text.includes('\n\n');
+      const text = hasDoubleNl ? collapseWs(extracted.text) : extracted.text.replace(/\n/g, ' ');
+      if (text) {
+        blocks.push({
+          kind: 'blockquote',
+          text,
+          ...(!hasDoubleNl && extracted.spans.length > 0 ? { spans: extracted.spans } : {}),
+        });
+      }
     } else if (tag === 'li') {
-      const text = collapseWs(decoded);
-      if (text) blocks.push({ kind: 'list_item', text });
+      const hasDoubleNl = extracted.text.includes('\n\n');
+      const text = hasDoubleNl ? collapseWs(extracted.text) : extracted.text.replace(/\n/g, ' ');
+      if (text) {
+        blocks.push({
+          kind: 'list_item',
+          text,
+          ...(!hasDoubleNl && extracted.spans.length > 0 ? { spans: extracted.spans } : {}),
+        });
+      }
     } else {
       // Preserve intentional line breaks (poetry inside <p> with <br/>)
-      const lines = decoded
+      const lines = extracted.text
         .split('\n')
         .map((l) => collapseWs(l))
         .filter(Boolean);
       if (lines.length >= 3 && lines.every((l) => l.length <= 75)) {
         blocks.push({ kind: 'poetry', text: lines.join('\n') });
       } else {
-        const text = collapseWs(lines.join(' '));
-        if (text) blocks.push({ kind: 'paragraph', text });
+        const hasDoubleNl = extracted.text.includes('\n\n');
+        const text = hasDoubleNl ? collapseWs(lines.join(' ')) : extracted.text.replace(/\n/g, ' ');
+        if (text) {
+          blocks.push({
+            kind: 'paragraph',
+            text,
+            ...(!hasDoubleNl && extracted.spans.length > 0 ? { spans: extracted.spans } : {}),
+          });
+        }
       }
     }
   }
@@ -844,6 +847,14 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
 
   const blocks: ExtractedBlock[] = [];
   const detectedToc: Array<{ title: string; level: number; href?: string; blockIndex?: number }> = [];
+  const auxCounts: Record<Exclude<EpubSpineRole, 'primary'>, number> = {
+    footnotes: 0,
+    crossrefs: 0,
+    studynotes: 0,
+    index: 0,
+  };
+  let pendingToc: { title: string; level: number; compositeTitle: string } | null = null;
+  const hasRichOfficialToc = tocByPath.size >= 5;
   let chapterCount = 0;
 
   for (const idref of spineIds) {
@@ -863,25 +874,38 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
       continue;
     }
 
+    const tocMatch = tocByPath.get(safeDecodeUri(entryPath).toLowerCase());
+    const role = classifyEpubSpineRole(entryPath, html, Boolean(tocMatch));
+    if (role !== 'primary') {
+      auxCounts[role]++;
+      // Carry forward official TOC entry from skipped per-book index pages (e.g. `Genesis.main.xhtml`)
+      if (role === 'index' && tocMatch) {
+        pendingToc = tocMatch;
+      }
+      continue;
+    }
+
     const parsed = extractHtmlBlocks(html);
     if (parsed.blocks.length === 0) continue;
     chapterCount++;
 
-    const tocMatch = tocByPath.get(safeDecodeUri(entryPath).toLowerCase());
+    const effectiveToc = tocMatch ?? pendingToc;
+    pendingToc = null;
     const startBlockIdx = blocks.length;
 
-    if (tocMatch) {
+    if (effectiveToc) {
       // Inject authoritative TOC heading (including hierarchical "Part — Chapter" context)
       detectedToc.push({
-        title: tocMatch.title,
-        level: tocMatch.level,
+        title: effectiveToc.title,
+        level: effectiveToc.level,
         href: entryPath,
         blockIndex: startBlockIdx,
       });
       blocks.push({
         kind: 'heading',
-        text: tocMatch.compositeTitle,
-        level: tocMatch.level,
+        text: effectiveToc.compositeTitle,
+        level: effectiveToc.level,
+        isTocHeading: true,
       });
     } else {
       // If a spine chapter has no explicit heading, synthesize one from its <title>
@@ -898,12 +922,25 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
           href: entryPath,
           blockIndex: startBlockIdx,
         });
-        blocks.push({ kind: 'heading', text: parsed.title, level: 2 });
+        blocks.push({ kind: 'heading', text: parsed.title, level: 2, isTocHeading: true });
       }
     }
 
-    blocks.push(...parsed.blocks);
+    if (hasRichOfficialToc) {
+      for (const b of parsed.blocks) {
+        if (b.kind === 'heading' && (b.level ?? 2) === 2) {
+          blocks.push({ ...b, level: 3 });
+        } else {
+          blocks.push(b);
+        }
+      }
+    } else {
+      blocks.push(...parsed.blocks);
+    }
   }
+
+  const auxSummary = formatAuxiliarySummary(auxCounts);
+  if (auxSummary) warnings.push(auxSummary);
 
   const rawText = blocks.map((b) => b.text).join('\n\n');
   const detectedMetadata: DetectedDocumentMetadata = {
@@ -1400,13 +1437,15 @@ function extractPdfHeaderMetadata(bytes: Uint8Array): {
 }
 
 function finalizePdfExtraction(
+  bytes: Uint8Array,
   filename: string,
   detectedMetadata: DetectedDocumentMetadata,
   pageCount: number,
   pageTexts: string[],
   warnings: string[]
 ): RawDocumentExtraction {
-  const rawText = pageTexts.join('\n\n');
+  const cleanedPages = pageTexts.map((p) => dehyphenatePdfText(p));
+  const rawText = cleanedPages.join('\n\n');
   const wordCount = rawText.split(/\s+/).filter(Boolean).length;
 
   // Detect scanned / image-only PDFs honestly (chunking-spec §7.1, §7.4)
@@ -1417,8 +1456,13 @@ function finalizePdfExtraction(
     warnings.push(
       'Very little selectable text was found in this PDF. It appears to be a scanned/image PDF — run OCR on it first (or paste the text) before embedding.'
     );
-  } else if (pageCount > 0 && pageTexts.length === 0) {
+  } else if (pageCount > 0 && cleanedPages.length === 0) {
     warnings.push('No readable PDF text streams were decoded.');
+  }
+
+  const detectedToc = extractPdfOutlines(bytes, inflateZlib);
+  if (detectedToc.length > 0 && !detectedMetadata.chapterCount) {
+    detectedMetadata.chapterCount = detectedToc.length;
   }
 
   const blocks = inferBlocksFromPlainText(rawText);
@@ -1429,6 +1473,7 @@ function finalizePdfExtraction(
     blocks,
     rawText,
     detectedMetadata,
+    detectedToc: detectedToc.length > 0 ? detectedToc : undefined,
     ocrRequired,
     warnings,
   };
@@ -1446,7 +1491,7 @@ export function parsePdfBytes(bytes: Uint8Array, filename: string): RawDocumentE
   const decodedStreams: string[] = [];
 
   let cursor = 0;
-  const maxStreams = 4000;
+  const maxStreams = 12000;
   let streamCount = 0;
 
   while (cursor < bytes.length && streamCount < maxStreams) {
@@ -1512,13 +1557,13 @@ export function parsePdfBytes(bytes: Uint8Array, filename: string): RawDocumentE
     if (extracted) pageTexts.push(extracted);
   }
 
-  return finalizePdfExtraction(filename, detectedMetadata, pageCount, pageTexts, warnings);
+  return finalizePdfExtraction(bytes, filename, detectedMetadata, pageCount, pageTexts, warnings);
 }
 
 export interface AsyncParseOptions {
   onProgress?: (fraction: number) => void;
   isCancelled?: () => boolean;
-  /** Safety wall-clock budget in ms (defaults to 20s) so huge PDFs never hang forever. */
+  /** Safety wall-clock budget in ms (defaults to 30s) so huge PDFs never hang forever. */
   timeBudgetMs?: number;
 }
 
@@ -1543,7 +1588,7 @@ export async function parsePdfBytesAsync(
   }
 
   const startedAt = Date.now();
-  const timeBudgetMs = options?.timeBudgetMs ?? 20_000;
+  const timeBudgetMs = options?.timeBudgetMs ?? 30_000;
   let lastYieldAt = startedAt;
 
   const maybeYield = async (progressFraction?: number) => {
@@ -1567,7 +1612,7 @@ export async function parsePdfBytesAsync(
   const decodedStreams: string[] = [];
 
   let cursor = 0;
-  const maxStreams = 4000;
+  const maxStreams = 12000;
   let streamCount = 0;
   let hitTimeBudget = false;
 
@@ -1653,7 +1698,7 @@ export async function parsePdfBytesAsync(
   }
 
   options?.onProgress?.(1);
-  return finalizePdfExtraction(filename, detectedMetadata, pageCount, pageTexts, warnings);
+  return finalizePdfExtraction(bytes, filename, detectedMetadata, pageCount, pageTexts, warnings);
 }
 
 // ── Markdown, HTML, & Plain Text Parsers ────────────────────────────────────
@@ -2161,6 +2206,14 @@ export async function parseEpubBytesAsync(
 
   const blocks: ExtractedBlock[] = [];
   const detectedToc: Array<{ title: string; level: number; href?: string; blockIndex?: number }> = [];
+  const auxCounts: Record<Exclude<EpubSpineRole, 'primary'>, number> = {
+    footnotes: 0,
+    crossrefs: 0,
+    studynotes: 0,
+    index: 0,
+  };
+  let pendingToc: { title: string; level: number; compositeTitle: string } | null = null;
+  const hasRichOfficialToc = tocByPath.size >= 5;
   let chapterCount = 0;
 
   for (let idx = 0; idx < spineIds.length; idx++) {
@@ -2177,21 +2230,38 @@ export async function parseEpubBytesAsync(
       continue;
     }
 
+    const tocMatch = tocByPath.get(safeDecodeUri(entryPath).toLowerCase());
+    const role = classifyEpubSpineRole(entryPath, html, Boolean(tocMatch));
+    if (role !== 'primary') {
+      auxCounts[role]++;
+      if (role === 'index' && tocMatch) {
+        pendingToc = tocMatch;
+      }
+      await maybeYield(0.08 + 0.9 * ((idx + 1) / Math.max(1, spineIds.length)));
+      continue;
+    }
+
     const parsed = extractHtmlBlocks(html);
     if (parsed.blocks.length === 0) continue;
     chapterCount++;
 
-    const tocMatch = tocByPath.get(safeDecodeUri(entryPath).toLowerCase());
+    const effectiveToc = tocMatch ?? pendingToc;
+    pendingToc = null;
     const startBlockIdx = blocks.length;
 
-    if (tocMatch) {
+    if (effectiveToc) {
       detectedToc.push({
-        title: tocMatch.title,
-        level: tocMatch.level,
+        title: effectiveToc.title,
+        level: effectiveToc.level,
         href: entryPath,
         blockIndex: startBlockIdx,
       });
-      blocks.push({ kind: 'heading', text: tocMatch.compositeTitle, level: tocMatch.level });
+      blocks.push({
+        kind: 'heading',
+        text: effectiveToc.compositeTitle,
+        level: effectiveToc.level,
+        isTocHeading: true,
+      });
     } else {
       const hasHeading = parsed.blocks.some((b) => b.kind === 'heading');
       if (
@@ -2206,13 +2276,26 @@ export async function parseEpubBytesAsync(
           href: entryPath,
           blockIndex: startBlockIdx,
         });
-        blocks.push({ kind: 'heading', text: parsed.title, level: 2 });
+        blocks.push({ kind: 'heading', text: parsed.title, level: 2, isTocHeading: true });
       }
     }
 
-    blocks.push(...parsed.blocks);
+    if (hasRichOfficialToc) {
+      for (const b of parsed.blocks) {
+        if (b.kind === 'heading' && (b.level ?? 2) === 2) {
+          blocks.push({ ...b, level: 3 });
+        } else {
+          blocks.push(b);
+        }
+      }
+    } else {
+      blocks.push(...parsed.blocks);
+    }
     await maybeYield(0.08 + 0.9 * ((idx + 1) / Math.max(1, spineIds.length)));
   }
+
+  const auxSummary = formatAuxiliarySummary(auxCounts);
+  if (auxSummary) warnings.push(auxSummary);
 
   const rawText = blocks.map((b) => b.text).join('\n\n');
   const detectedMetadata: DetectedDocumentMetadata = {

@@ -30,7 +30,7 @@ const ROOT = path.resolve(__dirname, '..');
 const tmpBuildDir = '/tmp/resonance-core-verify';
 fs.rmSync(tmpBuildDir, { recursive: true, force: true });
 execSync(
-  `npx tsc --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --outDir ${tmpBuildDir} packages/core/src/bpe-tokenizer.ts packages/core/src/embedding.ts packages/core/src/bible-canon.ts packages/core/src/types.ts packages/core/src/document-parsers.ts`,
+  `npx tsc --module commonjs --esModuleInterop --target es2022 --skipLibCheck --outDir ${tmpBuildDir} packages/core/src/bpe-tokenizer.ts packages/core/src/embedding.ts packages/core/src/bible-canon.ts packages/core/src/types.ts packages/core/src/epub-pdf-enhancements.ts packages/core/src/document-parsers.ts`,
   { cwd: ROOT, stdio: 'pipe' }
 );
 

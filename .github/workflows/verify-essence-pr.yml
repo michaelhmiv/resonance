@@ -30,10 +30,12 @@ jobs:
         run: |
           npm run typecheck
           npm run typecheck:web
-      - name: Core Essence & Fusion Unit Verification
+      - name: Core Essence, Reader & Parser Unit Verification
         run: |
           node scripts/verify-essence-retrieval.mjs
           node scripts/verify-openrouter-diary.mjs
+          npm run verify:reader-v2
+          npm run verify:reader-parsers
       - name: Existing OpenRouter SQLite E2E suite
         run: node scripts/test-openrouter-diary-e2e.mjs
       - name: Live OpenRouter Strict ZDR & Gemini Embedding 2 Multimodal Verification

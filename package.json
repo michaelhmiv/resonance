@@ -19,6 +19,7 @@
     "prewarm:journal-resonance": "node scripts/prewarm-journal-resonance.mjs",
     "verify:adaptive-resonance": "node scripts/verify-adaptive-resonance-contract.mjs",
     "verify:reader-v2": "node scripts/verify-reader-v2.mjs",
+    "verify:reader-parsers": "node scripts/verify-reader-parsers.mjs",
     "simulate:adaptive-resonance": "node scripts/simulate-adaptive-resonance-live.mjs"
   },
   "version": "2.0.0",
