@@ -1,0 +1,95 @@
+name: Android Play bundle (AAB)
+
+# Google Play uploads (issue #53 follow-up): build a signed Android
+# App Bundle for the Play Console record (app.resonance.journal).
+# Play requires the AAB format for this app and unlocks one-time
+# product creation once a bundle carrying the BILLING permission
+# (from expo-iap) is uploaded. The AAB is produced as a workflow
+# artifact; the console upload itself is done from the artifact.
+#
+# Signing mirrors android-preview.yml: the generated build.gradle's
+# debug signingConfig line is stripped so the bundle comes out
+# unsigned, then jarsigner signs it with the banked upload keystore
+# (repo secrets ANDROID_KEYSTORE_*) — the app's permanent upload key.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EXPO_PUBLIC_CREDITS_API_URL: ${{ vars.EXPO_PUBLIC_CREDITS_API_URL }}
+
+jobs:
+  android-aab:
+    name: Build signed AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Stamp Play versionCode (offset above preview stamps)
+        working-directory: apps/mobile
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            const run = Number(process.env.GITHUB_RUN_NUMBER || 1);
+            cfg.expo.version = '1.0.' + run;
+            cfg.expo.android.versionCode = 1000 + run;
+            fs.writeFileSync('app.json', JSON.stringify(cfg, null, 2) + '\n');
+            console.log('Stamped Play version:', cfg.expo.version, 'versionCode:', cfg.expo.android.versionCode);
+          "
+      - name: Expo prebuild (generates android/)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install
+      - name: Remove debug signing from release build type
+        working-directory: apps/mobile/android
+        run: |
+          sed -i '/signingConfig signingConfigs.debug/d' app/build.gradle
+          if grep -q "signingConfig signingConfigs.debug" app/build.gradle; then
+            echo "::error::debug signingConfig still present in build.gradle"
+            exit 1
+          fi
+          echo "Release build type is unsigned; banked keystore signs below."
+      - name: Gradle bundleRelease (arm64-v8a)
+        working-directory: apps/mobile/android
+        run: ./gradlew bundleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: Sign AAB with banked upload keystore + verify BILLING permission
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.p12"
+          AAB=$(ls app/build/outputs/bundle/release/*.aab | head -1)
+          echo "Bundle: $AAB"
+          # Play unlocks one-time products only for bundles carrying the
+          # BILLING permission (merged in by expo-iap). Fail loudly if absent.
+          mkdir -p "$RUNNER_TEMP/aabx" && cd "$RUNNER_TEMP/aabx" && unzip -qo "$GITHUB_WORKSPACE/apps/mobile/android/$AAB"
+          if ! grep -a -q "com.android.vending.BILLING" base/manifest/AndroidManifest.xml; then
+            echo "::error::BILLING permission missing from bundle manifest"
+            exit 1
+          fi
+          echo "BILLING permission present in bundle manifest."
+          cd "$GITHUB_WORKSPACE/apps/mobile/android"
+          jarsigner -keystore "$RUNNER_TEMP/upload-keystore.p12" -storepass env:ANDROID_KEYSTORE_PASSWORD \
+            -keypass env:ANDROID_KEY_PASSWORD -signedjar resonance-play.aab "$AAB" "$ANDROID_KEY_ALIAS"
+          jarsigner -verify resonance-play.aab
+          ls -la resonance-play.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resonance-play-aab
+          path: apps/mobile/android/resonance-play.aab
+          retention-days: 30
