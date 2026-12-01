@@ -47,6 +47,29 @@ fi
 echo "sheet dismissed"
 sleep 3
 
+# The Journal opens with its editor focused and the keyboard up, which
+# covers the tab bar — the run-4 "tab" taps landed on Gboard. Hide the
+# keyboard with its own chevron (bottom-left), falling back to BACK,
+# and verify via input_method state.
+keyboard_shown() {
+  adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'
+}
+if keyboard_shown; then
+  tap_xy 113 2338
+  sleep 2
+fi
+if keyboard_shown; then
+  echo "chevron missed; trying BACK"
+  adb shell input keyevent 4
+  sleep 2
+fi
+if keyboard_shown; then
+  echo "ERROR: keyboard still up; tab bar unreachable" >&2
+  exit 1
+fi
+echo "keyboard hidden"
+sleep 2
+
 shot() {
   adb shell screencap -p /sdcard/shot.png
   adb pull /sdcard/shot.png "$OUT/$1" >/dev/null 2>&1
@@ -59,7 +82,23 @@ tap_xy 540 2300; sleep 4; shot 02-word.png
 tap_xy 900 2300; sleep 4; shot 03-patterns.png
 ls -la "$OUT"
 
-# Fail loudly rather than upload three identical frames again.
-H=$(md5sum "$OUT"/*.png | awk '{print $1}' | sort -u | wc -l)
-echo "distinct captures: $H of 3"
-[ "$H" = "3" ] || { echo "ERROR: captures are not all distinct" >&2; exit 1; }
+# Fail loudly rather than upload lookalike frames again: compare the
+# TOP halves (run 4's frames differed only by cursor blink down in the
+# editor, which fooled a whole-frame hash check).
+pip install --quiet pillow 2>/dev/null || pip3 install --quiet pillow
+python3 - "$OUT" <<'PY'
+import sys
+from PIL import Image
+import hashlib, itertools, os
+out = sys.argv[1]
+hashes = {}
+for name in ("01-journal.png", "02-word.png", "03-patterns.png"):
+    im = Image.open(os.path.join(out, name))
+    top = im.crop((0, 0, im.width, int(im.height * 0.55)))
+    hashes[name] = hashlib.md5(top.tobytes()).hexdigest()
+for a, b in itertools.combinations(hashes, 2):
+    if hashes[a] == hashes[b]:
+        print(f"ERROR: {a} and {b} have identical top halves")
+        sys.exit(1)
+print("captures verified: three distinct screens")
+PY
