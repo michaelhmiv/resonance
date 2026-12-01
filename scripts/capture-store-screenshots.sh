@@ -24,25 +24,45 @@ tap_xy() { adb shell input tap "$1" "$2"; echo "tapped $1,$2"; }
 
 pip install --quiet pillow 2>/dev/null || pip3 install --quiet pillow || true
 
-# The emulator's launcher throws an "isn't responding" dialog under
-# load; while it is focused, every uiautomator/dumpsys check reads the
-# dialog instead of the app and lies (runs 3 and 5). Clear it before
-# trusting any state check.
+probe() {
+  adb shell screencap -p /sdcard/probe.png
+  adb pull /sdcard/probe.png /tmp/probe.png >/dev/null 2>&1
+}
+
+# The google_apis image's Pixel Launcher wedges under emulator load
+# and its ANR dialog then poisons every UI check (runs 3, 5, 6 — the
+# dump-based clear loop cost ~20s per cycle and never cleared it).
+# Detection is now image-based and fast: the dialog is a PURE white
+# slab across the screen center, brighter than any app surface.
+anr_up() {
+  probe
+  python3 - <<'PY'
+from PIL import Image
+im = Image.open('/tmp/probe.png').convert('L')
+zone = im.crop((140, 1030, 940, 1430))
+px = list(zone.getdata())
+mean = sum(px) / len(px)
+print(f"dialog zone mean brightness {mean:.0f}")
+raise SystemExit(0 if mean > 250 else 1)
+PY
+}
+
 anr_clear() {
-  for i in $(seq 1 6); do
-    if dump_ui | grep -q "isn't responding"; then
-      echo "ANR dialog up; tapping Wait"
-      tap_xy 400 1362
-      sleep 3
+  for i in $(seq 1 8); do
+    if anr_up; then
+      if [ "$i" -le 3 ]; then
+        echo "ANR dialog up; tapping Wait"
+        tap_xy 400 1362
+      else
+        echo "ANR dialog persists; force-closing the launcher app"
+        tap_xy 400 1235
+      fi
+      sleep 4
     else
       return 0
     fi
   done
-}
-
-probe() {
-  adb shell screencap -p /sdcard/probe.png
-  adb pull /sdcard/probe.png /tmp/probe.png >/dev/null 2>&1
+  echo "WARNING: ANR dialog may still be up"
 }
 
 # Sheet detection by image: the modal dims the app header band
@@ -61,14 +81,16 @@ raise SystemExit(0 if mean < 190 else 1)
 PY
 }
 
-sheet_up_dump() { dump_ui | grep -q 'Download the offline engine once'; }
-
 # First launch opens an "Offline Resonance Engine" sheet over the
-# Journal. Wait for it, then dismiss it with a coordinate tap on
+# Journal. Wait for it (image check: the modal dims the header band),
+# then dismiss it with a coordinate tap on
 # "Not now — keep reading & writing" (fallback: the sheet's X).
+# Give the app a long settle first — first-launch corpus/engine init
+# pegs the emulator CPU and everything downstream crawls.
+sleep 60
 for i in $(seq 1 20); do
   anr_clear
-  if sheet_up_dump; then echo "engine sheet present after ~$((i * 10))s"; break; fi
+  if sheet_up_img; then echo "engine sheet present after ~$((i * 10 + 60))s"; break; fi
   sleep 10
 done
 
