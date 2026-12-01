@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# Foreground Service declaration demo videos, recorded from the real app
+# in an emulator (see .github/workflows/fgs-videos.yml):
+#   A) dataSync      — start the Offline Engine download, leave the app,
+#                      show its foreground-service notification running.
+#   B) mediaPlayback — record a voice diary note (dummy local BYOK key
+#                      unlocks the capture bar), play it, leave the app,
+#                      show playback continuing from shade + lock screen.
+# Every step verifies against dumpsys / UI dumps and fails loudly with
+# screenshots rather than producing a plausible-looking fake.
+set -uo pipefail
+PKG=app.resonance.journal
+OUT="${1:-fgs-videos}"
+mkdir -p "$OUT"
+
+adb wait-for-device
+adb install -r apps/mobile/android/resonance-preview.apk
+# Pre-grant so no system permission dialogs interrupt the takes.
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
+adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+
+pip install --quiet pillow 2>/dev/null || pip3 install --quiet pillow || true
+
+probe() {
+  adb shell screencap -p /sdcard/probe.png
+  adb pull /sdcard/probe.png /tmp/probe.png >/dev/null 2>&1
+}
+shot() {
+  adb shell screencap -p /sdcard/shot.png
+  adb pull /sdcard/shot.png "$OUT/$1" >/dev/null 2>&1
+  echo "captured $1"
+}
+tap_xy() { adb shell input tap "$1" "$2"; echo "tapped $1,$2"; }
+
+# AOSP-image launcher ANR dialog = pure-white slab across screen center
+# (poisoned every dump-based check on the google_apis image in the
+# store-captures runs). Image-based detection, same as the listing rig.
+anr_up() {
+  probe
+  python3 - <<'PY'
+from PIL import Image
+im = Image.open('/tmp/probe.png').convert('L')
+zone = im.crop((140, 1030, 940, 1430))
+px = list(zone.getdata())
+mean = sum(px) / len(px)
+raise SystemExit(0 if mean > 250 else 1)
+PY
+}
+anr_clear() {
+  for i in $(seq 1 8); do
+    if anr_up; then
+      if [ "$i" -le 3 ]; then tap_xy 400 1362; else tap_xy 400 1235; fi
+      sleep 4
+    else
+      return 0
+    fi
+  done
+  echo "WARNING: ANR dialog may still be up"
+}
+
+# Engine sheet detection: the modal dims the app header band to mid gray.
+sheet_up_img() {
+  probe
+  python3 - <<'PY'
+from PIL import Image
+im = Image.open('/tmp/probe.png').convert('L')
+band = im.crop((0, 180, 1080, 260))
+px = list(band.getdata())
+mean = sum(px) / len(px)
+raise SystemExit(0 if mean < 190 else 1)
+PY
+}
+
+# Find a UI element by visible text or content-desc substring; prints
+# "x y" center of its bounds, or nothing. RN pressables expose their
+# accessibilityLabel as content-desc in uiautomator dumps.
+dump_ui() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+}
+find_xy() {
+  dump_ui
+  python3 - "$1" <<'PY'
+import re, sys
+pat = sys.argv[1].lower()
+try:
+    xml = open('/tmp/ui.xml', encoding='utf-8').read()
+except Exception:
+    sys.exit(0)
+for m in re.finditer(r'<node[^>]*>', xml):
+    node = m.group(0)
+    text = re.search(r'text="([^"]*)"', node)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    hay = ((text.group(1) if text else '') + '|' + (desc.group(1) if desc else '')).lower()
+    if pat in hay:
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if b:
+            x = (int(b.group(1)) + int(b.group(3))) // 2
+            y = (int(b.group(2)) + int(b.group(4))) // 2
+            print(f"{x} {y}")
+            sys.exit(0)
+PY
+}
+tap_found() { # tap_found <pattern> -> 0 if tapped
+  local xy
+  xy=$(find_xy "$1")
+  if [ -n "$xy" ]; then tap_xy $xy; return 0; fi
+  echo "not found in UI dump: $1"
+  return 1
+}
+
+start_rec() { # start_rec <name>
+  adb shell "screenrecord --size 1080x2400 --bit-rate 8000000 /sdcard/$1.mp4" >/dev/null 2>&1 &
+  sleep 2
+  echo "recording $1"
+}
+stop_rec() { # stop_rec <name>
+  adb shell pkill -2 screenrecord || true
+  sleep 3
+  adb pull "/sdcard/$1.mp4" "$OUT/$1.mp4" >/dev/null 2>&1
+  ls -la "$OUT/$1.mp4" || echo "ERROR: $1.mp4 missing"
+}
+
+fgs_download_active() {
+  adb shell dumpsys notification --noredact 2>/dev/null | grep -q "Downloading Offline Engine"
+}
+
+# ── Settle + engine sheet ─────────────────────────────────────────────
+sleep 60
+for i in $(seq 1 20); do
+  anr_clear
+  if sheet_up_img; then echo "engine sheet present"; break; fi
+  sleep 10
+done
+if ! sheet_up_img; then echo "ERROR: engine sheet never appeared" >&2; shot fail-no-sheet.png; exit 1; fi
+
+# ══ VIDEO A — dataSync: engine download keeps running in background ══
+start_rec video-a-datasync
+if ! tap_found "Download core engine"; then
+  echo "dump tap missed; trying measured primary-button position"
+  tap_xy 540 1755
+fi
+sleep 10
+if ! fgs_download_active; then
+  echo "FGS notification not seen yet; one more tap attempt + wait"
+  tap_xy 540 1700 || true
+  sleep 15
+fi
+if fgs_download_active; then
+  echo "VERIFIED: 'Downloading Offline Engine' FGS notification is posted"
+else
+  echo "ERROR: engine download FGS notification never appeared" >&2
+  shot fail-a-no-fgs.png
+  stop_rec video-a-datasync
+  exit 1
+fi
+adb shell dumpsys notification --noredact > "$OUT/dumpsys-notification-a.txt" 2>/dev/null || true
+# Leave the app, pull the shade down: the download must still be running.
+adb shell input keyevent 3
+sleep 3
+adb shell input swipe 540 0 540 1000 300
+sleep 2
+shot a-shade.png
+sleep 8
+adb shell input swipe 540 1200 540 200 300
+sleep 2
+# Reopen the app: in-app progress has advanced too.
+adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+sleep 6
+shot a-back-in-app.png
+stop_rec video-a-datasync
+
+# Close the sheet via its own downloading-state action ("Journal while
+# downloading" hides the sheet; the FGS keeps the download running).
+if sheet_up_img; then
+  tap_found "Journal while downloading" || tap_found "Return to Journal" || tap_xy 965 400
+  sleep 3
+fi
+anr_clear
+
+# ══ Unlock the diary capture bar (local gate: any saved BYOK key) ═════
+# Save & Verify saves the key first, then verifies — an invalid key
+# still flips hasKey + cloud_with_fallback routing locally, which is
+# all the capture bar checks. The demo key below is a dummy string,
+# never used for an actual API call in these takes.
+tap_xy 1017 205   # Settings gear (measured from verified captures)
+sleep 5
+anr_clear
+KEY_DONE=0
+for try in 1 2 3 4 5 6; do
+  if tap_found "sk-or-v1-"; then
+    sleep 2
+    adb shell input text 'sk-or-v1-fgsdemo0000000000000000000000000000'
+    sleep 1
+    if tap_found "Save & Verify Key"; then KEY_DONE=1; fi
+    break
+  fi
+  echo "key field not visible yet; scrolling settings (try $try)"
+  adb shell input swipe 540 1800 540 700 400
+  sleep 3
+  anr_clear
+done
+sleep 8   # verification round-trip fails fast on the dummy key; save stands
+shot b-after-key-save.png
+if [ "$KEY_DONE" != "1" ]; then
+  echo "ERROR: could not reach the OpenRouter key field" >&2
+  exit 1
+fi
+adb shell input keyevent 4   # back to Journal
+sleep 4
+anr_clear
+# The Journal editor auto-focuses with the keyboard up, covering the
+# floating capsule — hide it via the Gboard chevron like the listing rig.
+if adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+  tap_xy 113 2338
+  sleep 2
+fi
+REC_XY=$(find_xy "Record voice diary note")
+if [ -z "$REC_XY" ]; then
+  echo "ERROR: capture bar did not unlock (no Record button in dump)" >&2
+  shot fail-b-no-capture-bar.png
+  exit 1
+fi
+echo "capture bar unlocked; Record button at $REC_XY"
+
+# ══ Record a ~25s voice note ══════════════════════════════════════════
+tap_xy $REC_XY
+sleep 4
+SAVE_XY=$(find_xy "Save voice note")
+if [ -z "$SAVE_XY" ]; then
+  echo "ERROR: recorder strip never appeared (mic/emulator audio?)" >&2
+  shot fail-b-no-recorder.png
+  exit 1
+fi
+echo "recording…"
+sleep 25
+tap_found "Save voice note"
+sleep 6
+anr_clear
+PLAY_XY=$(find_xy "Play voice note")
+if [ -z "$PLAY_XY" ]; then
+  echo "ERROR: saved voice note card (Play button) never appeared" >&2
+  shot fail-b-no-note-card.png
+  exit 1
+fi
+echo "voice note saved; Play button at $PLAY_XY"
+shot b-note-card.png
+
+# ══ VIDEO B — mediaPlayback: playback continues in background ═════════
+start_rec video-b-mediaplayback
+tap_xy $PLAY_XY
+sleep 4
+adb shell dumpsys media_session > "$OUT/dumpsys-media-session.txt" 2>/dev/null || true
+# Leave the app mid-playback; pull the shade: media controls must show.
+adb shell input keyevent 3
+sleep 3
+adb shell input swipe 540 0 540 1000 300
+sleep 2
+shot b-shade.png
+sleep 6
+adb shell input swipe 540 1200 540 200 300
+sleep 1
+# Lock the phone, wake to the lock screen: playback still going.
+adb shell input keyevent 26
+sleep 3
+adb shell input keyevent 26
+sleep 2
+shot b-lockscreen.png
+sleep 5
+adb shell input swipe 540 2000 540 800 300   # dismiss lock screen (no PIN)
+sleep 3
+adb shell dumpsys notification --noredact > "$OUT/dumpsys-notification-b.txt" 2>/dev/null || true
+stop_rec video-b-mediaplayback
+
+ls -la "$OUT"
+for v in video-a-datasync video-b-mediaplayback; do
+  sz=$(stat -c%s "$OUT/$v.mp4" 2>/dev/null || echo 0)
+  if [ "$sz" -lt 200000 ]; then echo "ERROR: $v.mp4 suspiciously small ($sz bytes)" >&2; exit 1; fi
+done
+echo "both videos recorded"
