@@ -84,9 +84,22 @@ jobs:
           fi
           echo "BILLING permission present in bundle manifest."
           cd "$GITHUB_WORKSPACE/apps/mobile/android"
+          # The generated bundle can come out of Gradle already signed
+          # (same behaviour the APK flow hit after the expo-iap merge).
+          # Signing it again stacks a second certificate chain, which
+          # Play rejects ("more than 1 certificate chain"). Strip any
+          # existing signature first so the banked key is the only one.
+          cp "$AAB" unsigned.aab
+          zip -d unsigned.aab 'META-INF/*' >/dev/null || true
           jarsigner -keystore "$RUNNER_TEMP/upload-keystore.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" \
-            -keypass "$ANDROID_KEY_PASSWORD" -signedjar resonance-play.aab "$AAB" "$ANDROID_KEY_ALIAS"
+            -keypass "$ANDROID_KEY_PASSWORD" -signedjar resonance-play.aab unsigned.aab "$ANDROID_KEY_ALIAS"
           jarsigner -verify resonance-play.aab
+          CERTS=$(unzip -l resonance-play.aab | grep -cE 'META-INF/.*\.(RSA|DSA|EC)' || true)
+          echo "Signature block files in final bundle: $CERTS"
+          if [ "$CERTS" != "1" ]; then
+            echo "::error::expected exactly 1 certificate chain in the signed bundle"
+            exit 1
+          fi
           ls -la resonance-play.aab
       - uses: actions/upload-artifact@v4
         with:
