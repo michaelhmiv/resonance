@@ -20,18 +20,25 @@ dump_ui() {
 tap_text() {
   dump_ui >/dev/null
   python3 - "$1" <<'PY' || echo "tap failed for $1"
-import re, sys, subprocess
+import sys, subprocess
+import xml.etree.ElementTree as ET
 target = sys.argv[1]
-xml = open('/tmp/ui.xml').read()
-for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-    if m.group(1) == target:
-        x = (int(m.group(2)) + int(m.group(4))) // 2
-        y = (int(m.group(3)) + int(m.group(5))) // 2
-        subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)], check=True)
-        print(f"tapped {target} at {x},{y}")
+root = ET.parse('/tmp/ui.xml').getroot()
+hit = None
+for node in root.iter('node'):
+    text = node.get('text') or ''
+    # Exact match first, then prefix (uiautomator escapes & as &amp; in
+    # the raw dump; the XML parser hands back the real string).
+    if text == target or (target.startswith('Not now') and text.startswith('Not now')):
+        hit = node
         break
-else:
+if hit is None:
     sys.exit(1)
+b = hit.get('bounds').replace('][', ',').strip('[]').split(',')
+x = (int(b[0]) + int(b[2])) // 2
+y = (int(b[1]) + int(b[3])) // 2
+subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)], check=True)
+print(f"tapped {target} at {x},{y}")
 PY
 }
 
@@ -54,6 +61,10 @@ for i in $(seq 1 20); do
   UI=$(dump_ui)
   if ! echo "$UI" | grep -q 'Download the offline engine once'; then
     echo "sheet dismissed"; READY=1; break
+  fi
+  if [ "$i" = "3" ]; then
+    echo "tap did not dismiss; trying Android BACK"
+    adb shell input keyevent 4
   fi
   sleep 5
 done
