@@ -17,19 +17,6 @@ dump_ui() {
   cat /tmp/ui.xml 2>/dev/null || true
 }
 
-# Wait until the tab bar is up and the one-time engine download pill is
-# gone (first launch downloads the on-device text model).
-READY=0
-for i in $(seq 1 40); do
-  UI=$(dump_ui)
-  if echo "$UI" | grep -q 'text="Word"' && ! echo "$UI" | grep -qi 'Downloading'; then
-    echo "UI ready after ~$((i * 15))s"; READY=1; break
-  fi
-  sleep 15
-done
-[ "$READY" = "1" ] || echo "WARNING: UI never reported ready; capturing whatever is on screen"
-sleep 5
-
 tap_text() {
   dump_ui >/dev/null
   python3 - "$1" <<'PY' || echo "tap failed for $1"
@@ -47,6 +34,31 @@ else:
     sys.exit(1)
 PY
 }
+
+# First launch opens an "Offline Resonance Engine" sheet over the
+# Journal. Wait for it, dismiss it via "Not now", and only then start
+# capturing — the sheet's own text mentions the tabs, so tab text alone
+# is not a readiness signal.
+for i in $(seq 1 20); do
+  UI=$(dump_ui)
+  if echo "$UI" | grep -q 'Download the offline engine once'; then
+    echo "engine sheet present after ~$((i * 10))s"; break
+  fi
+  sleep 10
+done
+
+tap_text "Not now — keep reading & writing"
+sleep 3
+READY=0
+for i in $(seq 1 20); do
+  UI=$(dump_ui)
+  if ! echo "$UI" | grep -q 'Download the offline engine once'; then
+    echo "sheet dismissed"; READY=1; break
+  fi
+  sleep 5
+done
+[ "$READY" = "1" ] || echo "WARNING: engine sheet still up; captures will show it"
+sleep 3
 
 shot() {
   adb shell screencap -p /sdcard/shot.png
