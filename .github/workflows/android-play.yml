@@ -84,8 +84,8 @@ jobs:
           fi
           echo "BILLING permission present in bundle manifest."
           cd "$GITHUB_WORKSPACE/apps/mobile/android"
-          jarsigner -keystore "$RUNNER_TEMP/upload-keystore.p12" -storepass env:ANDROID_KEYSTORE_PASSWORD \
-            -keypass env:ANDROID_KEY_PASSWORD -signedjar resonance-play.aab "$AAB" "$ANDROID_KEY_ALIAS"
+          jarsigner -keystore "$RUNNER_TEMP/upload-keystore.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -keypass "$ANDROID_KEY_PASSWORD" -signedjar resonance-play.aab "$AAB" "$ANDROID_KEY_ALIAS"
           jarsigner -verify resonance-play.aab
           ls -la resonance-play.aab
       - uses: actions/upload-artifact@v4
