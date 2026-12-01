@@ -1,0 +1,89 @@
+name: Store listing screenshots
+
+# Real-device-resolution screenshots of the actual app for the Play
+# store listing: builds an x86_64 release APK (same JS/UI as the
+# arm64 production build), boots it in an emulator, and captures the
+# three tabs via scripts/capture-store-screenshots.sh.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EXPO_PUBLIC_CREDITS_API_URL: ${{ vars.EXPO_PUBLIC_CREDITS_API_URL }}
+
+jobs:
+  captures:
+    name: Build + capture in emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Expo prebuild (generates android/)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install
+      - name: Remove debug signing from release build type
+        working-directory: apps/mobile/android
+        run: |
+          sed -i '/signingConfig signingConfigs.debug/d' app/build.gradle
+          if grep -q "signingConfig signingConfigs.debug" app/build.gradle; then
+            echo "::error::debug signingConfig still present in build.gradle"
+            exit 1
+          fi
+      - name: Gradle assembleRelease (unsigned, x86_64 for the emulator)
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+      - name: Sign with banked upload keystore
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.p12"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          UNSIGNED=$(ls app/build/outputs/apk/release/*-unsigned.apk 2>/dev/null | head -1)
+          if [ -z "$UNSIGNED" ]; then
+            UNSIGNED=$(ls app/build/outputs/apk/release/app-release.apk 2>/dev/null | head -1)
+          fi
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/upload-keystore.p12" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out resonance-preview.apk aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs resonance-preview.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Boot emulator and capture the three tabs
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/capture-store-screenshots.sh captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resonance-store-screenshots
+          path: captures/
+          retention-days: 30
