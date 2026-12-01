@@ -142,10 +142,12 @@ shot() {
   echo "captured $1"
 }
 
-# Bottom tab bar on this profile sits at y~2300; tabs are thirds.
+# Tab bar measured from a verified frame: icons/labels center on
+# y~2235, with the Android nav bar below y~2290 — taps at 2300 were
+# landing in the nav-bar dead zone and switching nothing.
 anr_clear; shot 01-journal.png
-tap_xy 540 2300; sleep 4; anr_clear; shot 02-word.png
-tap_xy 900 2300; sleep 4; anr_clear; shot 03-patterns.png
+tap_xy 540 2235; sleep 4; anr_clear; shot 02-word.png
+tap_xy 900 2235; sleep 4; anr_clear; shot 03-patterns.png
 ls -la "$OUT"
 
 # Fail loudly rather than upload lookalike frames again: compare the
