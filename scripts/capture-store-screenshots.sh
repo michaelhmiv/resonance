@@ -17,58 +17,34 @@ dump_ui() {
   cat /tmp/ui.xml 2>/dev/null || true
 }
 
-tap_text() {
-  dump_ui >/dev/null
-  python3 - "$1" <<'PY' || echo "tap failed for $1"
-import sys, subprocess
-import xml.etree.ElementTree as ET
-target = sys.argv[1]
-root = ET.parse('/tmp/ui.xml').getroot()
-hit = None
-for node in root.iter('node'):
-    text = node.get('text') or ''
-    # Exact match first, then prefix (uiautomator escapes & as &amp; in
-    # the raw dump; the XML parser hands back the real string).
-    if text == target or (target.startswith('Not now') and text.startswith('Not now')):
-        hit = node
-        break
-if hit is None:
-    sys.exit(1)
-b = hit.get('bounds').replace('][', ',').strip('[]').split(',')
-x = (int(b[0]) + int(b[2])) // 2
-y = (int(b[1]) + int(b[3])) // 2
-subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)], check=True)
-print(f"tapped {target} at {x},{y}")
-PY
-}
+# Coordinate taps on the fixed pixel_6 profile (1080x2400). Text-based
+# taps proved unreliable against this app's modal sheet (three failed
+# runs), and Android BACK exits the app instead of dismissing the
+# sheet — so drive the known geometry and verify by dump + hashes.
+tap_xy() { adb shell input tap "$1" "$2"; echo "tapped $1,$2"; }
+
+sheet_up() { dump_ui | grep -q 'Download the offline engine once'; }
 
 # First launch opens an "Offline Resonance Engine" sheet over the
-# Journal. Wait for it, dismiss it via "Not now", and only then start
-# capturing — the sheet's own text mentions the tabs, so tab text alone
-# is not a readiness signal.
+# Journal. Wait for it, then dismiss it with a coordinate tap on
+# "Not now — keep reading & writing" (fallback: the sheet's X).
 for i in $(seq 1 20); do
-  UI=$(dump_ui)
-  if echo "$UI" | grep -q 'Download the offline engine once'; then
-    echo "engine sheet present after ~$((i * 10))s"; break
-  fi
+  if sheet_up; then echo "engine sheet present after ~$((i * 10))s"; break; fi
   sleep 10
 done
 
-tap_text "Not now — keep reading & writing"
+tap_xy 540 1872
 sleep 3
-READY=0
-for i in $(seq 1 20); do
-  UI=$(dump_ui)
-  if ! echo "$UI" | grep -q 'Download the offline engine once'; then
-    echo "sheet dismissed"; READY=1; break
-  fi
-  if [ "$i" = "3" ]; then
-    echo "tap did not dismiss; trying Android BACK"
-    adb shell input keyevent 4
-  fi
-  sleep 5
-done
-[ "$READY" = "1" ] || echo "WARNING: engine sheet still up; captures will show it"
+if sheet_up; then
+  echo "Not now tap missed; trying the sheet X"
+  tap_xy 965 400
+  sleep 3
+fi
+if sheet_up; then
+  echo "ERROR: engine sheet still up after both dismiss taps" >&2
+  exit 1
+fi
+echo "sheet dismissed"
 sleep 3
 
 shot() {
@@ -77,7 +53,13 @@ shot() {
   echo "captured $1"
 }
 
+# Bottom tab bar on this profile sits at y~2300; tabs are thirds.
 shot 01-journal.png
-tap_text "Word";     sleep 4; shot 02-word.png
-tap_text "Patterns"; sleep 4; shot 03-patterns.png
+tap_xy 540 2300; sleep 4; shot 02-word.png
+tap_xy 900 2300; sleep 4; shot 03-patterns.png
 ls -la "$OUT"
+
+# Fail loudly rather than upload three identical frames again.
+H=$(md5sum "$OUT"/*.png | awk '{print $1}' | sort -u | wc -l)
+echo "distinct captures: $H of 3"
+[ "$H" = "3" ] || { echo "ERROR: captures are not all distinct" >&2; exit 1; }
