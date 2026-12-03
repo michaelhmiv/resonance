@@ -80,6 +80,27 @@ raise SystemExit(0 if mean < 190 else 1)
 PY
 }
 
+# Recorder-strip detection, image-based: the recording pill is
+# icon-only (red dot + timer + trash + check) and its Save control
+# never surfaced in the uiautomator dump (run 8: dump said no strip
+# while the failure screenshot showed it at 0:15). Calibrated on that
+# screenshot: the red dot is 424 pixels at (662-685, 2034-2056) with
+# sample RGB (184,74,57), and zero matching pixels elsewhere on the
+# Journal screen — threshold 50 is far from both ends.
+recorder_up_img() {
+  probe
+  python3 - <<'PY'
+from PIL import Image
+im = Image.open('/tmp/probe.png').convert('RGB')
+zone = im.crop((600, 1950, 1080, 2150))
+n = 0
+for r, g, b in zone.getdata():
+    if r > 150 and g < 110 and b < 110 and r - g > 60:
+        n += 1
+raise SystemExit(0 if n >= 50 else 1)
+PY
+}
+
 # Find a UI element by visible text or content-desc substring; prints
 # "x y" center of its bounds, or nothing. RN pressables expose their
 # accessibilityLabel as content-desc in uiautomator dumps.
@@ -375,15 +396,38 @@ echo "capture bar unlocked; Record button at $REC_XY"
 # ══ Record a ~25s voice note ══════════════════════════════════════════
 tap_xy $REC_XY
 sleep 4
-SAVE_XY=$(find_xy "Save voice note")
-if [ -z "$SAVE_XY" ]; then
+# Gate on the image check, retrying the dump alongside it: a single
+# dump missed the strip entirely in run 8 while recording was live.
+SAVE_XY=""
+for try in 1 2 3 4 5 6; do
+  SAVE_XY=$(find_xy "Save voice note")
+  if [ -n "$SAVE_XY" ]; then echo "recorder strip in dump (try $try)"; break; fi
+  if recorder_up_img; then echo "recorder strip confirmed by image (try $try)"; break; fi
+  echo "recorder strip not confirmed yet (try $try)"
+  sleep 3
+done
+if [ -z "$SAVE_XY" ] && ! recorder_up_img; then
   echo "ERROR: recorder strip never appeared (mic/emulator audio?)" >&2
   shot fail-b-no-recorder.png
+  adb logcat -d -t 300 > "$OUT/logcat-b-fail.txt" 2>/dev/null || true
   exit 1
 fi
 echo "recording…"
 sleep 25
-tap_found "Save voice note"
+# Save via the dump when it has the control; otherwise the check
+# button's measured position (975,2045 — center of the brown circle
+# in run 8's screenshot), gated by the image check still showing the
+# strip. The Play-button check below verifies the save either way.
+if ! tap_found "Save voice note"; then
+  if recorder_up_img; then
+    echo "Save not in dump; tapping measured check position"
+    tap_xy 975 2045
+  else
+    echo "ERROR: recorder strip gone before save tap" >&2
+    shot fail-b-strip-vanished.png
+    exit 1
+  fi
+fi
 sleep 6
 anr_clear
 PLAY_XY=$(find_xy "Play voice note")
