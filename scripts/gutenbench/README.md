@@ -64,3 +64,10 @@ never printed or written).
 `runs/` caches (embeddings, per-topic rerank results, usage ledgers) are
 git-ignored except the usage ledgers; the committed scorecard is the
 artifact of record.
+
+## Scorecards
+
+- `scorecard-2026-12-03.md` / `.json` — Phase 1 baseline + ceiling:
+  shipped Voyage INT8 nDCG@10 **0.6325**, ceiling (Gemini Embedding 2)
+  **0.8047**, gap **0.1722**; the Deep rerank arm scored *below* its own
+  embedder (0.7452) — see the scorecard's finding section.

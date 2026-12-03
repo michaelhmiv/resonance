@@ -48,7 +48,7 @@ def get_key():
     return store["openrouter"]["key"]
 
 
-def api(key, path, body=None):
+def api(key, path, body=None, timeout=300):
     req = urllib.request.Request(
         BASE + path,
         data=json.dumps(body).encode() if body is not None else None,
@@ -60,7 +60,7 @@ def api(key, path, body=None):
         },
         method="POST" if body is not None else "GET",
     )
-    with urllib.request.urlopen(req, timeout=300) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 
 

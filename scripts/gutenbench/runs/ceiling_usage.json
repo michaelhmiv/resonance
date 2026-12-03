@@ -1,0 +1,9 @@
+{
+  "calls": 52,
+  "tokens": 967876,
+  "cost_usd": 0.193573,
+  "model": "google/gemini-embedding-2",
+  "dimensions": 1024,
+  "key_usage_before": 8.166475874,
+  "key_usage_after": 8.262575074
+}

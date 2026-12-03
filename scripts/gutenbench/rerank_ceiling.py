@@ -50,6 +50,7 @@ def main():
     ap.add_argument("--out", default=str(HERE / "runs" / "ceiling_reranked_rankings.jsonl"))
     ap.add_argument("--topn", type=int, default=50)
     ap.add_argument("--limit-topics", type=int, default=0)
+    ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args()
 
     runs = HERE / "runs"
@@ -72,47 +73,74 @@ def main():
         ledger = json.loads(ledger_path.read_text())
 
     key = get_key()
-    out_rows = []
+
+    def rerank_one(row):
+        head = row["ranking"][:args.topn]
+        query = f"{INSTRUCTION}\n\nJournal entry: {topics[row['topic_id']]}"
+        docs = [corpus[h["doc_id"]] for h in head]
+        body = {"model": MODEL, "query": query, "documents": docs,
+                "top_n": len(docs)}
+        for attempt in range(6):
+            try:
+                res = api(key, "/rerank", body, timeout=120)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (429, 500, 502, 503) and attempt < 5:
+                    wait = 5 * (2 ** attempt)
+                    print(f"  {row['topic_id']} HTTP {e.code}; backoff {wait}s",
+                          flush=True)
+                    time.sleep(wait)
+                    continue
+                raise
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                # A proxied connection can park a worker in a read that the
+                # socket timeout never interrupts (observed 2026-12-03: all
+                # workers idle in poll for 15+ min). Retry transport errors;
+                # the per-topic cache makes a hard restart safe too.
+                if attempt < 5:
+                    wait = 5 * (2 ** attempt)
+                    print(f"  {row['topic_id']} transport error {e!r}; "
+                          f"backoff {wait}s", flush=True)
+                    time.sleep(wait)
+                    continue
+                raise
+        results = sorted(res.get("results", []),
+                         key=lambda r: -float(r["relevance_score"]))
+        order = [int(r["index"]) for r in results]
+        cost = (res.get("usage") or {}).get("cost")
+        return row["topic_id"], order, float(cost) if cost is not None else 0.0
+
+    todo = [r for r in rankings if r["topic_id"] not in cache]
+    print(f"{len(todo)} topics to rerank ({len(rankings) - len(todo)} cached)",
+          flush=True)
     cache_f = cache_path.open("a")
-    for n, row in enumerate(rankings):
-        tid = row["topic_id"]
+    done = 0
+    if todo:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=args.workers) as ex:
+            futs = {ex.submit(rerank_one, r): r["topic_id"] for r in todo}
+            for fut in as_completed(futs):
+                tid, order, cost = fut.result()
+                cache[tid] = order
+                ledger["calls"] += 1
+                ledger["cost_usd"] = round(ledger["cost_usd"] + cost, 6)
+                cache_f.write(json.dumps({"topic_id": tid, "order": order}) + "\n")
+                cache_f.flush()
+                done += 1
+                if done % 200 == 0:
+                    ledger_path.write_text(json.dumps(ledger, indent=2))
+                    print(f"  {done}/{len(todo)} cost ${ledger['cost_usd']}",
+                          flush=True)
+    cache_f.close()
+    ledger_path.write_text(json.dumps(ledger, indent=2))
+
+    out_rows = []
+    for row in rankings:
         head = row["ranking"][:args.topn]
         tail = row["ranking"][args.topn:]
-        if tid in cache:
-            order = cache[tid]
-        else:
-            query = f"{INSTRUCTION}\n\nJournal entry: {topics[tid]}"
-            docs = [corpus[h["doc_id"]] for h in head]
-            body = {"model": MODEL, "query": query, "documents": docs,
-                    "top_n": len(docs)}
-            for attempt in range(5):
-                try:
-                    res = api(key, "/rerank", body)
-                    break
-                except urllib.error.HTTPError as e:
-                    if e.code in (429, 500, 502, 503) and attempt < 4:
-                        wait = 5 * (2 ** attempt)
-                        print(f"  {tid} HTTP {e.code}; backoff {wait}s",
-                              flush=True)
-                        time.sleep(wait)
-                        continue
-                    raise
-            results = sorted(res.get("results", []),
-                             key=lambda r: -float(r["relevance_score"]))
-            order = [int(r["index"]) for r in results]
-            cost = (res.get("usage") or {}).get("cost")
-            ledger["calls"] += 1
-            if cost is not None:
-                ledger["cost_usd"] = round(ledger["cost_usd"] + float(cost), 6)
-            ledger_path.write_text(json.dumps(ledger, indent=2))
-            cache_f.write(json.dumps({"topic_id": tid, "order": order}) + "\n")
-            cache_f.flush()
-            if n % 100 == 0:
-                print(f"  {n}/{len(rankings)} cost ${ledger['cost_usd']}",
-                      flush=True)
-        reranked = [head[i] for i in order]
-        out_rows.append({"topic_id": tid, "ranking": reranked + tail})
-    cache_f.close()
+        reranked = [head[i] for i in cache[row["topic_id"]]]
+        out_rows.append({"topic_id": row["topic_id"],
+                         "ranking": reranked + tail})
     with Path(args.out).open("w") as f:
         for r in out_rows:
             f.write(json.dumps(r) + "\n")
