@@ -1,0 +1,113 @@
+{
+  "shipped-voyage-int8": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.6325,
+      "recall@10": 0.7152,
+      "hit@10": 0.8636
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.7234,
+      "recall@10": 0.8324,
+      "hit@10": 0.8983
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4863,
+      "recall@10": 0.6216,
+      "hit@10": 0.7052
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.4408,
+      "recall@10": 0.3612,
+      "hit@10": 0.9065
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.3322,
+      "recall@10": 0.1748,
+      "hit@10": 0.9126
+    }
+  },
+  "ceiling-gemini-embedding-2": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.8047,
+      "recall@10": 0.8336,
+      "hit@10": 0.9539
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.8687,
+      "recall@10": 0.9191,
+      "hit@10": 0.9606
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.7442,
+      "recall@10": 0.8488,
+      "hit@10": 0.8968
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.6396,
+      "recall@10": 0.5035,
+      "hit@10": 0.9953
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.4883,
+      "recall@10": 0.2586,
+      "hit@10": 1.0
+    }
+  },
+  "ceiling-plus-deep-rerank": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.7452,
+      "recall@10": 0.823,
+      "hit@10": 0.9502
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.8115,
+      "recall@10": 0.9128,
+      "hit@10": 0.9578
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.6928,
+      "recall@10": 0.8442,
+      "hit@10": 0.8993
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.5315,
+      "recall@10": 0.4509,
+      "hit@10": 0.9813
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.4664,
+      "recall@10": 0.2522,
+      "hit@10": 0.9806
+    }
+  }
+}
