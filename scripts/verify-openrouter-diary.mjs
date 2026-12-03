@@ -15,7 +15,7 @@ const coreEmb = read('packages/core/src/embedding.ts');
 assert.match(coreEmb, /DEFAULT_OPENROUTER_EMBEDDING_MODEL = 'google\/gemini-embedding-2'/);
 assert.match(coreEmb, /DEFAULT_OPENROUTER_RERANKER_MODEL = 'qwen\/qwen3-reranker-8b'/);
 assert.match(coreEmb, /DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = 'openai\/whisper-large-v3-turbo'/);
-assert.match(coreEmb, /DEFAULT_OPENROUTER_VISION_MODEL = 'google\/gemini-2\.5-flash'/);
+assert.match(coreEmb, /DEFAULT_OPENROUTER_VISION_MODEL = 'google\/gemini-2\.5-flash-lite'/);
 assert.match(coreEmb, /export function isVoyage4SharedSpace/);
 assert.match(coreEmb, /export function getVectorSpaceId/);
 assert.match(coreEmb, /export function modelSupportsMultimodalEmbeddings/);

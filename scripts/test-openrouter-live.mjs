@@ -12,9 +12,9 @@
  *   4. POST /api/v1/embeddings                   (cohere/embed-5-pro multimodal image+text)
  *   5. POST /api/v1/rerank                       (qwen/qwen3-reranker-8b)
  *   6. POST /api/v1/audio/transcriptions         (openai/whisper-large-v3-turbo, real m4a/wav)
- *   7. POST /api/v1/chat/completions             (google/gemini-2.5-flash photo vision + OCR JSON)
- *   8. POST /api/v1/chat/completions             (google/gemini-2.5-flash direct MP4 video_url + keyframes)
- *   9. POST /api/v1/chat/completions             (google/gemini-2.5-flash scanned PDF OCR file_data)
+ *   7. POST /api/v1/chat/completions             (google/gemini-2.5-flash-lite photo vision + OCR JSON)
+ *   8. POST /api/v1/chat/completions             (google/gemini-2.5-flash-lite direct MP4 video_url + keyframes)
+ *   9. POST /api/v1/chat/completions             (google/gemini-2.5-flash-lite scanned PDF OCR file_data)
  *
  * Requires `OPENROUTER_API_KEY` env var (never printed).
  * Optional fixture dir: `FIXTURE_DIR` (defaults to `/tmp/or-fixtures`).
@@ -293,13 +293,13 @@ await test('POST /api/v1/audio/transcriptions — openai/whisper-large-v3-turbo 
   return `${res.ms}ms, "${transcript}" (${zdrNote})`;
 });
 
-// ── 7. Photo Vision + OCR: google/gemini-2.5-flash ──────────────────────────
-await test('POST /api/v1/chat/completions — Photo Vision + OCR JSON (google/gemini-2.5-flash)', async () => {
+// ── 7. Photo Vision + OCR: google/gemini-2.5-flash-lite ──────────────────────────
+await test('POST /api/v1/chat/completions — Photo Vision + OCR JSON (google/gemini-2.5-flash-lite)', async () => {
   const pngPath = path.join(FIXTURE_DIR, 'diary_note.png');
   assert.ok(fs.existsSync(pngPath), `Missing fixture ${pngPath}`);
   const b64 = fs.readFileSync(pngPath).toString('base64');
   const body = {
-    model: 'google/gemini-2.5-flash',
+    model: 'google/gemini-2.5-flash-lite',
     temperature: 0.1,
     max_tokens: 600,
     response_format: { type: 'json_object' },
@@ -342,13 +342,13 @@ await test('POST /api/v1/chat/completions — Photo Vision + OCR JSON (google/ge
   return `${res.ms}ms, ocr="${parsed.visible_text_ocr.slice(0, 60)}" (${zdrNote})`;
 });
 
-// ── 8. Video Analysis: Direct video_url MP4 (google/gemini-2.5-flash) ───────
-await test('POST /api/v1/chat/completions — Direct Video MP4 analysis (google/gemini-2.5-flash)', async () => {
+// ── 8. Video Analysis: Direct video_url MP4 (google/gemini-2.5-flash-lite) ───────
+await test('POST /api/v1/chat/completions — Direct Video MP4 analysis (google/gemini-2.5-flash-lite)', async () => {
   const mp4Path = path.join(FIXTURE_DIR, 'diary_clip.mp4');
   assert.ok(fs.existsSync(mp4Path), `Missing fixture ${mp4Path}`);
   const b64 = fs.readFileSync(mp4Path).toString('base64');
   const body = {
-    model: 'google/gemini-2.5-flash',
+    model: 'google/gemini-2.5-flash-lite',
     temperature: 0.1,
     max_tokens: 900,
     response_format: { type: 'json_object' },
@@ -379,13 +379,13 @@ await test('POST /api/v1/chat/completions — Direct Video MP4 analysis (google/
   return `${res.ms}ms, summary="${parsed.scene_summary.slice(0, 60)}"`;
 });
 
-// ── 9. Scanned PDF OCR: native file_data (google/gemini-2.5-flash) ──────────
-await test('POST /api/v1/chat/completions — Scanned PDF OCR file_data (google/gemini-2.5-flash)', async () => {
+// ── 9. Scanned PDF OCR: native file_data (google/gemini-2.5-flash-lite) ──────────
+await test('POST /api/v1/chat/completions — Scanned PDF OCR file_data (google/gemini-2.5-flash-lite)', async () => {
   const pdfPath = path.join(FIXTURE_DIR, 'scanned_page.pdf');
   assert.ok(fs.existsSync(pdfPath), `Missing fixture ${pdfPath}`);
   const b64 = fs.readFileSync(pdfPath).toString('base64');
   const body = {
-    model: 'google/gemini-2.5-flash',
+    model: 'google/gemini-2.5-flash-lite',
     temperature: 0,
     max_tokens: 1024,
     messages: [

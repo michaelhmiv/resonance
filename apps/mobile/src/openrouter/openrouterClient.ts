@@ -254,19 +254,6 @@ export const RECOMMENDED_TRANSCRIPTION_MODELS: readonly OpenRouterModelCatalogEn
 
 export const RECOMMENDED_VISION_MODELS: readonly OpenRouterModelCatalogEntry[] = [
   {
-    id: 'google/gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    description: 'Fast, low-cost photo, handwritten OCR, and direct short-video indexing',
-    contextLength: 1000000,
-    promptPricePerMillion: 0.15,
-    completionPricePerMillion: 0.6,
-    supportsImageInput: true,
-    supportsVideoInput: true,
-    supportsAudioInput: true,
-    recommended: true,
-    badge: 'Image + Video',
-  },
-  {
     id: 'google/gemini-2.5-flash-lite',
     name: 'Gemini 2.5 Flash Lite',
     description: 'Ultra-budget photo, OCR, and video indexing',
