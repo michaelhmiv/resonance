@@ -2,11 +2,53 @@
 
 **Status:** Approved shape (Michael, 2026-12-03, Resonance room). This brief is the
 program's governing document; phases start only under it.
+**Amended 2026-12-03** (Michael's rulings, same day, Resonance room) — GutenBench
+is the exclusive benchmark, a cloud ceiling arm is added to Phase 1, and Phase 4
+training data leads with human pairings. See "Amendment — 2026-12-03 rulings"
+below; where phase text and the original draft conflict, the amendment governs.
 **Owner:** Jeff (Michael's direct assignment, 2026-12-01). The decider bake-off lane
 (PR #56) belongs to the other agent and is out of scope here.
 **Infrastructure:** Colab via the Colab CLI on this VM (verified end-to-end
 2026-12-02: signed in as michaelhmiv@gmail.com, Pro, refresh token persists,
 `colab new --gpu T4` allocates; ~1.32 CU/hr on T4; balance ~410 CU at last check).
+
+## Amendment — 2026-12-03 rulings (Michael, Resonance room)
+
+Three rulings from Michael, made after the golden-set v3 sample review:
+
+1. **GutenBench is the exclusive benchmark.** All phase scoring and acceptance in
+   this program run on GutenBench (Hugging Face `contemmcm/gutenbench`, CC BY
+   4.0, pinned revision): 2,170 human-adjudicated queries with 10,753 graded
+   relevance judgments over the Protestant canon segmented into 2,813 pericopes,
+   stratified L1 lexical / L2 semantic / L3 multi-document / L4 latent conceptual
+   bridging. Pericope text is paired from this repo's WEB Bible
+   (`corpus/bible/web.json`) — the dataset ships boundaries, not text. Primary
+   metric: nDCG@10; secondary: recall@10; both reported overall and per level.
+   Rationale (Michael): the golden set was AI-authored, and an AI-written
+   scoreboard might skew the data. **Golden set v3 is demoted to a qualitative
+   pastor-test spot-check artifact: it gates nothing, and no phase acceptance
+   hangs on it.** Named blind spot, accepted with the ruling: GutenBench is
+   Bible-only — it measures Scripture retrieval and says nothing about the
+   author-library echoes, half of Resonance's surface. Revisit only if
+   author-side measurement is ever needed.
+2. **Ceiling arm.** Phase 1 also scores the cloud Deep stack on the same
+   benchmark: `google/gemini-embedding-2` embeddings (1024d, the app's Deep
+   preset shape) plus the Deep preset's reranker, both via the repo OpenRouter
+   key. The ceiling is a measurement target, never a shipped artifact. Phase 4
+   acceptance becomes: **close the shipped→ceiling gap on GutenBench at ≤250 MB
+   total engine.** The ceiling model's rankings are also the fine-tune's
+   distillation teacher (upgrading the Qwen-reranker-only teacher below).
+3. **Phase 4 training data leads with human pairings**, ahead of synthetic
+   queries: Spurgeon's *Morning and Evening* (CCEL, public domain — 732
+   verse↔reflection pairs), Nave's Topical Bible (~100K topic→verse references,
+   public domain), and the Treasury of Scripture Knowledge cross-references via
+   OpenBible.info (~340K verse→verse links, CC BY 4.0). Synthetic journal-style
+   queries remain as a supplement, not the backbone.
+
+Housekeeping note: Michael's ChatGPT subscription (the Codex lane) ends
+**2026-12-06**; any Codex-judge experiments are use-it-or-lose-it before that
+date, but nothing in this program depends on that lane — the ceiling runs on
+OpenRouter and the training runs on Colab.
 
 ## Goal
 
@@ -15,7 +57,8 @@ tune or reduce the size to allow more convenience of downloading for users."*
 
 The shipped engine is ≈998 MB of downloads — Voyage-4-Nano INT8 embedder 411 MB,
 Qwen3-Reranker-0.6B INT8 583 MB, WEB Bible vectors ~4.2 MB — before author packs.
-Success is a materially smaller engine at equal-or-better golden-set quality, or a
+Success is a materially smaller engine at equal-or-better benchmark quality
+(GutenBench — see the amendment), or a
 trained in-domain engine that beats the shipped stack outright. The stack ruling is
 Michael's, made on this program's numbers ("colab will decide", 2026-12-01).
 
@@ -23,9 +66,10 @@ Michael's, made on this program's numbers ("colab will decide", 2026-12-01).
 
 - Production embeddings are **quantized-only**; full precision is a measurement
   ceiling, never a shipped artifact.
-- Training data is the public-domain corpus plus synthetic queries generated from
-  it. **No user data** — journals, voice notes, and personal imports never leave
-  the device and never enter training.
+- Training data is the public-domain corpus, the human-curated public-domain
+  pairings named in the amendment (Spurgeon, Nave's, TSK), plus synthetic
+  queries generated from the corpus. **No user data** — journals, voice notes,
+  and personal imports never leave the device and never enter training.
 - The free on-device default and the zero-user-data-on-servers boundary are
   unchanged by anything in this program.
 - No "done" without fresh evidence: every phase ends in a committed scorecard or
@@ -58,10 +102,18 @@ Load-bearing findings:
    cross-encoder distillation was the reliable training arm.
 5. At 50 golden queries, one query = 2 points and most effects above are 0.3–3
    points — below noise. **The golden set grows before anything is trusted.**
+   (The set did grow to 200 — then the 2026-12-03 amendment moved the program
+   to GutenBench's 2,170 queries as the exclusive benchmark; the statistical
+   point stands and is better satisfied there.)
 
 ## Phases
 
 ### Phase 0 — Golden set v3 (≥200 entries)
+
+> **Demoted by the 2026-12-03 amendment:** the set was built (200 entries,
+> anchors resolved 598/602) and Michael reviewed the sample, but per his ruling
+> it is a qualitative pastor-test spot-check artifact only. It gates nothing;
+> the phase text below is retained as the record of how it was built.
 
 Expand `docs/resonance/golden-set-v2.md` (50 entries) to **≥200 entries** with the
 same structure: journal entry, expected echoes (Scripture in every set, authors
@@ -77,15 +129,25 @@ where they genuinely echo), hard negatives scaled to **≥30**.
 **Acceptance:** ≥200 entries; ≥95% of echoes anchor-resolved; waivers documented;
 Michael's sample verdict recorded. Frozen as `golden-set-v3.md` + `anchors_v3.json`.
 
-### Phase 1 — Baseline freeze (GPU)
+### Phase 1 — Baseline freeze + ceiling (GPU/API)
 
-Re-run the shipped engine (Voyage-4-Nano INT8 @512d, shipped recipe) over the
-existing fixed pool plus v3 queries on a Colab T4 via the CLI; score with
-`scripts/bakeoff-v2/score.py`; commit the scorecard. The stranded CPU-runtime parts
-from 2026-12-01 are abandoned — a GPU re-run is faster than recovering them.
+Score two arms on **GutenBench** (see the amendment) with the harness in
+`scripts/gutenbench/`:
 
-**Acceptance:** baseline scorecard committed (recall@3 primary echo, recall@10 any
-echo, per-echo recall, hard-negative violations, MRR) against golden v3.
+- **Baseline (shipped):** Voyage-4-Nano INT8 @512d, shipped recipe (pinned HF
+  commit, query/doc prefixes, max length 512, pooled output preferred else
+  masked mean-pool, MRL slice to 512d, L2-normalize), embedded on a Colab T4
+  via the CLI.
+- **Ceiling (cloud Deep stack):** `google/gemini-embedding-2` at 1024d via the
+  repo OpenRouter key, plus the Deep preset's reranker arm
+  (`packages/core/src/cloud-credits.ts`) over the embedder's top candidates.
+  The ceiling is a measurement target, never a shipped artifact; OpenRouter
+  spend is reported in the scorecard.
+
+**Acceptance:** scorecard committed with both arms — nDCG@10 (primary) and
+recall@10, overall and per level (L1–L4) — plus the shipped→ceiling gap that
+Phase 4 must close. (The original golden-v3 baseline plan is superseded by the
+amendment; the stranded CPU-runtime parts from 2026-12-01 stay abandoned.)
 
 ### Phase 2 — The corrected sweep
 
@@ -99,7 +161,7 @@ Axes kept separate, per finding 1:
 - **Reranker arms** (priced against the best embedder): none / Qwen INT8 (583 MB) /
   Qwen group-INT4 / a MiniLM-class distilled reranker as a price-discovery arm.
 
-**Acceptance:** one scorecard table, every arm scored identically on golden v3,
+**Acceptance:** one scorecard table, every arm scored identically on GutenBench,
 sizes in MB (weights + full-corpus index). Ends in a decision memo to Michael —
 the stack ruling is his.
 
@@ -108,7 +170,7 @@ the stack ruling is his.
 Produce the validated group-wise INT4 Qwen3-Reranker ONNX (calibration on
 in-domain query/passage pairs) and re-validate in ONNX, not GGUF numbers.
 
-**Acceptance:** artifact + golden-v3 delta vs the INT8 reranker on the same
+**Acceptance:** artifact + GutenBench delta vs the INT8 reranker on the same
 embedder; ship/no-ship recommendation. (Runs inside Phase 2's reranker arm if the
 sweep already produces it; this phase exists so the artifact is a deliverable,
 not a sweep by-product.)
@@ -118,29 +180,34 @@ not a sweep by-product.)
 Student: EmbeddingGemma-class embedder (the Phase 2 winner if it is EG2; otherwise
 the sweep's best small candidate).
 
-- **Data:** synthetic journal-style queries generated per sampled passage
-  (first-person, emotional, concrete — the golden set's register, not questions).
+- **Data (human pairings lead, per the amendment):** Spurgeon's *Morning and
+  Evening* reflection↔verse pairs (732), Nave's topic→verse references (~100K),
+  and TSK cross-reference links (~340K) form the training backbone. Synthetic
+  journal-style queries generated per sampled passage (first-person, emotional,
+  concrete — the golden set's register, not questions) supplement them.
   Positives: the source passage plus corpus cross-reference echoes. Hard negatives:
   mined, then **positive-aware filtered** (cross-encoder margin rule), per finding 4.
   Target 20–50K filtered triplets.
-- **Training:** listwise distillation from the Qwen reranker (teacher scores over
-  candidate lists) as the primary loss; Matryoshka loss with 256d as the shipping
+- **Training:** listwise distillation from the Phase 1 ceiling stack's rankings
+  (Gemini Embedding 2 + Deep reranker; the Qwen reranker is the fallback
+  teacher) as the primary loss; Matryoshka loss with 256d as the shipping
   dimension. Full fine-tune (published recipes use it; LoRA is the fallback if
   forgetting shows up in eval).
 - **Quantize after training:** calibrated INT4 (group-wise, in-domain calibration);
   QAT only if PTQ misses the acceptance bar.
 - Runs on Colab T4 (L4 if memory-bound); CU spend reported per run.
 
-**Acceptance:** beats the Phase 1 baseline on golden-v3 recall@3 at **≤250 MB
-total engine** (embedder weights + reranker as chosen + full-corpus index at the
-shipping dimension), with hard-negative violations no worse than baseline. If it
+**Acceptance:** closes the shipped→ceiling gap on GutenBench nDCG@10 at
+**≤250 MB total engine** (embedder weights + reranker as chosen + full-corpus
+index at the shipping dimension) — the scorecard reports baseline, ceiling,
+and the tuned artifact side by side, with the fraction of the gap closed. If it
 misses, the scorecard says by how much and Phase 5 is priced.
 
 ### Phase 5 — Distillation (contingent)
 
 Only if Phase 4 leaves a gap worth closing: LEAF-style output-embedding
 distillation into a 23–110M student (published: up to 97% of teacher at 5–15×
-smaller), judged on golden v3. Gated on a written gap analysis Michael approves.
+smaller), judged on GutenBench. Gated on a written gap analysis Michael approves.
 
 ## Out of scope
 
@@ -151,6 +218,9 @@ smaller), judged on golden v3. Gated on a written gap analysis Michael approves.
 
 ## Risks named up front
 
+- **Benchmark blind spot (accepted 2026-12-03):** GutenBench covers Scripture
+  only; author-library echo quality is unmeasured by the program's exclusive
+  benchmark. The golden set remains available as a qualitative spot-check.
 - INT4 embedder evidence is thin at scale → all INT4 claims are local measurements
   or they don't ship.
 - False-negative contamination is the top data risk → filtering is in the recipe,
