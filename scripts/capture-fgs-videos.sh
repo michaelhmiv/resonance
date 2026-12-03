@@ -244,6 +244,7 @@ anr_clear
 # never used for an actual API call in these takes.
 tap_xy 1017 205   # Settings gear (measured from verified captures)
 sleep 5
+shot b-settings.png
 # If a stray confirmation dialog is up, cancel it before hunting.
 if [ -n "$(find_xy 'Clear resonance vectors')" ]; then
   echo "stray dialog up; tapping Cancel"
@@ -264,10 +265,27 @@ done
 if [ "$CLOUD_OPEN" != "1" ]; then
   echo "ERROR: Resonance Cloud row never found in Settings" >&2
   shot fail-b-no-cloud-row.png
+  adb logcat -d -t 300 > fgs-videos/logcat-b-fail.txt 2>/dev/null || true
   exit 1
 fi
 sleep 3
-tap_found "Bring Your Own Key" || { echo "ERROR: BYOK tab not found after expanding" >&2; shot fail-b-no-byok.png; exit 1; }
+shot b-cloud-expanded.png
+echo "focus after row tap: $(adb shell dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus')"
+# The BYOK pill can sit below the fold once the card expands — hunt
+# with small scrolls instead of failing on a single dump (run 4).
+BYOK_DONE=0
+for try in 1 2 3 4 5; do
+  if tap_found "Bring Your Own Key"; then BYOK_DONE=1; break; fi
+  echo "BYOK pill not in dump; small scroll (try $try)"
+  adb shell input swipe 540 1700 540 1200 350
+  sleep 2
+done
+if [ "$BYOK_DONE" != "1" ]; then
+  echo "ERROR: BYOK tab not found after expanding" >&2
+  shot fail-b-no-byok.png
+  adb logcat -d -t 300 > fgs-videos/logcat-b-fail.txt 2>/dev/null || true
+  exit 1
+fi
 sleep 3
 KEY_DONE=0
 FIELD_XY=$(find_edittext)
