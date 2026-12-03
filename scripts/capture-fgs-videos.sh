@@ -182,7 +182,15 @@ qs_open() { adb shell cmd statusbar expand-settings; sleep 2; }
 # prove playback is live before any shade/lock screenshot is taken,
 # instead of trusting that the Play tap landed.
 media_playing() {
-  adb shell dumpsys media_session 2>/dev/null | grep -A6 "package=$PKG" | grep -q "state=PlaybackState {state=PLAYING"
+  # Window must reach the session's state= line: in run 47167113165's
+  # dumpsys it sits 7 lines below package= (launchIntent,
+  # mediaButtonReceiver, active, flags, rating, controllers, state),
+  # so -A6 stopped one line short at controllers and reported
+  # "never PLAYING" while the same run's full dump showed
+  # PLAYING(3) at position 17954 and its fail screenshot showed the
+  # note at 0:18/0:52 with a pause icon. -A12 covers the state line
+  # with margin and still ends before the next session's state line.
+  adb shell dumpsys media_session 2>/dev/null | grep -A12 "package=$PKG" | grep -q "state=PlaybackState {state=PLAYING"
 }
 # Keyguard gate: a real lock screen is on display (run 6's "lock
 # screen" was the home launcher — this AVD has no lock set by
