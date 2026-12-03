@@ -1,0 +1,7 @@
+{
+  "calls": 200,
+  "cost_usd": 0.061402,
+  "model": "cohere/rerank-5-pro",
+  "query_mode": "plain",
+  "failed_topics": 132
+}

@@ -33,11 +33,21 @@ Three rulings from Michael, made after the golden-set v3 sample review:
    author-side measurement is ever needed.
 2. **Ceiling arm.** Phase 1 also scores the cloud Deep stack on the same
    benchmark: `google/gemini-embedding-2` embeddings (1024d, the app's Deep
-   preset shape) plus the Deep preset's reranker, both via the repo OpenRouter
-   key. The ceiling is a measurement target, never a shipped artifact. Phase 4
+   preset shape) plus reranker arms, both via the repo OpenRouter key. The
+   ceiling is a measurement target, never a shipped artifact. Phase 4
    acceptance becomes: **close the shipped→ceiling gap on GutenBench at ≤250 MB
    total engine.** The ceiling model's rankings are also the fine-tune's
    distillation teacher (upgrading the Qwen-reranker-only teacher below).
+   **Ceiling principle (Michael, 2026-12-03): the ceiling is a yardstick and
+   a teacher, never a shipped artifact, so it is best-in-category regardless
+   of open or closed. The production constraints in the hard floors
+   (quantized-only, open weights, on-device) bind what ships on the phone —
+   never the ceiling.** Accordingly the ceiling reranker arms are the best
+   available: `qwen/qwen3-reranker-8b`, `mongodb/rerank-3` (Voyage), and
+   `cohere/rerank-5-pro`, alongside the Deep preset's shipped
+   `cohere/rerank-4-pro`. All of them run through the existing OpenRouter
+   key's `/rerank` endpoint (verified live 2026-12-03) — no separate
+   Voyage/Cohere accounts or keys are needed or used.
 3. **Phase 4 training data leads with human pairings**, ahead of synthetic
    queries: Spurgeon's *Morning and Evening* (CCEL, public domain — 732
    verse↔reflection pairs), Nave's Topical Bible (~100K topic→verse references,
@@ -138,11 +148,12 @@ Score two arms on **GutenBench** (see the amendment) with the harness in
   commit, query/doc prefixes, max length 512, pooled output preferred else
   masked mean-pool, MRL slice to 512d, L2-normalize), embedded on a Colab T4
   via the CLI.
-- **Ceiling (cloud Deep stack):** `google/gemini-embedding-2` at 1024d via the
-  repo OpenRouter key, plus the Deep preset's reranker arm
-  (`packages/core/src/cloud-credits.ts`) over the embedder's top candidates.
-  The ceiling is a measurement target, never a shipped artifact; OpenRouter
-  spend is reported in the scorecard.
+- **Ceiling (cloud, best-in-category):** `google/gemini-embedding-2` at 1024d
+  via the repo OpenRouter key, plus reranker arms over its top candidates —
+  `qwen/qwen3-reranker-8b`, `mongodb/rerank-3`, `cohere/rerank-5-pro`, and
+  the Deep preset's shipped `cohere/rerank-4-pro` — all via OpenRouter's
+  `/rerank` endpoint. The ceiling is a measurement target, never a shipped
+  artifact; OpenRouter spend is reported in the scorecard.
 
 **Acceptance:** scorecard committed with both arms — nDCG@10 (primary) and
 recall@10, overall and per level (L1–L4) — plus the shipped→ceiling gap that

@@ -1,0 +1,7 @@
+{
+  "calls": 200,
+  "cost_usd": 0.066897,
+  "model": "mongodb/rerank-3",
+  "query_mode": "plain",
+  "failed_topics": 129
+}
