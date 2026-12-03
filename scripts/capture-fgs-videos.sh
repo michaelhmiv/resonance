@@ -94,7 +94,7 @@ dump_ui() {
 find_xy() {
   dump_ui
   python3 - "$1" <<'PY'
-import re, sys
+import html, re, sys
 pat = sys.argv[1].lower()
 try:
     xml = open('/tmp/ui.xml', encoding='utf-8').read()
@@ -104,7 +104,10 @@ for m in re.finditer(r'<node[^>]*>', xml):
     node = m.group(0)
     text = re.search(r'text="([^"]*)"', node)
     desc = re.search(r'content-desc="([^"]*)"', node)
-    hay = ((text.group(1) if text else '') + '|' + (desc.group(1) if desc else '')).lower()
+    # uiautomator dumps are XML: '&' in a label is encoded as '&amp;'
+    # (run 6: 'Save & Verify Key' was on screen and filled, yet the raw
+    # substring search could never match 'save &amp; verify key').
+    hay = html.unescape((text.group(1) if text else '') + '|' + (desc.group(1) if desc else '')).lower()
     if pat in hay:
         b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
         if b:
@@ -333,12 +336,23 @@ if [ -n "$FIELD_XY" ]; then
     tap_xy 113 2338
     sleep 2
   fi
-  if tap_found "Save & Verify Key"; then KEY_DONE=1; fi
+  # Single dumps intermittently miss visible nodes (run 3) — retry the
+  # Save hunt, re-hiding the keyboard if it resurfaced, before failing.
+  for try in 1 2 3 4 5; do
+    if tap_found "Save & Verify Key"; then KEY_DONE=1; break; fi
+    echo "Save button not in dump; retrying (try $try)"
+    if adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+      tap_xy 113 2338
+    fi
+    sleep 3
+  done
 fi
 sleep 8   # verification round-trip fails fast on the dummy key; save stands
 shot b-after-key-save.png
 if [ "$KEY_DONE" != "1" ]; then
   echo "ERROR: could not reach the OpenRouter key field" >&2
+  dump_ui; cp /tmp/ui.xml "$OUT/b-ui-dump-fail.xml" 2>/dev/null || true
+  adb logcat -d -t 300 > fgs-videos/logcat-b-fail.txt 2>/dev/null || true
   exit 1
 fi
 adb shell input keyevent 4   # back to Journal
