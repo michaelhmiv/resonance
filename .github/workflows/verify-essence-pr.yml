@@ -113,10 +113,10 @@ jobs:
               process.exit(1);
             }
           }
-          const visionFallback = await probeZdr('google/gemini-2.5-flash', { max_tokens: 400 }, false);
-          console.log('[data_collection: deny] google/gemini-2.5-flash:', JSON.stringify(visionFallback));
+          const visionFallback = await probeZdr('google/gemini-2.5-flash-lite', { max_tokens: 400 }, false);
+          console.log('[data_collection: deny] google/gemini-2.5-flash-lite:', JSON.stringify(visionFallback));
           if (visionFallback.status !== 200) {
-            console.error('FAIL: google/gemini-2.5-flash failed data_collection: deny check!');
+            console.error('FAIL: google/gemini-2.5-flash-lite failed data_collection: deny check!');
             process.exit(1);
           }
 
@@ -379,7 +379,7 @@ jobs:
               sl = union_slices[qi]
               lines = [f"[{i}] ({'Scripture' if c['source']=='bible' else 'Witness'}: {c['ref'] or c['work_id'].split('__')[0]}) {re.sub(r'\\s+', ' ', c['text'])}" for i, c in enumerate(sl)]
               r = or_post("/chat/completions", {
-                  "model": "google/gemini-2.5-flash", "temperature": 0.0, "max_tokens": 200,
+                  "model": "google/gemini-2.5-flash-lite", "temperature": 0.0, "max_tokens": 200,
                   "response_format": {"type": "json_object"},
                   "messages": [{"role": "system", "content": LIB_SYS}, {"role": "user", "content": f"JOURNAL ENTRY:\n{queries[qi]['journal']}\n\nCANDIDATE PASSAGES:\n" + "\n".join(lines)}],
               })
