@@ -495,6 +495,13 @@ adb shell locksettings set-pin 1234 >/dev/null 2>&1 || true
 adb shell input keyevent 3
 sleep 3
 qs_open
+# Evidence for the shade shot: the session's metadata at this exact
+# moment. Run 47170695105's b-shade/b-lockscreen showed no media
+# controls anywhere and its earlier dump carried
+# "metadata: size=2, description=null" — the player had never been
+# made active for the lock screen (see DiaryMediaCard).
+adb shell dumpsys media_session > "$OUT/dumpsys-media-session-shade.txt" 2>/dev/null || true
+grep -m1 -A1 "metadata:" "$OUT/dumpsys-media-session-shade.txt" || true
 shot b-shade.png
 sleep 8
 shade_close
