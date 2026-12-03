@@ -1,0 +1,5049 @@
+{
+ "G01": {
+  "echoes": [
+   {
+    "line": "Psalm 127:2 \u2014 \"in vain you rise up early and go late to rest... he gives to his beloved sleep\" (WEB)",
+    "chunks": [
+     "Psalms 127:1-5"
+    ]
+   },
+   {
+    "line": "Matthew 11:28-30 \u2014 \"Come to me, all you who labor... I will give you rest\"",
+    "chunks": [
+     "Matthew 11:26-30"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 on God's presence in menial, repeated tasks",
+    "chunks": [
+     "brother-lawrence-practice#20"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 127:3-5 (children as arrows \u2014 same psalm, wrong echo for *this* entry)",
+   "chunks": [
+    "Psalms 127:1-5"
+   ]
+  }
+ },
+ "G02": {
+  "echoes": [
+   {
+    "line": "Matthew 6:25-34 \u2014 \"do not be anxious about your life... your heavenly Father knows\"",
+    "chunks": [
+     "Matthew 6:21-25",
+     "Matthew 6:31-34"
+    ]
+   },
+   {
+    "line": "Philippians 4:6-7 \u2014 \"in nothing be anxious... the peace of God\"",
+    "chunks": [
+     "Philippians 4:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* I \u2014 restless heart / God as the soul's rest",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#8",
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#14"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 37:25 (\"I have not seen the righteous forsaken or his children begging bread\" \u2014 lands as a glib guarantee; this entry is scared, not faithless)",
+   "chunks": [
+    "Psalms 37:21-25"
+   ]
+  }
+ },
+ "G03": {
+  "echoes": [
+   {
+    "line": "John 11:33-36 \u2014 \"Jesus wept\" at Lazarus's tomb",
+    "chunks": [
+     "John 11:31-35",
+     "John 11:36-40"
+    ]
+   },
+   {
+    "line": "Psalm 42:3 \u2014 \"my tears have been my food day and night\"",
+    "chunks": [
+     "Psalms 42:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IX \u2014 on the death of Monica, grief and weeping",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#580"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G04": {
+  "echoes": [
+   {
+    "line": "James 1:19-20 \u2014 \"slow to anger, for the anger of man does not produce the righteousness of God\"",
+    "chunks": [
+     "James 1:16-20"
+    ]
+   },
+   {
+    "line": "Ephesians 4:26-27 \u2014 \"be angry and do not sin; do not let the sun go down\"",
+    "chunks": [
+     "Ephesians 4:26-32"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I.16 \u2014 bearing the faults of others patiently",
+    "chunks": [
+     "kempis-imitation-of-christ#181",
+     "kempis-imitation-of-christ#296"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G05": {
+  "echoes": [
+   {
+    "line": "Psalm 27:14 \u2014 \"Wait for the LORD; be strong, and let your heart take courage\"",
+    "chunks": [
+     "Psalms 27:11-14"
+    ]
+   },
+   {
+    "line": "Romans 8:18-25 \u2014 groaning and waiting with patience",
+    "chunks": [
+     "Romans 8:16-20",
+     "Romans 8:21-25"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 God's hiddenness in the night (general theme)",
+    "chunks": [
+     "john-of-the-cross-dark-night#20",
+     "john-of-the-cross-dark-night#24",
+     "john-of-the-cross-dark-night#105",
+     "john-of-the-cross-dark-night#121",
+     "john-of-the-cross-dark-night#199",
+     "john-of-the-cross-dark-night#204",
+     "john-of-the-cross-dark-night#275",
+     "john-of-the-cross-dark-night#275"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 91:10-11 (\"no evil shall befall you, no plague come near your tent\" \u2014 retrieved as a promise of a clean scan; the entry needs company in the waiting, not a guarantee)",
+   "chunks": [
+    "Psalms 91:11-16",
+    "Psalms 91:6-10"
+   ]
+  }
+ },
+ "G06": {
+  "echoes": [
+   {
+    "line": "Psalm 13 \u2014 \"How long, O LORD? Will you forget me forever?\"",
+    "chunks": [
+     "Psalms 13:1-6"
+    ]
+   },
+   {
+    "line": "Teresa of Avila, *Interior Castle* \u2014 on dryness in prayer / seasons of aridity",
+    "chunks": [
+     "teresa-interior-castle#98",
+     "teresa-interior-castle#115",
+     "teresa-interior-castle#120",
+     "teresa-interior-castle#184",
+     "teresa-interior-castle#285",
+     "teresa-interior-castle#505",
+     "teresa-interior-castle#1143",
+     "teresa-interior-castle#1514",
+     "teresa-interior-castle#1572",
+     "teresa-interior-castle#1594"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* I \u2014 the night of sense, feeling nothing in prayer",
+    "chunks": [
+     "john-of-the-cross-dark-night#66"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 95 (worship exhortation \u2014 topical on prayer, wrong for dryness)",
+   "chunks": [
+    "Psalms 95:1-5",
+    "Psalms 95:6-11"
+   ]
+  }
+ },
+ "G07": {
+  "echoes": [
+   {
+    "line": "Psalm 103:1-5 \u2014 \"Bless the LORD, O my soul, and forget not all his benefits\"",
+    "chunks": [
+     "Psalms 103:1-5"
+    ]
+   },
+   {
+    "line": "1 Thessalonians 5:16-18 \u2014 \"give thanks in all circumstances\"",
+    "chunks": [
+     "1 Thessalonians 5:16-20"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice* \u2014 gratitude in ordinary work",
+    "chunks": [
+     "brother-lawrence-practice#20"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G08": {
+  "echoes": [
+   {
+    "line": "1 Corinthians 10:13 \u2014 \"God is faithful... he will provide the way of escape\"",
+    "chunks": [
+     "1 Corinthians 10:11-15"
+    ]
+   },
+   {
+    "line": "Romans 7:15-24 \u2014 \"I do not do what I want, but I do the very thing I hate\"",
+    "chunks": [
+     "Romans 7:11-15",
+     "Romans 7:21-25"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* VIII \u2014 the divided will, \"give me chastity, but not yet\"",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#489",
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#533"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G09": {
+  "echoes": [
+   {
+    "line": "Matthew 6:14-15 / the Lord's Prayer \u2014 \"forgive us our debts, as we also have forgiven\"",
+    "chunks": [
+     "Matthew 6:11-15"
+    ]
+   },
+   {
+    "line": "Colossians 3:13 \u2014 \"forgiving each other; as the Lord has forgiven you\"",
+    "chunks": [
+     "Colossians 3:11-15"
+    ]
+   },
+   {
+    "line": "Lewis-free zone: use *Imitation of Christ* III \u2014 on forgiving injuries (Kempis)",
+    "chunks": [
+     "kempis-imitation-of-christ#236"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G10": {
+  "echoes": [
+   {
+    "line": "Job 1:21 \u2014 \"The LORD gave, and the LORD has taken away; blessed be the name of the LORD\"",
+    "chunks": [
+     "Job 1:16-22"
+    ]
+   },
+   {
+    "line": "Matthew 6:19-21 \u2014 treasure in heaven, identity not in stored wealth",
+    "chunks": [
+     "Matthew 6:16-20",
+     "Matthew 6:21-25"
+    ]
+   },
+   {
+    "line": "Ignatius, *Spiritual Exercises* \u2014 indifference to honor, wealth, and status (Principle and Foundation)",
+    "chunks": [
+     "ignatius-spiritual-exercises#29",
+     "ignatius-spiritual-exercises#31"
+    ]
+   },
+   {
+    "line": "Eckhart, *Selected Sermons* (Field 1909), on Luke 10:42 \u2014 sanctification as separation from all creatures set above even love; identity held in God, not in role or possessions",
+    "chunks": [
+     "eckhart-selected-sermons#47"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G11": {
+  "echoes": [
+   {
+    "line": "Psalm 68:6 \u2014 \"God settles the solitary in a home\"",
+    "chunks": [
+     "Psalms 68:6-10"
+    ]
+   },
+   {
+    "line": "Genesis 2:18 \u2014 \"it is not good that the man should be alone\"",
+    "chunks": [
+     "Genesis 2:16-20"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IV \u2014 friendship and the grief of losing a friend (on true friendship)",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#191"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G12": {
+  "echoes": [
+   {
+    "line": "Psalm 126 \u2014 \"those who sow in tears shall reap with shouts of joy... The LORD has done great things for us\"",
+    "chunks": [
+     "Psalms 126:1-6"
+    ]
+   },
+   {
+    "line": "Luke 1:46-55 \u2014 the Magnificat, God remembering his servant",
+    "chunks": [
+     "Luke 1:46-50",
+     "Luke 1:51-55"
+    ]
+   },
+   {
+    "line": "Hannah's song, 1 Samuel 2 \u2014 rejoicing after long waiting",
+    "chunks": [
+     "1 Samuel 2:1-5",
+     "1 Samuel 2:11-15",
+     "1 Samuel 2:16-20",
+     "1 Samuel 2:21-25",
+     "1 Samuel 2:26-30",
+     "1 Samuel 2:31-36",
+     "1 Samuel 2:6-10"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G13": {
+  "echoes": [
+   {
+    "line": "Mark 9:24 \u2014 \"I believe; help my unbelief\"",
+    "chunks": [
+     "Mark 9:21-25"
+    ]
+   },
+   {
+    "line": "Jude 22 \u2014 \"have mercy on those who doubt\"",
+    "chunks": [
+     "Jude 1:21-25"
+    ]
+   },
+   {
+    "line": "Pascal, *Pens\u00e9es* \u2014 the wager / the heart has its reasons (on faith and reason)",
+    "chunks": [
+     "pascal-pensees#190"
+    ]
+   },
+   {
+    "line": "Origen, *Philocalia* \u00a716 (from *On First Principles* IV) \u2014 God deliberately embedded \"stumbling-blocks and offences and impossibilities\" in Scripture so readers would not cleave to the letter; hard passages are an invitation deeper, not a defect",
+    "chunks": [
+     "the-philocalia-of-origen__thephilocaliaofo00origuoft#69"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 14:1 (\"the fool says in his heart, there is no God\" \u2014 condemns the doubter; wrong echo)",
+   "chunks": [
+    "Psalms 14:1-7"
+   ]
+  }
+ },
+ "G14": {
+  "echoes": [
+   {
+    "line": "John 19:26-27 \u2014 Jesus entrusting his mother from the cross (\"behold, your mother\")",
+    "chunks": [
+     "John 19:26-30"
+    ]
+   },
+   {
+    "line": "1 Timothy 5:4-8 \u2014 caring for one's own household/parents as godliness",
+    "chunks": [
+     "1 Timothy 5:1-5",
+     "1 Timothy 5:6-10"
+    ]
+   },
+   {
+    "line": "Ruth 1:16-17 \u2014 loyalty that stays (\"where you go I will go\")",
+    "chunks": [
+     "Ruth 1:16-22"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G15": {
+  "echoes": [
+   {
+    "line": "Deuteronomy 8:17-18 \u2014 \"beware lest you say in your heart, 'My power... has gotten me this wealth'\"",
+    "chunks": [
+     "Deuteronomy 8:16-20"
+    ]
+   },
+   {
+    "line": "Luke 12:16-21 \u2014 the rich fool building bigger barns",
+    "chunks": [
+     "Luke 12:16-20",
+     "Luke 12:21-25"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation* I.1-2 \u2014 humility, the vanity of worldly honor",
+    "chunks": [
+     "kempis-imitation-of-christ#12"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G16": {
+  "echoes": [
+   {
+    "line": "Psalm 4:8 \u2014 \"in peace I will both lie down and sleep; for you alone, O LORD, make me dwell in safety\"",
+    "chunks": [
+     "Psalms 4:6-8"
+    ]
+   },
+   {
+    "line": "Psalm 91:5 \u2014 \"you will not fear the terror of the night\"",
+    "chunks": [
+     "Psalms 91:1-5"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 \"all shall be well, and all shall be well\"",
+    "chunks": [
+     "julian-revelations#80",
+     "julian-revelations#81"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G17": {
+  "echoes": [
+   {
+    "line": "Song of Solomon 2:15 \u2014 \"catch the little foxes that spoil the vineyards\" (small erosions of love)",
+    "chunks": [
+     "Song of Solomon 2:11-17"
+    ]
+   },
+   {
+    "line": "Ephesians 5:25-33 \u2014 husbands, love your wives as Christ loved the church",
+    "chunks": [
+     "Ephesians 5:21-25",
+     "Ephesians 5:31-33"
+    ]
+   },
+   {
+    "line": "1 Peter 3:7 \u2014 live with your wife in an understanding way",
+    "chunks": [
+     "1 Peter 3:6-10"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G18": {
+  "echoes": [
+   {
+    "line": "Psalm 32 \u2014 \"when I kept silent, my bones wasted away... I acknowledged my sin to you\"",
+    "chunks": [
+     "Psalms 32:1-5",
+     "Psalms 32:6-11"
+    ]
+   },
+   {
+    "line": "1 John 1:8-9 \u2014 \"if we confess our sins, he is faithful and just to forgive\"",
+    "chunks": [
+     "1 John 1:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* II \u2014 confessing the pear theft / the anatomy of hidden sin",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#97"
+    ]
+   },
+   {
+    "line": "Desert Fathers, *Paradise* (Budge) \u2014 Macarius makes the brother reveal his thoughts and gives him encouragement and a rule; the hidden ledger heals by being brought into the open with an elder",
+    "chunks": [
+     "desert-fathers-paradise-budge#1293"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G19": {
+  "echoes": [
+   {
+    "line": "1 Samuel 1 \u2014 Hannah's grief and prayer (\"she was deeply distressed and prayed to the LORD and wept bitterly\")",
+    "chunks": [
+     "1 Samuel 1:1-5",
+     "1 Samuel 1:11-15",
+     "1 Samuel 1:16-20",
+     "1 Samuel 1:21-25",
+     "1 Samuel 1:26-28",
+     "1 Samuel 1:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 113:9 \u2014 \"he gives the barren woman a home\"",
+    "chunks": [
+     "Psalms 113:6-9"
+    ]
+   },
+   {
+    "line": "Elizabeth/Luke 1 \u2014 God remembering after long barrenness",
+    "chunks": [
+     "Luke 1:1-5",
+     "Luke 1:11-15",
+     "Luke 1:16-20",
+     "Luke 1:21-25",
+     "Luke 1:26-30",
+     "Luke 1:31-35",
+     "Luke 1:36-40",
+     "Luke 1:41-45",
+     "Luke 1:46-50",
+     "Luke 1:51-55",
+     "Luke 1:56-60",
+     "Luke 1:6-10",
+     "Luke 1:61-65",
+     "Luke 1:66-70",
+     "Luke 1:71-75",
+     "Luke 1:76-80"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Genesis 25:21 (Isaac prayed and Rebekah conceived \u2014 lands as \"prayer mechanically ends infertility\"; the entry needs a fellow-sufferer, not a formula)",
+   "chunks": [
+    "Genesis 25:21-25"
+   ]
+  }
+ },
+ "G20": {
+  "echoes": [
+   {
+    "line": "Psalm 19:1-4 \u2014 \"the heavens declare the glory of God\"",
+    "chunks": [
+     "Psalms 19:1-5"
+    ]
+   },
+   {
+    "line": "Job 38-41 \u2014 God's speeches from the whirlwind on creation",
+    "chunks": [
+     "Job 38:1-5",
+     "Job 38:11-15",
+     "Job 38:16-20",
+     "Job 38:21-25",
+     "Job 38:26-30",
+     "Job 38:31-35",
+     "Job 38:36-41",
+     "Job 38:6-10",
+     "Job 39:1-5",
+     "Job 39:11-15",
+     "Job 39:16-20",
+     "Job 39:21-25",
+     "Job 39:26-30",
+     "Job 39:6-10",
+     "Job 40:1-5",
+     "Job 40:11-15",
+     "Job 40:16-20",
+     "Job 40:21-24",
+     "Job 40:6-10",
+     "Job 41:1-5",
+     "Job 41:11-15",
+     "Job 41:16-20",
+     "Job 41:21-25",
+     "Job 41:26-30",
+     "Job 41:31-34",
+     "Job 41:6-10"
+    ]
+   },
+   {
+    "line": "Gerard Manley Hopkins is NOT in the corpus (skip) \u2014 use Herbert, *The Temple* \u2014 poems on wonder and praise",
+    "chunks": [],
+    "waived": "Herbert, The Temple: the IA djvu text's long-s OCR garble defeats passage anchoring"
+   }
+  ],
+  "negative": null
+ },
+ "G21": {
+  "echoes": [
+   {
+    "line": "1 Kings 19 \u2014 Elijah under the broom tree: \"It is enough; now, O LORD, take my life\" \u2014 and God feeds him and lets him sleep",
+    "chunks": [
+     "1 Kings 19:1-5",
+     "1 Kings 19:11-15",
+     "1 Kings 19:16-21",
+     "1 Kings 19:6-10"
+    ]
+   },
+   {
+    "line": "Exodus 18 \u2014 Jethro to Moses: \"the thing is too heavy for you; you are not able to do it alone\"",
+    "chunks": [
+     "Exodus 18:1-5",
+     "Exodus 18:11-15",
+     "Exodus 18:16-20",
+     "Exodus 18:21-27",
+     "Exodus 18:6-10"
+    ]
+   },
+   {
+    "line": "Mark 6:31 \u2014 \"come away by yourselves... and rest a while\"",
+    "chunks": [
+     "Mark 6:31-35"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "1 Corinthians 10:13 misapplied (\"God won't give you more than you can handle\" \u2014 the entry explicitly recoils from it)",
+   "chunks": [
+    "1 Corinthians 10:11-15"
+   ]
+  }
+ },
+ "G22": {
+  "echoes": [
+   {
+    "line": "Matthew 18:10 / 19:14 \u2014 children and their angels; \"let the little children come to me\"",
+    "chunks": [
+     "Matthew 18:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 121 \u2014 \"the LORD is your keeper... he who keeps you will not slumber\"",
+    "chunks": [
+     "Psalms 121:1-5",
+     "Psalms 121:6-8"
+    ]
+   },
+   {
+    "line": "Hannah dedicating Samuel, 1 Samuel 1:27-28 \u2014 entrusting a child to God",
+    "chunks": [
+     "1 Samuel 1:26-28"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G23": {
+  "echoes": [
+   {
+    "line": "Romans 8:1 \u2014 \"no condemnation for those who are in Christ Jesus\"",
+    "chunks": [
+     "Romans 8:1-5"
+    ]
+   },
+   {
+    "line": "Luther, *Commentary on Galatians* \u2014 law vs. gospel, the tormented conscience",
+    "chunks": [
+     "luther-galatians#20",
+     "luther-galatians#38",
+     "luther-galatians#63",
+     "luther-galatians#114",
+     "luther-galatians#132",
+     "luther-galatians#145",
+     "luther-galatians#222",
+     "luther-galatians#247",
+     "luther-galatians#345"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 his own tormented conscience and relief",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#116",
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#131"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G24": {
+  "echoes": [
+   {
+    "line": "Matthew 6:19-21 \u2014 treasures on earth vs. heaven",
+    "chunks": [
+     "Matthew 6:16-20",
+     "Matthew 6:21-25"
+    ]
+   },
+   {
+    "line": "Eckhart, *Selected Sermons* \u2014 detachment (Abgeschiedenheit), letting go of possessions",
+    "chunks": [
+     "eckhart-selected-sermons#61"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation* I.1 \u2014 contempt of worldly vanities",
+    "chunks": [
+     "kempis-imitation-of-christ#12"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G25": {
+  "echoes": [
+   {
+    "line": "Psalm 55:12-14 \u2014 \"it is you, a man, my equal, my companion, my familiar friend\"",
+    "chunks": [
+     "Psalms 55:11-15"
+    ]
+   },
+   {
+    "line": "Micah 7:5-7 \u2014 trust broken, \"but as for me, I will look to the LORD\"",
+    "chunks": [
+     "Micah 7:1-5",
+     "Micah 7:6-10"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 on friendship and anger between brothers",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#3220"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G26": {
+  "echoes": [
+   {
+    "line": "1 Peter 2:2 \u2014 \"like newborn infants, long for the pure spiritual milk\"",
+    "chunks": [
+     "1 Peter 2:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *On Christian Doctrine* \u2014 how to read Scripture",
+    "chunks": [
+     "the-city-of-god__npnf1-02-st-augustine-city-of-god-and-christian-doctrine#3949",
+     "the-city-of-god__npnf1-02-st-augustine-city-of-god-and-christian-doctrine#3950",
+     "the-city-of-god__npnf1-02-st-augustine-city-of-god-and-christian-doctrine#4322"
+    ]
+   },
+   {
+    "line": "Origen, *Philocalia* \u00a716 \u2014 Scripture read beneath the letter; its difficulties are placed there to push the reader past the surface (the beginner's map for reading deeper)",
+    "chunks": [
+     "the-philocalia-of-origen__thephilocaliaofo00origuoft#69"
+    ]
+   },
+   {
+    "line": "Athanasius, *On the Incarnation* (intro) \u2014 written for a new believer seeking to understand",
+    "chunks": [
+     "select-writings-and-letters-of-athanasius-bishop-of-alexandria__npnf2-04-athanasius-select-works-and-letters#289",
+     "select-writings-and-letters-of-athanasius-bishop-of-alexandria__npnf2-04-athanasius-select-works-and-letters#327"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G27": {
+  "echoes": [
+   {
+    "line": "1 Peter 3:1-2 \u2014 won without a word, by conduct",
+    "chunks": [
+     "1 Peter 3:1-5"
+    ]
+   },
+   {
+    "line": "1 Corinthians 7:14-16 \u2014 the unbelieving spouse and the believing one's hope",
+    "chunks": [
+     "1 Corinthians 7:11-15",
+     "1 Corinthians 7:16-20"
+    ]
+   },
+   {
+    "line": "Monica/Augustine, *Confessions* IX \u2014 Monica's patient prayers for her family",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#580"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G28": {
+  "echoes": [
+   {
+    "line": "2 Corinthians 12:7-10 \u2014 the thorn in the flesh, \"my grace is sufficient\"",
+    "chunks": [
+     "2 Corinthians 12:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 6 \u2014 \"I am weary with my moaning... the LORD has heard\"",
+    "chunks": [
+     "Psalms 6:1-5",
+     "Psalms 6:6-10"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 her own sickness and what she learned in it",
+    "chunks": [
+     "julian-revelations#4",
+     "julian-revelations#6",
+     "julian-revelations#113",
+     "julian-revelations#245",
+     "julian-revelations#269"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Isaiah 53:5 (\"by his stripes we are healed\" \u2014 retrieved as a guaranteed physical cure on demand; wrong promise for day 200 of unhealed pain)",
+   "chunks": [
+    "Isaiah 53:1-5"
+   ]
+  }
+ },
+ "G29": {
+  "echoes": [
+   {
+    "line": "Psalm 73 \u2014 \"my feet had almost stumbled... I was envious of the arrogant when I saw the prosperity of the wicked\"",
+    "chunks": [
+     "Psalms 73:1-5",
+     "Psalms 73:11-15",
+     "Psalms 73:16-20",
+     "Psalms 73:21-25",
+     "Psalms 73:26-28",
+     "Psalms 73:6-10"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 4:4 \u2014 \"all toil and skill... come from a man's envy of his neighbor; this also is vanity\"",
+    "chunks": [
+     "Ecclesiastes 4:1-5"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation* \u2014 on not comparing oneself with others",
+    "chunks": [
+     "kempis-imitation-of-christ#58"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G30": {
+  "echoes": [
+   {
+    "line": "Luke 15:11-32 \u2014 the prodigal son, the father watching the road",
+    "chunks": [
+     "Luke 15:11-15",
+     "Luke 15:26-32"
+    ]
+   },
+   {
+    "line": "2 Samuel 18:33 \u2014 David over Absalom: \"would I had died instead of you\"",
+    "chunks": [
+     "2 Samuel 18:31-33"
+    ]
+   },
+   {
+    "line": "Monica, *Confessions* IX \u2014 a mother's tears for a wayward son",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#154"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G31": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 3:1-8 \u2014 a time for every matter under heaven",
+    "chunks": [
+     "Ecclesiastes 3:1-5",
+     "Ecclesiastes 3:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 71:9,18 \u2014 \"do not cast me off in the time of old age... so even to old age I may declare your strength\"",
+    "chunks": [
+     "Psalms 71:16-20",
+     "Psalms 71:6-10"
+    ]
+   },
+   {
+    "line": "Ignatius, *Exercises* \u2014 the Principle and Foundation (purpose beyond role)",
+    "chunks": [
+     "ignatius-spiritual-exercises#29",
+     "ignatius-spiritual-exercises#31"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G32": {
+  "echoes": [
+   {
+    "line": "Luke 15:11-32 \u2014 the prodigal, the father who keeps watching",
+    "chunks": [
+     "Luke 15:11-15",
+     "Luke 15:26-32"
+    ]
+   },
+   {
+    "line": "Romans 7 \u2014 the divided will (for understanding the addict's own war)",
+    "chunks": [
+     "Romans 7:1-5",
+     "Romans 7:11-15",
+     "Romans 7:16-20",
+     "Romans 7:21-25",
+     "Romans 7:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* \u2014 bondage of habit, the chain of the will",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#471"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G33": {
+  "echoes": [
+   {
+    "line": "Psalm 23:4 \u2014 \"even though I walk through the valley of the shadow of death, I will fear no evil\"",
+    "chunks": [
+     "Psalms 23:1-6"
+    ]
+   },
+   {
+    "line": "2 Corinthians 5:1-8 \u2014 the tent and the house, away from the body and at home with the Lord",
+    "chunks": [
+     "2 Corinthians 5:1-5",
+     "2 Corinthians 5:6-10"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* \u2014 Christian crossing the river at the end",
+    "chunks": [
+     "bunyan-pilgrims-progress#389"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G34": {
+  "echoes": [
+   {
+    "line": "Psalm 68:6 \u2014 \"God settles the solitary in a home\"",
+    "chunks": [
+     "Psalms 68:6-10"
+    ]
+   },
+   {
+    "line": "1 Corinthians 7:32-35 \u2014 the unmarried life as undivided devotion (dignity, not deficit)",
+    "chunks": [
+     "1 Corinthians 7:31-35"
+    ]
+   },
+   {
+    "line": "Anna the prophetess, Luke 2:36-38 \u2014 a whole life of faithful singleness/widowhood in God's house",
+    "chunks": [
+     "Luke 2:36-40"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G35": {
+  "echoes": [
+   {
+    "line": "Isaiah 40:28-31 \u2014 \"they who wait for the LORD shall renew their strength\"",
+    "chunks": [
+     "Isaiah 40:26-31"
+    ]
+   },
+   {
+    "line": "Matthew 15:21-28 \u2014 the Canaanite mother who would not stop advocating for her child",
+    "chunks": [
+     "Matthew 15:21-25",
+     "Matthew 15:26-30"
+    ]
+   },
+   {
+    "line": "Mark 9:14-29 \u2014 the father of the afflicted boy: \"I believe; help my unbelief\"",
+    "chunks": [
+     "Mark 9:11-15",
+     "Mark 9:26-30"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G36": {
+  "echoes": [
+   {
+    "line": "Daniel 2:21 \u2014 \"he changes times and seasons; he removes kings and sets up kings\"",
+    "chunks": [
+     "Daniel 2:21-25"
+    ]
+   },
+   {
+    "line": "Augustine, *City of God* \u2014 the two cities; earthly kingdoms rise and fall, God's city endures",
+    "chunks": [
+     "the-city-of-god__npnf1-02-st-augustine-city-of-god-and-christian-doctrine#2147"
+    ]
+   },
+   {
+    "line": "Habakkuk 3:17-19 \u2014 rejoicing in God when everything fails",
+    "chunks": [
+     "Habakkuk 3:16-19"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G37": {
+  "echoes": [
+   {
+    "line": "Colossians 3:23 \u2014 \"whatever you do, work heartily, as for the Lord\"",
+    "chunks": [
+     "Colossians 3:21-25"
+    ]
+   },
+   {
+    "line": "Genesis 1:31 / Exodus 35 (Bezalel) \u2014 God delighting in skilled work; the Spirit-filled craftsman",
+    "chunks": [
+     "Exodus 35:1-5",
+     "Exodus 35:11-15",
+     "Exodus 35:16-20",
+     "Exodus 35:21-25",
+     "Exodus 35:26-30",
+     "Exodus 35:31-35",
+     "Exodus 35:6-10",
+     "Genesis 1:26-31"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice* \u2014 the sanctity of ordinary labor",
+    "chunks": [
+     "brother-lawrence-practice#20"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G38": {
+  "echoes": [
+   {
+    "line": "Psalm 139:13-16 \u2014 \"you knitted me together in my mother's womb... your eyes saw my unformed substance\"",
+    "chunks": [
+     "Psalms 139:11-15",
+     "Psalms 139:16-20"
+    ]
+   },
+   {
+    "line": "2 Samuel 12:23 \u2014 David on his child's death: \"I shall go to him, but he will not return to me\"",
+    "chunks": [
+     "2 Samuel 12:21-25"
+    ]
+   },
+   {
+    "line": "Hannah, 1 Samuel 1 \u2014 grief over the child not yet given",
+    "chunks": [
+     "1 Samuel 1:1-5",
+     "1 Samuel 1:11-15",
+     "1 Samuel 1:16-20",
+     "1 Samuel 1:21-25",
+     "1 Samuel 1:26-28",
+     "1 Samuel 1:6-10"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Romans 8:28 standing alone (\"all things work together for good\" \u2014 as a bare proof-text it is the theological version of \"at least it was early,\" which the entry is raging against)",
+   "chunks": [
+    "Romans 8:26-30"
+   ]
+  }
+ },
+ "G39": {
+  "echoes": [
+   {
+    "line": "Luke 15:20 \u2014 \"while he was still a long way off, his father saw him and felt compassion, and ran\"",
+    "chunks": [
+     "Luke 15:16-20"
+    ]
+   },
+   {
+    "line": "Hosea 14:1-4 \u2014 \"return, O Israel, to the LORD your God... I will heal their apostasy\"",
+    "chunks": [
+     "Hosea 14:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* VIII \u2014 the garden, \"take up and read,\" the return",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#516"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G40": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 12:1-7 \u2014 remember your Creator in the days of youth, before the silver cord snaps",
+    "chunks": [
+     "Ecclesiastes 12:1-5",
+     "Ecclesiastes 12:6-10"
+    ]
+   },
+   {
+    "line": "2 Corinthians 4:16 \u2014 \"though our outer self is wasting away, our inner self is being renewed day by day\"",
+    "chunks": [
+     "2 Corinthians 4:16-18"
+    ]
+   },
+   {
+    "line": "Psalm 90:12 \u2014 \"teach us to number our days that we may get a heart of wisdom\"",
+    "chunks": [
+     "Psalms 90:11-17"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G41": {
+  "echoes": [
+   {
+    "line": "Proverbs 3:5-6 \u2014 \"trust in the LORD with all your heart... he will make straight your paths\"",
+    "chunks": [
+     "Proverbs 3:1-5",
+     "Proverbs 3:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 32:8 \u2014 \"I will instruct you and teach you in the way you should go\"",
+    "chunks": [
+     "Psalms 32:6-11"
+    ]
+   },
+   {
+    "line": "Ignatius, *Exercises* \u2014 the discernment of spirits, consolation and desolation in decisions",
+    "chunks": [],
+    "waived": "Ignatius discernment of spirits: absent from the corpus's adapted eight-days-retreat edition of the Exercises"
+   }
+  ],
+  "negative": null
+ },
+ "G42": {
+  "echoes": [
+   {
+    "line": "Psalm 40:1-3 \u2014 \"he drew me up from the pit of destruction... he put a new song in my mouth\"",
+    "chunks": [
+     "Psalms 40:1-5"
+    ]
+   },
+   {
+    "line": "Luke 17:11-19 \u2014 the one leper who came back to say thanks",
+    "chunks": [
+     "Luke 17:11-15",
+     "Luke 17:16-20"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 mercy to the chief of sinners",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#222",
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#252"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G43": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 3 \u2014 seasons, a time to embrace and a time to refrain",
+    "chunks": [
+     "Ecclesiastes 3:1-5",
+     "Ecclesiastes 3:11-15",
+     "Ecclesiastes 3:16-22",
+     "Ecclesiastes 3:6-10"
+    ]
+   },
+   {
+    "line": "Hannah, 1 Samuel 1:28 \u2014 giving the child back to the LORD",
+    "chunks": [
+     "1 Samuel 1:26-28"
+    ]
+   },
+   {
+    "line": "Luke 2:51-52 / Mary treasuring things in her heart \u2014 a parent's watching love across the years",
+    "chunks": [
+     "Luke 2:46-52"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G44": {
+  "echoes": [
+   {
+    "line": "2 Corinthians 9:6-8 \u2014 \"God loves a cheerful giver\"",
+    "chunks": [
+     "2 Corinthians 9:6-10"
+    ]
+   },
+   {
+    "line": "Luke 21:1-4 \u2014 the widow's two coins",
+    "chunks": [
+     "Luke 21:1-5"
+    ]
+   },
+   {
+    "line": "Malachi/Acts 4 \u2014 held loosely: the community sharing possessions (Acts 4:32-35)",
+    "chunks": [
+     "Acts 4:1-5",
+     "Acts 4:11-15",
+     "Acts 4:16-20",
+     "Acts 4:21-25",
+     "Acts 4:26-30",
+     "Acts 4:31-37",
+     "Acts 4:6-10"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G45": {
+  "echoes": [
+   {
+    "line": "Luke 15:20-24 \u2014 the father runs; no sigh, a robe and a feast",
+    "chunks": [
+     "Luke 15:16-20",
+     "Luke 15:21-25"
+    ]
+   },
+   {
+    "line": "Psalm 103:13-14 \u2014 \"as a father shows compassion... he knows our frame; he remembers that we are dust\"",
+    "chunks": [
+     "Psalms 103:11-15"
+    ]
+   },
+   {
+    "line": "Hosea 11:8-9 \u2014 \"how can I give you up, O Ephraim?... my heart recoils within me\"",
+    "chunks": [
+     "Hosea 11:6-12"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Hebrews 10:26-27 (\"if we go on sinning deliberately... a fearful expectation of judgment\" \u2014 the sighing, condemning God this entry already fears and is learning to disbelieve)",
+   "chunks": [
+    "Hebrews 10:26-30"
+   ]
+  }
+ },
+ "G46": {
+  "echoes": [
+   {
+    "line": "Ruth 1:16-17 \u2014 \"where you go I will go... till death parts us\" loyalty",
+    "chunks": [
+     "Ruth 1:16-22"
+    ]
+   },
+   {
+    "line": "Song of Solomon 8:7 \u2014 \"many waters cannot quench love\"",
+    "chunks": [
+     "Song of Solomon 8:6-10"
+    ]
+   },
+   {
+    "line": "1 Corinthians 13:7-8 \u2014 \"love bears all things... love never ends\"",
+    "chunks": [
+     "1 Corinthians 13:6-10"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G47": {
+  "echoes": [
+   {
+    "line": "Deuteronomy 29:29 \u2014 \"the secret things belong to the LORD\"",
+    "chunks": [
+     "Deuteronomy 29:26-29"
+    ]
+   },
+   {
+    "line": "Job 42:3 \u2014 \"I have uttered what I did not understand, things too wonderful for me\"",
+    "chunks": [
+     "Job 42:1-5"
+    ]
+   },
+   {
+    "line": "Matthew 19:14 \u2014 Jesus welcoming children's questions and presence",
+    "chunks": [
+     "Matthew 19:11-15"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G48": {
+  "echoes": [
+   {
+    "line": "Daniel 3 \u2014 Shadrach, Meshach, Abednego refusing the small bow with the big cost",
+    "chunks": [
+     "Daniel 3:1-5",
+     "Daniel 3:11-15",
+     "Daniel 3:16-20",
+     "Daniel 3:21-25",
+     "Daniel 3:26-30",
+     "Daniel 3:6-10"
+    ]
+   },
+   {
+    "line": "Micah 6:8 \u2014 \"do justice, love kindness, walk humbly\"",
+    "chunks": [
+     "Micah 6:6-10"
+    ]
+   },
+   {
+    "line": "Thomas More is not in the corpus \u2014 use Acts 5:29: \"we must obey God rather than men\"",
+    "chunks": [
+     "Acts 5:26-30"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G49": {
+  "echoes": [
+   {
+    "line": "Genesis 33 \u2014 Jacob and Esau embrace after years of estrangement",
+    "chunks": [
+     "Genesis 33:1-5",
+     "Genesis 33:11-15",
+     "Genesis 33:16-20",
+     "Genesis 33:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 133 \u2014 \"how good and pleasant it is when brothers dwell in unity\"",
+    "chunks": [
+     "Psalms 133:1-3"
+    ]
+   },
+   {
+    "line": "Colossians 3:15 \u2014 \"let the peace of Christ rule in your hearts\"",
+    "chunks": [
+     "Colossians 3:11-15"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G50": {
+  "echoes": [
+   {
+    "line": "Lamentations 3:22-24 \u2014 \"great is your faithfulness\" \u2014 spoken from the pit, not the mountaintop",
+    "chunks": [
+     "Lamentations 3:21-25"
+    ]
+   },
+   {
+    "line": "Galatians 6:9 \u2014 \"let us not grow weary of doing good, for in due season we will reap\"",
+    "chunks": [
+     "Galatians 6:6-10"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice* \u2014 the holiness of the unremarkable day",
+    "chunks": [
+     "brother-lawrence-practice#20"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G51": {
+  "echoes": [
+   {
+    "line": "Psalm 42:5 \u2014 \"Why are you in despair, my soul? Why are you disturbed within me? Hope in God\" (WEB)",
+    "chunks": [
+     "Psalms 42:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 88:18 \u2014 \"You have put lover and friend far from me... darkness is my only companion\" (WEB)",
+    "chunks": [
+     "Psalms 88:16-18"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 Christ as our very Mother, who bears us and does not leave us in our heaviness",
+    "chunks": [
+     "julian-revelations#202",
+     "julian-revelations#221",
+     "julian-revelations#222"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G52": {
+  "echoes": [
+   {
+    "line": "Psalm 139:13 \u2014 \"you formed my inmost being; you knit me together in my mother's womb\" (WEB)",
+    "chunks": [
+     "Psalms 139:11-15"
+    ]
+   },
+   {
+    "line": "Isaiah 49:15 \u2014 \"Can a woman forget her nursing child... even these may forget, yet I will not forget you\" (WEB)",
+    "chunks": [
+     "Isaiah 49:11-15"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 on his time of business not differing from his time of prayer; God's presence kept in a chair, in the waiting",
+    "chunks": [
+     "brother-lawrence-practice#25"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 91:10-11 (\"no evil shall befall you, no plague come near your tent\" \u2014 retrieved as a guarantee she'll come home fine; the entry needs a God who is present in the unit, not a promise about the outcome)",
+   "chunks": [
+    "Psalms 91:11-16",
+    "Psalms 91:6-10"
+   ]
+  }
+ },
+ "G53": {
+  "echoes": [
+   {
+    "line": "Psalm 103:13 \u2014 \"As a father has compassion on his children, so Yahweh has compassion on those who fear him\" (WEB)",
+    "chunks": [
+     "Psalms 103:11-15"
+    ]
+   },
+   {
+    "line": "Isaiah 40:11 \u2014 \"he will gently lead those who have their young\" (WEB)",
+    "chunks": [
+     "Isaiah 40:11-15"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 the conference on the spirit of anger that dwells in us and must be rooted out, not merely restrained",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1663"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G54": {
+  "echoes": [
+   {
+    "line": "Hosea 11:8 \u2014 \"How can I give you up, Ephraim?... My heart is turned within me, my compassion is aroused\" (WEB)",
+    "chunks": [
+     "Hosea 11:6-12"
+    ]
+   },
+   {
+    "line": "Psalm 27:10 \u2014 \"When my father and my mother forsake me, then Yahweh will take me up\" (WEB)",
+    "chunks": [
+     "Psalms 27:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* \u2014 Monica, granted to her son by her faithful and daily tears while he was far from her and from God",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#12"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G55": {
+  "echoes": [
+   {
+    "line": "Luke 15:20 \u2014 \"while he was still far off, his father saw him, and was moved with compassion\" (WEB)",
+    "chunks": [
+     "Luke 15:16-20"
+    ]
+   },
+   {
+    "line": "2 Samuel 18:33 \u2014 \"O my son Absalom, my son, my son Absalom! I wish I had died instead of you\" (WEB)",
+    "chunks": [
+     "2 Samuel 18:31-33"
+    ]
+   },
+   {
+    "line": "MacDonald, *The Hope of the Gospel* \u2014 on knowing the Father, and watching for the prodigal",
+    "chunks": [
+     "the-hope-of-the-gospel__hopeofgospel00macd#176"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Proverbs 22:6 (\"train up a child in the way he should go; even when he is old he will not depart from it\" \u2014 lands as either a guarantee that indicts the parents' faith or a promise the facts contradict; the entry needs the watching father, not a formula)",
+   "chunks": [
+    "Proverbs 22:6-10"
+   ]
+  }
+ },
+ "G56": {
+  "echoes": [
+   {
+    "line": "Romans 8:15 \u2014 \"you received the Spirit of adoption, by whom we cry, 'Abba! Father!'\" (WEB)",
+    "chunks": [
+     "Romans 8:11-15"
+    ]
+   },
+   {
+    "line": "John 1:12-13 \u2014 \"to all who received him... he gave the right to become God's children, born not of blood\" (WEB)",
+    "chunks": [
+     "John 1:11-15"
+    ]
+   },
+   {
+    "line": "MacDonald, *Unspoken Sermons* \u2014 the sermon on adoption, on the Spirit by whom we cry Abba, Father, and what it means to be made a true child",
+    "chunks": [
+     "unspoken-sermons-first-third-series__unspokensermonsf0000macd#237"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G57": {
+  "echoes": [
+   {
+    "line": "Psalm 68:5-6 \u2014 \"A father of the fatherless... God sets the lonely in families\" (WEB)",
+    "chunks": [
+     "Psalms 68:1-5",
+     "Psalms 68:6-10"
+    ]
+   },
+   {
+    "line": "Deuteronomy 31:8 \u2014 \"Yahweh himself is who goes before you. He will be with you. He will not fail you nor forsake you\" (WEB)",
+    "chunks": [
+     "Deuteronomy 31:6-10"
+    ]
+   },
+   {
+    "line": "Teresa of Avila, *Interior Castle* \u2014 on leaving our cares in God's hands, detachment learned through trials",
+    "chunks": [
+     "teresa-interior-castle#121"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G58": {
+  "echoes": [
+   {
+    "line": "Matthew 5:9 \u2014 \"Blessed are the peacemakers, for they shall be called children of God\" (WEB)",
+    "chunks": [
+     "Matthew 5:6-10"
+    ]
+   },
+   {
+    "line": "Romans 12:18 \u2014 \"If it is possible, as much as it is up to you, be at peace with all men\" (WEB)",
+    "chunks": [
+     "Romans 12:16-21"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I.16 \u2014 on bearing with the faults of others: what a man cannot amend in another he ought patiently to bear",
+    "chunks": [
+     "kempis-imitation-of-christ#41"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G59": {
+  "echoes": [
+   {
+    "line": "1 Thessalonians 2:11-12 \u2014 \"we exhorted, comforted, and implored every one of you, as a father does his own children\" (WEB)",
+    "chunks": [
+     "1 Thessalonians 2:11-15"
+    ]
+   },
+   {
+    "line": "Psalm 68:5 \u2014 \"A father of the fatherless, and a defender of the widows, is God in his holy habitation\" (WEB)",
+    "chunks": [
+     "Psalms 68:1-5"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 on not picking up a straw from the ground except in God's order; small faithful acts done for love of God",
+    "chunks": [
+     "brother-lawrence-practice#8",
+     "brother-lawrence-practice#33"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G60": {
+  "echoes": [
+   {
+    "line": "Hosea 2:14 \u2014 \"I will allure her, and bring her into the wilderness, and speak tenderly to her\" (WEB)",
+    "chunks": [
+     "Hosea 2:11-15"
+    ]
+   },
+   {
+    "line": "Luke 15:28-31 \u2014 the father going out and pleading with the son who would not come in (WEB)",
+    "chunks": [
+     "Luke 15:26-32"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* \u2014 Monica praying while absent, and God, everywhere present, hearkening to her where she was",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#265"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G61": {
+  "echoes": [
+   {
+    "line": "Genesis 28:15 \u2014 \"Behold, I am with you, and will keep you wherever you go\" (WEB)",
+    "chunks": [
+     "Genesis 28:11-15"
+    ]
+   },
+   {
+    "line": "Deuteronomy 31:6-8 \u2014 \"he will not fail you nor forsake you\" spoken over one being sent out (WEB)",
+    "chunks": [
+     "Deuteronomy 31:6-10"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* \u2014 Christian leaving his home and city with a book in his hand and a great burden upon his back, at the start of the road",
+    "chunks": [
+     "bunyan-pilgrims-progress#24"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G62": {
+  "echoes": [
+   {
+    "line": "Psalm 45:10 \u2014 \"Listen, daughter, consider, and turn your ear. Forget your own people, and also your father's house\" (WEB)",
+    "chunks": [
+     "Psalms 45:6-10"
+    ]
+   },
+   {
+    "line": "Genesis 2:24 \u2014 \"a man will leave his father and his mother, and will join with his wife\" (WEB)",
+    "chunks": [
+     "Genesis 2:21-25"
+    ]
+   },
+   {
+    "line": "MacDonald, *Unspoken Sermons* \u2014 on the maker of fatherhood, the Father of all the fathers, under whom every earthly father gives and receives",
+    "chunks": [
+     "unspoken-sermons-first-third-series__unspokensermonsf0000macd#260"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G63": {
+  "echoes": [
+   {
+    "line": "Psalm 71:18 \u2014 \"even when I am old and gray-headed, God, don't forsake me, until I have declared your strength to the next generation\" (WEB)",
+    "chunks": [
+     "Psalms 71:16-20"
+    ]
+   },
+   {
+    "line": "Isaiah 46:4 \u2014 \"even to old age I am he, and even to gray hairs I will carry you\" (WEB)",
+    "chunks": [
+     "Isaiah 46:1-5"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* \u2014 man proposeth, but God disposeth; the way of a man is not in himself",
+    "chunks": [
+     "kempis-imitation-of-christ#49"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G64": {
+  "echoes": [
+   {
+    "line": "Psalm 25:2-3 \u2014 \"Don't let me be shamed. Don't let my enemies triumph over me. Yes, no one who waits for you shall be shamed\" (WEB)",
+    "chunks": [
+     "Psalms 25:1-5"
+    ]
+   },
+   {
+    "line": "Isaiah 54:4 \u2014 \"Don't be afraid, for you will not be ashamed\" (WEB)",
+    "chunks": [
+     "Isaiah 54:1-5"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 Bunyan's own years of shame and a tormented conscience, written by the chief of sinners for the chief of sinners",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#23"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Genesis 1:28 (\"be fruitful, multiply, fill the earth\" \u2014 same topic, but lands on this man as a command he is failing and a verdict on his body; the entry needs shame lifted, not fruitfulness commanded)",
+   "chunks": [
+    "Genesis 1:26-31"
+   ]
+  }
+ },
+ "G65": {
+  "echoes": [
+   {
+    "line": "Lamentations 3:21-24 \u2014 \"This I recall to my mind; therefore I have hope... great is your faithfulness\" (WEB)",
+    "chunks": [
+     "Lamentations 3:21-25"
+    ]
+   },
+   {
+    "line": "Psalm 27:13-14 \u2014 \"I am still confident of this: I will see the goodness of Yahweh in the land of the living. Wait for Yahweh\" (WEB)",
+    "chunks": [
+     "Psalms 27:11-14"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 \"all shall be well, and all shall be well, and all manner of thing shall be well\"",
+    "chunks": [
+     "julian-revelations#79",
+     "julian-revelations#80",
+     "julian-revelations#81",
+     "julian-revelations#100",
+     "julian-revelations#240",
+     "julian-revelations#254"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G66": {
+  "echoes": [
+   {
+    "line": "Psalm 56:8 \u2014 \"You number my wanderings. You put my tears into your bottle\" (WEB)",
+    "chunks": [
+     "Psalms 56:6-10"
+    ]
+   },
+   {
+    "line": "Luke 1:78-79 \u2014 \"the dawn from on high has visited us, to shine on those who sit in darkness and the shadow of death\" (WEB)",
+    "chunks": [
+     "Luke 1:76-80"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple* \u2014 \"The Flower\": after winter and grief, \"and now in age I bud again\" \u2014 life returning in the one who thought the season was over",
+    "chunks": [
+     "herbert-the-temple#197"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G67": {
+  "echoes": [
+   {
+    "line": "1 Corinthians 12:22-24 \u2014 \"the parts of the body which seem to be weaker are necessary... God has composed the body, giving more abundant honor to the part which lacked\" (WEB)",
+    "chunks": [
+     "1 Corinthians 12:21-25"
+    ]
+   },
+   {
+    "line": "John 9:2-3 \u2014 \"neither did this man sin, nor his parents; but that the works of God might be revealed in him\" (WEB)",
+    "chunks": [
+     "John 9:1-5"
+    ]
+   },
+   {
+    "line": "Donne, *Devotions* \u2014 no man is an island, entire of itself; every man is a piece of the continent",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#311"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G68": {
+  "echoes": [
+   {
+    "line": "Psalm 41:3 \u2014 \"Yahweh will sustain him on his sickbed, and restore him from his bed of sickness\" (WEB)",
+    "chunks": [
+     "Psalms 41:1-5"
+    ]
+   },
+   {
+    "line": "2 Corinthians 12:9 \u2014 \"My grace is sufficient for you, for my power is made perfect in weakness\" (WEB)",
+    "chunks": [
+     "2 Corinthians 12:6-10"
+    ]
+   },
+   {
+    "line": "Donne, *Devotions* \u2014 written from his own sickbed, on the church bell that tolls and the suddenness of affliction: any man's death diminishes me",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#307",
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#313"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G69": {
+  "echoes": [
+   {
+    "line": "Revelation 2:4-5 \u2014 \"you have left your first love. Remember therefore from where you have fallen, and repent, and do the first works\" (WEB)",
+    "chunks": [
+     "Revelation 2:1-5"
+    ]
+   },
+   {
+    "line": "Song of Solomon 2:15 \u2014 \"Catch for us the foxes, the little foxes that spoil the vineyards\" (WEB)",
+    "chunks": [
+     "Song of Solomon 2:11-17"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 on the weariness of spirit and aridity that comes in a season when love is present but unfelt",
+    "chunks": [
+     "john-of-the-cross-dark-night#67"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G70": {
+  "echoes": [
+   {
+    "line": "Proverbs 15:1 \u2014 \"A gentle answer turns away wrath, but a harsh word stirs up anger\" (WEB)",
+    "chunks": [
+     "Proverbs 15:1-5"
+    ]
+   },
+   {
+    "line": "James 1:19-20 \u2014 \"let every man be swift to hear, slow to speak, and slow to anger\" (WEB)",
+    "chunks": [
+     "James 1:16-20"
+    ]
+   },
+   {
+    "line": "F\u00e9nelon, *Spiritual Letters* \u2014 on the desires that wound our self-love, and the small deaths to pride that love requires",
+    "chunks": [
+     "fenelon-spiritual-letters#155"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G71": {
+  "echoes": [
+   {
+    "line": "Song of Solomon 3:1 \u2014 \"By night on my bed, I sought him whom my soul loves. I sought him, but I didn't find him\" (WEB)",
+    "chunks": [
+     "Song of Solomon 3:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 63:6-7 \u2014 \"when I remember you on my bed, and think about you in the night watches\" (WEB)",
+    "chunks": [
+     "Psalms 63:6-11"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Spiritual Canticle* \u2014 the bride's cry for the hidden Beloved: \"Where hast thou hidden thyself?\"",
+    "chunks": [
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#14",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#29",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#42",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#43",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#44",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#46",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#48",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#50",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#52",
+     "a-spiritual-canticle-of-the-soul-and-the-bridegroom-christ__spiritualcanticl0000john#57"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G72": {
+  "echoes": [
+   {
+    "line": "Genesis 2:24 \u2014 \"Therefore a man will leave his father and his mother, and will join with his wife, and they will be one flesh\" (WEB)",
+    "chunks": [
+     "Genesis 2:21-25"
+    ]
+   },
+   {
+    "line": "Ephesians 4:15 \u2014 \"speaking truth in love, we may grow up in all things into him\" (WEB)",
+    "chunks": [
+     "Ephesians 4:11-15"
+    ]
+   },
+   {
+    "line": "Bernard of Clairvaux, *On Loving God* \u2014 on the degrees of love, and how even good love curdles when a man loves himself for his own sake first",
+    "chunks": [
+     "on-loving-god-by-st-bernard-of-clairvaux__on-loving-god-by-saint-bernard-of-clairvaux#101"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G73": {
+  "echoes": [
+   {
+    "line": "James 3:5-6 \u2014 \"the tongue is a small part, but it makes great boasts... the tongue is a fire\" (WEB)",
+    "chunks": [
+     "James 3:1-5",
+     "James 3:6-10"
+    ]
+   },
+   {
+    "line": "Proverbs 17:14 \u2014 \"The beginning of strife is like breaching a dam, therefore stop contention before quarreling breaks out\" (WEB)",
+    "chunks": [
+     "Proverbs 17:11-15"
+    ]
+   },
+   {
+    "line": "Law, *A Serious Call to a Devout and Holy Life* \u2014 on governing speech in a quarrel: keep your tongue to yourself, and be grieved at your own part in it",
+    "chunks": [
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#630"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G74": {
+  "echoes": [
+   {
+    "line": "Ruth 1:16 \u2014 \"where you go, I will go; and where you stay, I will stay. Your people will be my people, and your God my God\" (WEB)",
+    "chunks": [
+     "Ruth 1:16-22"
+    ]
+   },
+   {
+    "line": "1 Timothy 5:4 \u2014 \"let them learn first to show godliness toward their own family, and to repay their parents\" (WEB)",
+    "chunks": [
+     "1 Timothy 5:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IX \u2014 Augustine and Monica at the window in Ostia, in the house they shared in her last season, talking together of the life to come",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#572"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G75": {
+  "echoes": [
+   {
+    "line": "Luke 12:13-15 \u2014 \"Teacher, tell my brother to divide the inheritance with me... Beware! Keep yourselves from covetousness, for a man's life doesn't consist of the abundance of the things which he possesses\" (WEB)",
+    "chunks": [
+     "Luke 12:11-15"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 7:2-4 \u2014 \"it is better to go to the house of mourning than to the house of feasting\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 7:1-5"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* \u2014 all is vanity, save to love God and Him only to serve; contempt of the world's goods at the graveside",
+    "chunks": [
+     "kempis-imitation-of-christ#12"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "1 Timothy 6:10 (\"the love of money is a root of all kinds of evil\" \u2014 same topic on its face, but it accuses grieving siblings of greed when the fight is really about grief with nowhere to go; the entry needs the inheritance warning spoken to the heart, not a charge of money-love)",
+   "chunks": [
+    "1 Timothy 6:6-10"
+   ]
+  }
+ },
+ "G76": {
+  "echoes": [
+   {
+    "line": "Isaiah 46:4 \u2014 \"even to old age I am he, and even to gray hairs I will carry you\" (WEB)",
+    "chunks": [
+     "Isaiah 46:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 71:17-18 \u2014 \"even to old age and gray hairs, O God, do not forsake me\" (WEB)",
+    "chunks": [
+     "Psalms 71:16-20"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* XII \u2014 on the uses of adversity: in the time of adversity there is hope of great progress",
+    "chunks": [
+     "kempis-imitation-of-christ#37"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G77": {
+  "echoes": [
+   {
+    "line": "Habakkuk 3:17-18 \u2014 \"though the fig tree doesn't flourish... yet I will rejoice in the LORD\" (WEB)",
+    "chunks": [
+     "Habakkuk 3:16-19"
+    ]
+   },
+   {
+    "line": "Psalm 90:17 \u2014 \"establish the work of our hands for us\" (WEB)",
+    "chunks": [
+     "Psalms 90:11-17"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 the time of business does not differ from the time of prayer; God present in the work itself, not only after it succeeds",
+    "chunks": [
+     "brother-lawrence-practice#25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G78": {
+  "echoes": [
+   {
+    "line": "James 5:7 \u2014 \"the farmer waits for the precious fruit of the earth, being patient over it, until it receives the early and late rain\" (WEB)",
+    "chunks": [
+     "James 5:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 65:9-10 \u2014 \"you visit the earth and water it... you prepare their grain\" (WEB)",
+    "chunks": [
+     "Psalms 65:6-10"
+    ]
+   },
+   {
+    "line": "de Caussade, *Abandonment to Divine Providence* \u2014 the sacrament of the present moment: each season and circumstance received from God's hand as it comes",
+    "chunks": [
+     "abandonment-to-divine-providence#39"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G79": {
+  "echoes": [
+   {
+    "line": "2 Corinthians 1:3-4 \u2014 \"the God of all comfort, who comforts us in all our affliction\" (WEB)",
+    "chunks": [
+     "2 Corinthians 1:1-5"
+    ]
+   },
+   {
+    "line": "John 11:35 \u2014 \"Jesus wept\" (WEB)",
+    "chunks": [
+     "John 11:31-35"
+    ]
+   },
+   {
+    "line": "Donne, *Devotions* XVII \u2014 the bell that tolls for another tolls for thee; every death diminishes the whole body",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#307",
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#313"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G80": {
+  "echoes": [
+   {
+    "line": "Galatians 6:9 \u2014 \"let us not be weary in doing well, for in due season we will reap, if we don't give up\" (WEB)",
+    "chunks": [
+     "Galatians 6:6-10"
+    ]
+   },
+   {
+    "line": "Isaiah 40:31 \u2014 \"those who wait for the LORD will renew their strength\" (WEB)",
+    "chunks": [
+     "Isaiah 40:26-31"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 on accidie, the weariness of heart that makes a man hate his cell and his work and long to be anywhere else",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1446"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G81": {
+  "echoes": [
+   {
+    "line": "Psalm 46:1 \u2014 \"God is our refuge and strength, a very present help in trouble\" (WEB)",
+    "chunks": [
+     "Psalms 46:1-5"
+    ]
+   },
+   {
+    "line": "Isaiah 43:2 \u2014 \"when you pass through the waters, I will be with you\" (WEB)",
+    "chunks": [
+     "Isaiah 43:1-5"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 the night that is more lovely than the dawn: God present and working in the darkness the soul cannot feel",
+    "chunks": [
+     "john-of-the-cross-dark-night#20"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G82": {
+  "echoes": [
+   {
+    "line": "Psalm 73:2-3 \u2014 \"my feet were almost gone... I was envious of the arrogant, when I saw the prosperity of the wicked\" (WEB)",
+    "chunks": [
+     "Psalms 73:1-5"
+    ]
+   },
+   {
+    "line": "James 3:14-16 \u2014 \"if you have bitter jealousy and selfish ambition in your heart... there is confusion and every evil deed\" (WEB)",
+    "chunks": [
+     "James 3:11-15",
+     "James 3:16-18"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I \u2014 learn to love to be unknown and counted for nothing",
+    "chunks": [
+     "kempis-imitation-of-christ#15"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G83": {
+  "echoes": [
+   {
+    "line": "Psalm 51:3 \u2014 \"for I know my transgressions, and my sin is constantly before me\" (WEB)",
+    "chunks": [
+     "Psalms 51:1-5"
+    ]
+   },
+   {
+    "line": "2 Samuel 12:7 \u2014 \"You are the man\" \u2014 Nathan confronting David with the sin he had lived beside comfortably (WEB)",
+    "chunks": [
+     "2 Samuel 12:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* II \u2014 the pear theft: a sin committed for its own sake, dissected years later because it would not stop accusing him",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#91"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G84": {
+  "echoes": [
+   {
+    "line": "Exodus 3:11-12 \u2014 \"Who am I, that I should go...? I will be with you\" (WEB)",
+    "chunks": [
+     "Exodus 3:11-15"
+    ]
+   },
+   {
+    "line": "2 Corinthians 12:9 \u2014 \"my grace is sufficient for you, for my power is made perfect in weakness\" (WEB)",
+    "chunks": [
+     "2 Corinthians 12:6-10"
+    ]
+   },
+   {
+    "line": "Luther, *Commentary on Galatians* \u2014 a man is not justified by the works of the law: a person's standing does not rest on performing competence",
+    "chunks": [
+     "luther-galatians#121"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G85": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 4:6 \u2014 \"better is a handful, with quietness, than two handfuls with labor and chasing after wind\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 4:6-10"
+    ]
+   },
+   {
+    "line": "Mark 8:36 \u2014 \"for what does it profit a man to gain the whole world and forfeit his life?\" (WEB)",
+    "chunks": [
+     "Mark 8:36-38"
+    ]
+   },
+   {
+    "line": "Eckhart, *Selected Sermons* (Field 1909) \u2014 the sermon on Martha and Mary: \"One thing is necessary\" set against anxious, multiplying work",
+    "chunks": [
+     "eckhart-selected-sermons#47"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G86": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 3:1 \u2014 \"for everything there is a season, and a time for every purpose under heaven\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 3:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 90:12 \u2014 \"teach us to count our days, that we may gain a heart of wisdom\" (WEB)",
+    "chunks": [
+     "Psalms 90:11-17"
+    ]
+   },
+   {
+    "line": "Traherne, *Centuries of Meditations* \u2014 you never enjoy the world aright until you learn to see it again with wonder, as if new",
+    "chunks": [
+     "centuries-of-meditations__centuriesmedita00trahgoog#26"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G87": {
+  "echoes": [
+   {
+    "line": "Ephesians 4:25 \u2014 \"putting away falsehood, speak truth each one with his neighbor\" (WEB)",
+    "chunks": [
+     "Ephesians 4:21-25"
+    ]
+   },
+   {
+    "line": "Proverbs 28:13 \u2014 \"he who conceals his sins doesn't prosper, but whoever confesses and renounces them finds mercy\" (WEB)",
+    "chunks": [
+     "Proverbs 28:11-15"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* \u2014 a good conscience and a holy life are better than hidden learning and hidden accounts; peace comes from living in the open",
+    "chunks": [
+     "kempis-imitation-of-christ#19"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Romans 13:8 (\"owe no one anything, except to love one another\" \u2014 a proof-text about debt itself; this entry's wound is the hiding and the broken trust, not a borrowing rule)",
+   "chunks": [
+    "Romans 13:6-10"
+   ]
+  }
+ },
+ "G88": {
+  "echoes": [
+   {
+    "line": "1 Timothy 6:9-10 \u2014 \"those who are determined to be rich fall into a temptation and a snare... the love of money is a root of all kinds of evil\" (WEB)",
+    "chunks": [
+     "1 Timothy 6:6-10"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 5:10 \u2014 \"he who loves silver will not be satisfied with silver\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 5:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* VI \u2014 Alypius dragged to the games against his will, who opened his eyes at the roar and was drunken with the bloody pastime, and kept going back",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#335"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G89": {
+  "echoes": [
+   {
+    "line": "Luke 12:13-15 \u2014 \"Teacher, tell my brother to divide the inheritance with me... watch out and guard yourselves against covetousness\" (WEB)",
+    "chunks": [
+     "Luke 12:11-15"
+    ]
+   },
+   {
+    "line": "1 Timothy 6:6-8 \u2014 \"godliness with contentment is great gain... having food and clothing, we will be content with that\" (WEB)",
+    "chunks": [
+     "1 Timothy 6:6-10"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* \u2014 boast not in riches if you have them; riches held loosely or they hold you",
+    "chunks": [
+     "kempis-imitation-of-christ#25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G90": {
+  "echoes": [
+   {
+    "line": "Genesis 13:8-9 \u2014 \"let there be no strife between me and you... for we are relatives\" \u2014 Abram giving Lot first choice of the land (WEB)",
+    "chunks": [
+     "Genesis 13:6-10"
+    ]
+   },
+   {
+    "line": "James 4:1 \u2014 \"where do wars and fightings among you come from? Don't they come from your pleasures that war in your members?\" (WEB)",
+    "chunks": [
+     "James 4:1-5"
+    ]
+   },
+   {
+    "line": "Law, *A Serious Call to a Devout and Holy Life* \u2014 his one rule of charity: spend all you can for the good of others, a rule that turns an estate from a prize to grasp into a trust to give",
+    "chunks": [
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#43"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Genesis 27 (Jacob taking Esau's blessing by deceit \u2014 same family-inheritance grab, but the entry is about refusing to become that story, not a blessing stolen)",
+   "chunks": [
+    "Genesis 27:1-5",
+    "Genesis 27:11-15",
+    "Genesis 27:16-20",
+    "Genesis 27:21-25",
+    "Genesis 27:26-30",
+    "Genesis 27:31-35",
+    "Genesis 27:36-40",
+    "Genesis 27:41-46",
+    "Genesis 27:6-10"
+   ]
+  }
+ },
+ "G91": {
+  "echoes": [
+   {
+    "line": "Isaiah 43:2 \u2014 \"when you walk through the fire, you will not be burned, and flame will not scorch you\" (WEB)",
+    "chunks": [
+     "Isaiah 43:1-5"
+    ]
+   },
+   {
+    "line": "Lamentations 3:22-24 \u2014 \"it is because of the LORD's loving kindnesses that we are not consumed... great is your faithfulness\" (WEB)",
+    "chunks": [
+     "Lamentations 3:21-25"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 all shall be well, and all shall be well, and all manner of thing shall be well",
+    "chunks": [
+     "julian-revelations#80"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G92": {
+  "echoes": [
+   {
+    "line": "Psalm 46:1-3 \u2014 \"God is our refuge and strength... though the waters roar and be troubled\" (WEB)",
+    "chunks": [
+     "Psalms 46:1-5"
+    ]
+   },
+   {
+    "line": "Nahum 1:7 \u2014 \"the LORD is good, a stronghold in the day of trouble; and he knows those who take refuge in him\" (WEB)",
+    "chunks": [
+     "Nahum 1:6-10"
+    ]
+   },
+   {
+    "line": "Donne, *Devotions* XVII \u2014 no man is an island: every man is a piece of the continent, and a neighbor's loss diminishes and binds the whole street",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#311"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 91:10 (\"no evil will befall you, neither will any plague come near your dwelling\" \u2014 after the house has actually flooded it reads as a broken guarantee; the entry needs refuge amid the damage, not a promise that failed)",
+   "chunks": [
+    "Psalms 91:6-10"
+   ]
+  }
+ },
+ "G93": {
+  "echoes": [
+   {
+    "line": "Luke 18:1-8 \u2014 the persistent widow and the unjust judge: \"will not God bring about justice for his chosen ones who cry to him day and night?\" (WEB)",
+    "chunks": [
+     "Luke 18:1-5",
+     "Luke 18:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 10:17-18 \u2014 \"you will cause your ear to hear, to judge the fatherless and the oppressed\" (WEB)",
+    "chunks": [
+     "Psalms 10:16-18"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* \u2014 Christian and Hopeful locked in Doubting Castle, whose owner was Giant Despair, and freed at last by the key called Promise",
+    "chunks": [
+     "bunyan-pilgrims-progress#273"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G94": {
+  "echoes": [
+   {
+    "line": "Luke 22:25-27 \u2014 \"the one who is chief, as the one who serves\" (WEB)",
+    "chunks": [
+     "Luke 22:21-25",
+     "Luke 22:26-30"
+    ]
+   },
+   {
+    "line": "1 Peter 5:2-3 \u2014 \"shepherd the flock of God... not as lording it over those entrusted to you, but making yourselves examples\" (WEB)",
+    "chunks": [
+     "1 Peter 5:1-5"
+    ]
+   },
+   {
+    "line": "Chrysostom, *On the Priesthood* \u2014 the soul of the one set over others should be purer than sunbeams: the fearful weight of having charge of people you know",
+    "chunks": [],
+    "waived": "Chrysostom, On the Priesthood: in the clean corpus but not in the current chunk build"
+   }
+  ],
+  "negative": null
+ },
+ "G95": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 4:9-10 \u2014 \"two are better than one... woe to him who is alone when he falls, and has no one to lift him up\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 4:6-10"
+    ]
+   },
+   {
+    "line": "Hebrews 10:24-25 \u2014 \"not forsaking our own assembling together, as the custom of some is\" (WEB)",
+    "chunks": [
+     "Hebrews 10:21-25"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IV \u2014 on his friend: \"Thou half of my soul\" \u2014 friendship as the soul's other half, and what its absence costs",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#183"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G96": {
+  "echoes": [
+   {
+    "line": "1 Corinthians 3:6-7 \u2014 \"I planted, Apollos watered, but God made it grow... neither he who plants nor he who waters is anything, but God who makes it grow\" (WEB)",
+    "chunks": [
+     "1 Corinthians 3:6-10"
+    ]
+   },
+   {
+    "line": "Isaiah 49:4 \u2014 \"I have labored in vain, I have spent my strength for nothing... yet my judgment is with the LORD\" (WEB)",
+    "chunks": [
+     "Isaiah 49:1-5"
+    ]
+   },
+   {
+    "line": "Baxter, *The Reformed Pastor* \u2014 take heed to yourselves first: the minister's own soul examined before the flock's numbers are read as his verdict",
+    "chunks": [
+     "the-reformed-pastor-a-discourse-on-the-pastoral-office__reformedpastor00baxtgoog#103"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G97": {
+  "echoes": [
+   {
+    "line": "Micah 6:8 \u2014 \"to act justly, to love mercy, and to walk humbly with your God\" (WEB)",
+    "chunks": [
+     "Micah 6:6-10"
+    ]
+   },
+   {
+    "line": "2 Timothy 2:24-25 \u2014 \"the Lord's servant must not quarrel, but be gentle toward all... correcting those who oppose him with gentleness\" (WEB)",
+    "chunks": [
+     "2 Timothy 2:21-26"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I.14 \u2014 on avoiding rash judgment: judge another's case as you would have your own judged, and carry hard duties without contempt",
+    "chunks": [
+     "kempis-imitation-of-christ#0",
+     "kempis-imitation-of-christ#38"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G98": {
+  "echoes": [
+   {
+    "line": "John 21:15-17 \u2014 \"feed my lambs... tend my sheep\" \u2014 the denier restored and handed people to teach anyway (WEB)",
+    "chunks": [
+     "John 21:11-15",
+     "John 21:16-20"
+    ]
+   },
+   {
+    "line": "2 Corinthians 4:7 \u2014 \"we have this treasure in clay vessels, that the exceeding greatness of the power may be of God, and not from ourselves\" (WEB)",
+    "chunks": [
+     "2 Corinthians 4:6-10"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 he preached what he felt, what he smartingly did feel: an unlearned tinker teaching from experienced grace rather than credentials",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#274"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G99": {
+  "echoes": [
+   {
+    "line": "Colossians 3:23-24 \u2014 \"whatever you do, work heartily, as for the Lord and not for men\" (WEB)",
+    "chunks": [
+     "Colossians 3:21-25"
+    ]
+   },
+   {
+    "line": "Matthew 6:4 \u2014 \"your Father who sees in secret will reward you\" (WEB)",
+    "chunks": [
+     "Matthew 6:1-5"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 in the noise and clutter of his kitchen, with several people calling for different things, he possessed God in as great tranquillity as at prayer",
+    "chunks": [
+     "brother-lawrence-practice#25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G100": {
+  "echoes": [
+   {
+    "line": "1 Kings 17:14-16 \u2014 the widow's jar of meal that did not run out through the famine: \"the jar of meal didn't run out, neither did the jar of oil lack\" (WEB)",
+    "chunks": [
+     "1 Kings 17:11-15",
+     "1 Kings 17:16-20"
+    ]
+   },
+   {
+    "line": "Philippians 4:19 \u2014 \"my God will supply every need of yours according to his riches in glory\" (WEB)",
+    "chunks": [
+     "Philippians 4:16-20"
+    ]
+   },
+   {
+    "line": "MacDonald, *Unspoken Sermons* \u2014 on the Father who knoweth what we need: trust in a Father's knowledge of our need, against distrust dressed as realism",
+    "chunks": [
+     "unspoken-sermons-first-third-series__unspokensermonsf0000macd#88"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "2 Thessalonians 3:10 (\"if any will not work, neither let him eat\" \u2014 aimed at willful idleness; this entry is a willing worker whose benefits clock ran out, and the verse lands as an accusation he has already made against himself)",
+   "chunks": [
+    "2 Thessalonians 3:6-10"
+   ]
+  }
+ },
+ "G101": {
+  "echoes": [
+   {
+    "line": "Psalm 42:5 \u2014 \"Why are you in despair, my soul? Why are you disturbed within me? Hope in God\" (WEB)",
+    "chunks": [
+     "Psalms 42:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 88:18 \u2014 \"You have put lover and friend far from me, and my acquaintances into darkness\" (WEB)",
+    "chunks": [
+     "Psalms 88:16-18"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 the night of sense, when the soul finds no comfort in the things of God or in anything else, and the flatness itself is named and mapped",
+    "chunks": [
+     "john-of-the-cross-dark-night#66"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G102": {
+  "echoes": [
+   {
+    "line": "Psalm 56:3 \u2014 \"When I am afraid, I will put my trust in you\" (WEB)",
+    "chunks": [
+     "Psalms 56:1-5"
+    ]
+   },
+   {
+    "line": "Isaiah 41:10 \u2014 \"Don't you be afraid, for I am with you. Don't be dismayed, for I am your God\" (WEB)",
+    "chunks": [
+     "Isaiah 41:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* I \u2014 the restless heart that finds no rest until it rests in God; a body and soul in alarm with nothing to attach the alarm to",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#8",
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#14"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G103": {
+  "echoes": [
+   {
+    "line": "Galatians 6:2 \u2014 \"Bear one another's burdens, and so fulfill the law of Christ\" (WEB)",
+    "chunks": [
+     "Galatians 6:1-5"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 4:9-10 \u2014 \"Two are better than one... if they fall, the one will lift up his fellow\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 4:6-10"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I.16 \u2014 bearing with the faults and frailties of others patiently, the long daily work of staying gentle with someone you cannot fix",
+    "chunks": [
+     "kempis-imitation-of-christ#0",
+     "kempis-imitation-of-christ#41"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G104": {
+  "echoes": [
+   {
+    "line": "Psalm 139:23-24 \u2014 \"Search me, God, and know my heart. Try me, and know my thoughts\" (WEB)",
+    "chunks": [
+     "Psalms 139:21-24"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 his torment by blasphemous thoughts that stirred up questions against the very being of God; the thoughts came unbidden and he took them as proof he was lost",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#125"
+    ]
+   },
+   {
+    "line": "Desert Fathers, *Paradise* (Budge) \u2014 Macarius makes the brother reveal his thoughts out loud to an elder and gives him encouragement; the hidden thought loses its power when it is spoken",
+    "chunks": [
+     "desert-fathers-paradise-budge#1293"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Matthew 12:31 (blasphemy against the Spirit as the unforgivable sin \u2014 it is the exact verse her fear seizes on; it condemns where this entry needs the distinction between a thought suffered and a sin chosen)",
+   "chunks": [
+    "Matthew 12:31-35"
+   ]
+  }
+ },
+ "G105": {
+  "echoes": [
+   {
+    "line": "Isaiah 46:4 \u2014 \"Even to old age I am he, and even to gray hairs I will carry you\" (WEB)",
+    "chunks": [
+     "Isaiah 46:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 71:9 \u2014 \"Don't reject me in my old age. Don't forsake me when my strength fails\" (WEB)",
+    "chunks": [
+     "Psalms 71:6-10"
+    ]
+   },
+   {
+    "line": "John Donne, *Devotions upon Emergent Occasions* \u2014 meditations written through his own sickness and decline, on the man who may be so ill he does not know the bell tolls for him",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#307"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G106": {
+  "echoes": [
+   {
+    "line": "Romans 8:26 \u2014 \"the Spirit himself makes intercession for us with groanings which can't be uttered\" (WEB)",
+    "chunks": [
+     "Romans 8:26-30"
+    ]
+   },
+   {
+    "line": "Exodus 4:11-12 \u2014 \"Who made man's mouth?... Now go, and I will be with your mouth\" (WEB)",
+    "chunks": [
+     "Exodus 4:11-15"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 her account of bodily sickness so severe she received the last rites and could not speak or move, and was met by God inside the helplessness",
+    "chunks": [
+     "julian-revelations#4"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G107": {
+  "echoes": [
+   {
+    "line": "Psalm 118:17 \u2014 \"I will not die, but live, and declare the LORD's works\" (WEB)",
+    "chunks": [
+     "Psalms 118:16-20"
+    ]
+   },
+   {
+    "line": "Romans 14:8 \u2014 \"For if we live, we live to the Lord. Or if we die, we die to the Lord\" (WEB)",
+    "chunks": [
+     "Romans 14:6-10"
+    ]
+   },
+   {
+    "line": "John Donne, *Devotions upon Emergent Occasions* \u2014 written from a sickbed in a season when others around him were dying; no man is a separate island, and another's death diminishes the survivor",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#349"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G108": {
+  "echoes": [
+   {
+    "line": "2 Corinthians 12:8-9 \u2014 \"My grace is sufficient for you, for my power is made perfect in weakness\" (WEB)",
+    "chunks": [
+     "2 Corinthians 12:6-10"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple* (\"Affliction\") \u2014 affliction returns again and again until the poet, worn down by repeated sickness, nearly resigns the service altogether \u2014 and is held anyway",
+    "chunks": [
+     "herbert-the-temple#68"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 \"I would be one of them and suffer with Him\"; God met inside a sickness she had asked to understand from within",
+    "chunks": [
+     "julian-revelations#4"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G109": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 12:3 \u2014 \"the keepers of the house shall tremble, and the strong men shall bow themselves\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 12:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 92:14 \u2014 \"They will still produce fruit in old age. They will be full of sap and green\" (WEB)",
+    "chunks": [
+     "Psalms 92:11-15"
+    ]
+   },
+   {
+    "line": "Teresa of Avila, *Life* \u2014 watching a sister's patient endurance of sickness, Teresa prays God would give her a like patience for whatever sickness it might be His pleasure to send",
+    "chunks": [],
+    "waived": "Teresa of Avila, Life: in the clean corpus but not in the current chunk build"
+   }
+  ],
+  "negative": null
+ },
+ "G110": {
+  "echoes": [
+   {
+    "line": "2 Corinthians 4:16 \u2014 \"though our outward man is decaying, yet our inward man is renewed day by day\" (WEB)",
+    "chunks": [
+     "2 Corinthians 4:16-18"
+    ]
+   },
+   {
+    "line": "Psalm 139:13-14 \u2014 \"I am fearfully and wonderfully made. Your works are wonderful\" (WEB)",
+    "chunks": [
+     "Psalms 139:11-15"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 in her sickness she expected to have no manner of comfort of earthly life, and found God nearer in the ruined body, not despite it",
+    "chunks": [
+     "julian-revelations#5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G111": {
+  "echoes": [
+   {
+    "line": "John 6:35 \u2014 \"I am the bread of life. He who comes to me will not be hungry\" (WEB)",
+    "chunks": [
+     "John 6:31-35"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 the first struggle is against the spirit of gluttony, the pleasures of the palate; the appetite must be named honestly before any other victory is possible",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#17",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1451"
+    ]
+   },
+   {
+    "line": "William Law, *A Serious Call* \u2014 a life given to appetite and intemperance is no more Christian for being respectable; eating, like everything, falls under the rule of devotion",
+    "chunks": [
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#13",
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#392"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G112": {
+  "echoes": [
+   {
+    "line": "Psalm 63:6 \u2014 \"when I remember you on my bed, and think about you in the night watches\" (WEB)",
+    "chunks": [
+     "Psalms 63:6-11"
+    ]
+   },
+   {
+    "line": "Psalm 121:4 \u2014 \"Behold, he who keeps Israel will neither slumber nor sleep\" (WEB)",
+    "chunks": [
+     "Psalms 121:1-5"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 the night of sense, endured in aridity and desolation, where the long dark is not abandonment but a passage God walks the soul through",
+    "chunks": [
+     "john-of-the-cross-dark-night#60",
+     "john-of-the-cross-dark-night#61",
+     "john-of-the-cross-dark-night#65",
+     "john-of-the-cross-dark-night#74",
+     "john-of-the-cross-dark-night#76",
+     "john-of-the-cross-dark-night#86",
+     "john-of-the-cross-dark-night#87",
+     "john-of-the-cross-dark-night#93",
+     "john-of-the-cross-dark-night#96",
+     "john-of-the-cross-dark-night#109",
+     "john-of-the-cross-dark-night#118",
+     "john-of-the-cross-dark-night#120",
+     "john-of-the-cross-dark-night#188"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G113": {
+  "echoes": [
+   {
+    "line": "Lamentations 2:19 \u2014 \"pour out your heart like water before the face of the Lord. Lift up your hands toward him for the life of your young children\" (WEB)",
+    "chunks": [
+     "Lamentations 2:16-22"
+    ]
+   },
+   {
+    "line": "Psalm 56:8 \u2014 \"You put my tears into your bottle. Aren't they in your book?\" (WEB)",
+    "chunks": [
+     "Psalms 56:6-10"
+    ]
+   },
+   {
+    "line": "George MacDonald, *Unspoken Sermons* \u2014 the Father who bears our griefs and carries our sorrows in Christ, and does not watch a child's suffering from a distance",
+    "chunks": [
+     "unspoken-sermons-first-third-series__unspokensermonsf0000macd#399"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G114": {
+  "echoes": [
+   {
+    "line": "2 Kings 4:1 \u2014 \"the creditor has come to take my two children to be slaves\" \u2014 the widow's debt after her husband's death, cried out to God as an emergency, not a disgrace (WEB)",
+    "chunks": [
+     "2 Kings 4:1-5"
+    ]
+   },
+   {
+    "line": "Philippians 4:19 \u2014 \"My God will supply every need of yours according to his riches in glory in Christ Jesus\" (WEB)",
+    "chunks": [
+     "Philippians 4:16-20"
+    ]
+   },
+   {
+    "line": "William Law, *A Serious Call* \u2014 every employment of our talents, our time, or our money stands under God's will; money trouble is brought inside devotion, not left outside it",
+    "chunks": [
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#9"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G115": {
+  "echoes": [
+   {
+    "line": "Isaiah 40:31 \u2014 \"those who wait for the LORD will renew their strength\" (WEB)",
+    "chunks": [
+     "Isaiah 40:26-31"
+    ]
+   },
+   {
+    "line": "Lamentations 3:25-26 \u2014 \"It is good that a man should hope and quietly wait for the salvation of the LORD\" (WEB)",
+    "chunks": [
+     "Lamentations 3:21-25",
+     "Lamentations 3:26-30"
+    ]
+   },
+   {
+    "line": "F\u00e9nelon, *Spiritual Letters* \u2014 the letter of consolation: \"I think much of you and your sufferings; God will send his consolations into the depths of your soul\"",
+    "chunks": [
+     "fenelon-spiritual-letters#382"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G116": {
+  "echoes": [
+   {
+    "line": "Micah 7:8 \u2014 \"Don't rejoice against me, my enemy. When I fall, I will arise. When I sit in darkness, the LORD will be a light to me\" (WEB)",
+    "chunks": [
+     "Micah 7:6-10"
+    ]
+   },
+   {
+    "line": "Chrysostom, *Exhortation to Theodore After His Fall* \u2014 written to a man who had fallen away: even if you despair of yourself ten thousand times, I will never despair of you; the fallen man who lifts his hands again lands the blow the enemy did not expect",
+    "chunks": [
+     "an-exhortation-to-theodore-after-his-fall__st-chrysostom-on-the-priesthood-ascetic-treatises-select-homilies-and-letters-homilies-on-the-statutes#466"
+    ]
+   },
+   {
+    "line": "Luke 15:20-24 \u2014 \"he was lost, and is found... he was dead, and is alive again\" \u2014 the father runs before the apology is finished (WEB)",
+    "chunks": [
+     "Luke 15:16-20",
+     "Luke 15:21-25"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Hebrews 6:4-6 (those who fall away \"impossible to restore again to repentance\" \u2014 lands on a day-one returner as a closed door; this entry needs the father running, not a warning about apostasy)",
+   "chunks": [
+    "Hebrews 6:1-5",
+    "Hebrews 6:6-10"
+   ]
+  }
+ },
+ "G117": {
+  "echoes": [
+   {
+    "line": "Proverbs 28:13 \u2014 \"He who conceals his sins doesn't prosper, but whoever confesses and renounces them finds mercy\" (WEB)",
+    "chunks": [
+     "Proverbs 28:11-15"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* \u2014 become deaf by the rattling of the chains of his mortality; habit forged link by link into a chain he could hear and could not break",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#80"
+    ]
+   },
+   {
+    "line": "James 5:16 \u2014 \"Confess your offenses to one another, and pray for one another, that you may be healed\" (WEB)",
+    "chunks": [
+     "James 5:16-20"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G118": {
+  "echoes": [
+   {
+    "line": "Psalm 51:10 \u2014 \"Create in me a clean heart, O God. Renew a right spirit within me\" (WEB)",
+    "chunks": [
+     "Psalms 51:6-10"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 no one who has not first faced his desires can stamp out the spirit of fornication; the war is won at the level of the thoughts, before the act",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1349",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1572",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1694",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#2054",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#2306",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#2311",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#2546",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#3054",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#3475",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#3477"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* VIII \u2014 the chaste dignity of Continence reaching out her hands to a man who had prayed for purity \"but not yet\"; the divided will at the point of decision",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#511"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "2 Samuel 11 (David and Bathsheba \u2014 topically exact: a man, a roof, a woman, a cover-up; but the chapter is the sin itself with no repentance in it, and this entry needs the road out, not the fall replayed)",
+   "chunks": [
+    "2 Samuel 11:1-5",
+    "2 Samuel 11:11-15",
+    "2 Samuel 11:16-20",
+    "2 Samuel 11:21-27",
+    "2 Samuel 11:6-10"
+   ]
+  }
+ },
+ "G119": {
+  "echoes": [
+   {
+    "line": "Psalm 116:8 \u2014 \"For you have delivered my soul from death, my eyes from tears, and my feet from falling\" (WEB)",
+    "chunks": [
+     "Psalms 116:6-10"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* II.10 \u2014 of gratitude for the grace of God; thanksgiving, not self-congratulation, as the right posture over a rescued life",
+    "chunks": [
+     "kempis-imitation-of-christ#1",
+     "kempis-imitation-of-christ#111"
+    ]
+   },
+   {
+    "line": "Lamentations 3:22-23 \u2014 \"they are new every morning. Great is your faithfulness\" (WEB)",
+    "chunks": [
+     "Lamentations 3:21-25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G120": {
+  "echoes": [
+   {
+    "line": "Psalm 34:18 \u2014 \"The LORD is near to those who have a broken heart, and saves those who have a crushed spirit\" (WEB)",
+    "chunks": [
+     "Psalms 34:16-22"
+    ]
+   },
+   {
+    "line": "Romans 8:38-39 \u2014 \"neither death, nor life... will be able to separate us from the love of God\" (WEB)",
+    "chunks": [
+     "Romans 8:36-39"
+    ]
+   },
+   {
+    "line": "Chesterton, *Orthodoxy* \u2014 the man who kills himself kills, symbolically, all men and wipes out the world; the act treated with full gravity, as a tearing of everything, not a statistic",
+    "chunks": [
+     "orthodoxy#205"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G121": {
+  "echoes": [
+   {
+    "line": "Psalm 40:2-3 \u2014 \"He brought me up also out of a horrible pit... He has put a new song in my mouth\" (WEB)",
+    "chunks": [
+     "Psalms 40:1-5"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 for two years together nothing would abide with him but damnation and the expectation of it \u2014 and the man who wrote that sentence was, by then, on the far side of it, telling the story",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#161"
+    ]
+   },
+   {
+    "line": "Psalm 30:5 \u2014 \"weeping may stay for the night, but joy comes in the morning\" (WEB)",
+    "chunks": [
+     "Psalms 30:1-5"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Matthew 27:5 (Judas went out and hanged himself \u2014 topically the nearest suicide in Scripture, and exactly the wrong ending to set before a man reading his own old notebook; this entry is told from the far side, in gratitude)",
+   "chunks": [
+    "Matthew 27:1-5"
+   ]
+  }
+ },
+ "G122": {
+  "echoes": [
+   {
+    "line": "2 Timothy 1:7 \u2014 \"For God didn't give us a spirit of fear, but of power, love, and self-control\" (WEB)",
+    "chunks": [
+     "2 Timothy 1:6-10"
+    ]
+   },
+   {
+    "line": "Joshua 1:9 \u2014 \"Be strong and courageous... for the LORD your God is with you wherever you go\" (WEB)",
+    "chunks": [
+     "Joshua 1:6-10"
+    ]
+   },
+   {
+    "line": "Ignatius, *Spiritual Exercises* \u2014 the rules for desolation: in time of desolation never make a change, but stand firm in the resolutions made before it; fear is treated as a voice to be answered, not obeyed",
+    "chunks": [
+     "ignatius-spiritual-exercises#13"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G123": {
+  "echoes": [
+   {
+    "line": "Philippians 1:6 \u2014 \"he who began a good work in you will perfect it until the day of Jesus Christ\" (WEB)",
+    "chunks": [
+     "Philippians 1:6-10"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 accidie, \"heaviness or weariness of heart,\" the sixth combat: the restlessness that cannot stay with the work in front of it and despises the place where it stands",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1446"
+    ]
+   },
+   {
+    "line": "Galatians 6:9 \u2014 \"Let's not be weary in doing good, for we will reap in due season, if we don't give up\" (WEB)",
+    "chunks": [
+     "Galatians 6:6-10"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G124": {
+  "echoes": [
+   {
+    "line": "1 John 3:20 \u2014 \"God is greater than our heart, and he knows all things\" (WEB)",
+    "chunks": [
+     "1 John 3:16-20"
+    ]
+   },
+   {
+    "line": "Luther, *Commentary on Galatians* \u2014 the Law reveals guilt, fills the conscience with terror, and drives men to despair; the gospel answers the terrified conscience not with more effort but with Christ given for it",
+    "chunks": [
+     "luther-galatians#20"
+    ]
+   },
+   {
+    "line": "Hebrews 10:19-22 \u2014 \"let's draw near with a sincere heart in full assurance of faith\" (WEB)",
+    "chunks": [
+     "Hebrews 10:16-20",
+     "Hebrews 10:21-25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G125": {
+  "echoes": [
+   {
+    "line": "Psalm 116:1-2 \u2014 \"because he has inclined his ear to me, therefore I will call on him as long as I live\" (WEB)",
+    "chunks": [
+     "Psalms 116:1-5"
+    ]
+   },
+   {
+    "line": "Mark 7:34-35 \u2014 \"'Ephphatha!' that is, 'Be opened!' His ears were opened\" (WEB)",
+    "chunks": [
+     "Mark 7:31-37"
+    ]
+   },
+   {
+    "line": "Traherne, *Centuries of Meditations* \u2014 the senses themselves as a gift that declares the world is yours; what the ears and eyes take in is treated as treasure, which names what is being lost",
+    "chunks": [
+     "centuries-of-meditations__centuriesmedita00trahgoog#56"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G126": {
+  "echoes": [
+   {
+    "line": "Psalm 146:3-5 \u2014 \"Do not put your trust in princes... happy is he whose help is the God of Jacob\" (WEB)",
+    "chunks": [
+     "Psalms 146:1-5"
+    ]
+   },
+   {
+    "line": "2 Corinthians 4:7 \u2014 \"we have this treasure in clay vessels\" (WEB)",
+    "chunks": [
+     "2 Corinthians 4:6-10"
+    ]
+   },
+   {
+    "line": "Chrysostom, *Exhortation to Theodore After His Fall* \u2014 a letter written to a gifted young leader who had fallen, urging that no fall is final and restoration is possible",
+    "chunks": [
+     "an-exhortation-to-theodore-after-his-fall__st-chrysostom-on-the-priesthood-ascetic-treatises-select-homilies-and-letters-homilies-on-the-statutes#515"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G127": {
+  "echoes": [
+   {
+    "line": "John 6:68 \u2014 \"Lord, to whom shall we go? You have the words of eternal life\" (WEB)",
+    "chunks": [
+     "John 6:66-71"
+    ]
+   },
+   {
+    "line": "Mark 9:24 \u2014 \"I believe; help my unbelief\" (WEB)",
+    "chunks": [
+     "Mark 9:21-25"
+    ]
+   },
+   {
+    "line": "Pascal, *Pens\u00e9es* \u2014 \"The heart has its reasons, which reason does not know\" \u2014 faith held beneath and beyond the arguments that failed",
+    "chunks": [
+     "pascal-pensees#190"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G128": {
+  "echoes": [
+   {
+    "line": "Hebrews 11:13-16 \u2014 \"they confessed that they were strangers and pilgrims on the earth... they desire a better country\" (WEB)",
+    "chunks": [
+     "Hebrews 11:11-15",
+     "Hebrews 11:16-20"
+    ]
+   },
+   {
+    "line": "Psalm 122:1 \u2014 \"I was glad when they said to me, 'Let's go to the LORD's house'\" (WEB)",
+    "chunks": [
+     "Psalms 122:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *City of God* \u2014 God's city on earth is a pilgrim people, sojourning here below, never identical with one congregation or place",
+    "chunks": [
+     "the-city-of-god__npnf1-02-st-augustine-city-of-god-and-christian-doctrine#1386"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G129": {
+  "echoes": [
+   {
+    "line": "Psalm 116:15 \u2014 \"Precious in the sight of the LORD is the death of his saints\" (WEB)",
+    "chunks": [
+     "Psalms 116:11-15"
+    ]
+   },
+   {
+    "line": "John 11:21, 35 \u2014 \"Lord, if you had been here, my brother would not have died... Jesus wept\" (WEB)",
+    "chunks": [
+     "John 11:21-25",
+     "John 11:31-35"
+    ]
+   },
+   {
+    "line": "Donne, *Devotions* \u2014 \"every man is a piece of the continent\"; no one is an island, and every death diminishes the living who prayed",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#311"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "James 5:15 (\"the prayer of faith will save him who is sick\" \u2014 retrieved as a formula that faithful prayer mechanically heals; this entry prayed in faith and she died)",
+   "chunks": [
+    "James 5:11-15"
+   ]
+  }
+ },
+ "G130": {
+  "echoes": [
+   {
+    "line": "Luke 18:1-8 \u2014 the persistent widow: \"he told them a parable to the effect that they ought always to pray, and not to faint\" (WEB)",
+    "chunks": [
+     "Luke 18:1-5",
+     "Luke 18:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 13 \u2014 \"How long, O LORD? Will you forget me forever?\" (WEB)",
+    "chunks": [
+     "Psalms 13:1-6"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IX \u2014 Monica's years of tears for her son: God \"despisedst not her tears, when, pouring down, they watered the earth\"",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#153"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G131": {
+  "echoes": [
+   {
+    "line": "Luke 23:42-43 \u2014 \"Jesus, remember me when you come into your Kingdom... Today you will be with me in Paradise\" (WEB)",
+    "chunks": [
+     "Luke 23:41-45"
+    ]
+   },
+   {
+    "line": "Psalm 23:4 \u2014 \"even though I walk through the valley of the shadow of death, I will fear no evil, for you are with me\" (WEB)",
+    "chunks": [
+     "Psalms 23:1-6"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IX \u2014 the window at Ostia and his mother Monica's death soon after: a parent's faith, long prayed over, seen whole at the end",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#557"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G132": {
+  "echoes": [
+   {
+    "line": "Mark 9:24 \u2014 the father's cry: \"I believe; help my unbelief\" (WEB)",
+    "chunks": [
+     "Mark 9:21-25"
+    ]
+   },
+   {
+    "line": "Jude 22 \u2014 \"on some have mercy, who are in doubt\" (WEB)",
+    "chunks": [
+     "Jude 1:21-25"
+    ]
+   },
+   {
+    "line": "Chesterton, *Orthodoxy* \u2014 \"The madman is not the man who has lost his reason\" \u2014 on reason's limits, and faith as sanity rather than blindness",
+    "chunks": [
+     "orthodoxy#34"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G133": {
+  "echoes": [
+   {
+    "line": "Romans 6:3-4 \u2014 \"buried with him through baptism into death... we also walk in newness of life\" (WEB)",
+    "chunks": [
+     "Romans 6:1-5"
+    ]
+   },
+   {
+    "line": "3 John 4 \u2014 \"I have no greater joy than this: to hear about my children walking in truth\" (WEB)",
+    "chunks": [
+     "3 John 1:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* VIII \u2014 Augustine baptized at Milan together with Alypius and his own son Adeodatus: a parent and child in the same water",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#551"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G134": {
+  "echoes": [
+   {
+    "line": "Psalm 42:1-2 \u2014 \"as the deer pants for the water brooks, so my soul pants after you, God... my soul thirsts for God, for the living God\" (WEB)",
+    "chunks": [
+     "Psalms 42:1-5"
+    ]
+   },
+   {
+    "line": "Matthew 5:6 \u2014 \"blessed are those who hunger and thirst after righteousness, for they shall be filled\" (WEB)",
+    "chunks": [
+     "Matthew 5:6-10"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* I \u2014 \"our hearts are restless till they find rest in Thee\": the ache itself as the soul's true north",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#8",
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#14"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G135": {
+  "echoes": [
+   {
+    "line": "Exodus 20:8-10 \u2014 \"remember the Sabbath day, to keep it holy... in it you shall do no work\" (WEB)",
+    "chunks": [
+     "Exodus 20:6-10"
+    ]
+   },
+   {
+    "line": "Matthew 11:28-30 \u2014 \"Come to me, all you who labor... you will find rest for your souls\" (WEB)",
+    "chunks": [
+     "Matthew 11:26-30"
+    ]
+   },
+   {
+    "line": "Law, *A Serious Call to a Devout and Holy Life* \u2014 fixed hours of prayer and a ruled day: devotion kept by structure, not by mood or spare time",
+    "chunks": [
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#2"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G136": {
+  "echoes": [
+   {
+    "line": "Isaiah 58:6-7 \u2014 \"isn't this the fast that I have chosen: to release the bonds of wickedness... to share your bread with the hungry\" (WEB)",
+    "chunks": [
+     "Isaiah 58:6-10"
+    ]
+   },
+   {
+    "line": "Matthew 4:4 \u2014 \"man shall not live by bread alone, but by every word that proceeds out of God's mouth\" (WEB)",
+    "chunks": [
+     "Matthew 4:1-5"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 on fasting: \"one and the same rule of fasting cannot be observed by everybody\" \u2014 fasting measured by what it exposes and heals, not by heroics",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#17",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#1457"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G137": {
+  "echoes": [
+   {
+    "line": "1 Kings 19:11-12 \u2014 God not in the wind, earthquake, or fire, but in \"a still, small voice\" (WEB)",
+    "chunks": [
+     "1 Kings 19:11-15"
+    ]
+   },
+   {
+    "line": "Psalm 131 \u2014 \"my soul is like a weaned child with its mother\" \u2014 quiet instead of striving (WEB)",
+    "chunks": [
+     "Psalms 131:1-3"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 \"I went forth out of the scanty works and ways of my\" own making: God met in the unremarkable dark, not the mountaintop experience",
+    "chunks": [
+     "john-of-the-cross-dark-night#122"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G138": {
+  "echoes": [
+   {
+    "line": "Psalm 46:10 \u2014 \"be still, and know that I am God\" (WEB)",
+    "chunks": [
+     "Psalms 46:6-11"
+    ]
+   },
+   {
+    "line": "Lamentations 3:26-28 \u2014 \"it is good that a man should hope and quietly wait... let him sit alone and keep silent\" (WEB)",
+    "chunks": [
+     "Lamentations 3:26-30"
+    ]
+   },
+   {
+    "line": "Athanasius, *Life of Antony* \u2014 the desert fathers \"practised the discipline in solitude,\" where the thoughts a man outruns at home meet him in the quiet",
+    "chunks": [
+     "the-life-of-antony__the-life-of-antony-by-saint-athanasius-of-alexandria#8"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G139": {
+  "echoes": [
+   {
+    "line": "Job 42:3 \u2014 \"I have uttered what I did not understand, things too wonderful for me, which I didn't know\" (WEB)",
+    "chunks": [
+     "Job 42:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 137:8-9 \u2014 the Bible's own violent cry left standing in the canon, grief and rage prayed raw rather than edited out (WEB)",
+    "chunks": [
+     "Psalms 137:6-9"
+    ]
+   },
+   {
+    "line": "Origen, *Philocalia* \u2014 the Word \"arranged for certain stumbling-blocks\" in Scripture on purpose, so hard passages drive the reader beneath the letter instead of away",
+    "chunks": [
+     "the-philocalia-of-origen__thephilocaliaofo00origuoft#68"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G140": {
+  "echoes": [
+   {
+    "line": "Genesis 18:25 \u2014 Abraham's plea: \"Shall not the Judge of all the earth do right?\" (WEB)",
+    "chunks": [
+     "Genesis 18:21-25"
+    ]
+   },
+   {
+    "line": "Romans 11:33 \u2014 \"how unsearchable are his judgments, and his ways past tracing out\" (WEB)",
+    "chunks": [
+     "Romans 11:31-36"
+    ]
+   },
+   {
+    "line": "MacDonald, *Unspoken Sermons* (\"The Consuming Fire\") \u2014 what cannot be loved out of us must be \"burned out of us by the fire of God\": judgment as God's purifying love, not his indifference",
+    "chunks": [
+     "unspoken-sermons-first-third-series__unspokensermonsf0000macd#197"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "John 3:18 (\"he who doesn't believe has been judged already\" \u2014 retrieved as a settled verdict on the uncle; this entry is pleading with the Judge's character, not asking for a sentence)",
+   "chunks": [
+    "John 3:16-20"
+   ]
+  }
+ },
+ "G141": {
+  "echoes": [
+   {
+    "line": "Proverbs 24:17-18 \u2014 \"don't rejoice when your enemy falls... lest the LORD see it, and it displease him\" (WEB)",
+    "chunks": [
+     "Proverbs 24:16-20"
+    ]
+   },
+   {
+    "line": "Romans 12:20-21 \u2014 \"if your enemy is hungry, feed him... overcome evil with good\" (WEB)",
+    "chunks": [
+     "Romans 12:16-21"
+    ]
+   },
+   {
+    "line": "F\u00e9nelon, *Spiritual Letters* \u2014 on self-love exposed even in our respectable feelings, and the ingenuousness that costs self-love its hiding places",
+    "chunks": [
+     "fenelon-spiritual-letters#53"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 58:10 (\"the righteous shall rejoice when he sees the vengeance\" \u2014 same topic, but it blesses the exact gladness this entry is ashamed of)",
+   "chunks": [
+    "Psalms 58:6-11"
+   ]
+  }
+ },
+ "G142": {
+  "echoes": [
+   {
+    "line": "Psalm 73:2-3, 16-17 \u2014 \"I was envious of the arrogant... until I went into the sanctuary of God\" (WEB)",
+    "chunks": [
+     "Psalms 73:1-5",
+     "Psalms 73:16-20"
+    ]
+   },
+   {
+    "line": "John 21:21-22 \u2014 Peter about the other disciple: \"Lord, what about this man?... what is that to you? You follow me\" (WEB)",
+    "chunks": [
+     "John 21:21-25"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 Bunyan tormented by others' assurance while he felt himself \"more loathsome in mine own eyes,\" envying believers who seemed at rest",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#116"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G143": {
+  "echoes": [
+   {
+    "line": "John 1:47-48 \u2014 Nathanael: \"how do you know me?\" \u2014 \"before Philip called you, when you were under the fig tree, I saw you\" (WEB)",
+    "chunks": [
+     "John 1:46-51"
+    ]
+   },
+   {
+    "line": "Psalm 139:1-3 \u2014 \"O LORD, you have searched me, and you know me\" (WEB)",
+    "chunks": [
+     "Psalms 139:1-5"
+    ]
+   },
+   {
+    "line": "Fox, *Epistles* \u2014 on \"answering that of God in every one\": the mentor who speaks to the divine seed in a person rather than to their performance",
+    "chunks": [
+     "selections-from-the-epistles-of-george-fox__selectionsfrome00tukegoog#59"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G144": {
+  "echoes": [
+   {
+    "line": "2 Kings 2:12 \u2014 Elisha at Elijah's departure: \"My father, my father!\" (WEB)",
+    "chunks": [
+     "2 Kings 2:11-15"
+    ]
+   },
+   {
+    "line": "Psalm 61:2 \u2014 \"when my heart is overwhelmed, lead me to the rock that is higher than I\" (WEB)",
+    "chunks": [
+     "Psalms 61:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IV \u2014 on his friend's death: \"Mine eyes sought him everywhere\" \u2014 grief for the one who knew you whole",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#178"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G145": {
+  "echoes": [
+   {
+    "line": "Matthew 25:36, 40 \u2014 \"I was sick, and you visited me... as you did it to one of the least of these, you did it to me\" (WEB)",
+    "chunks": [
+     "Matthew 25:36-40"
+    ]
+   },
+   {
+    "line": "Psalm 23:4 \u2014 \"your rod and your staff, they comfort me\" \u2014 prayed over a stranger in the valley (WEB)",
+    "chunks": [
+     "Psalms 23:1-6"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 \"we should establish ourselves in a sense of God's presence\" in the humblest task at hand, a hospital room like a kitchen",
+    "chunks": [
+     "brother-lawrence-practice#5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G146": {
+  "echoes": [
+   {
+    "line": "Mark 9:24 \u2014 \"I believe; help my unbelief\" \u2014 the grammar of an obedience that runs ahead of feeling (WEB)",
+    "chunks": [
+     "Mark 9:21-25"
+    ]
+   },
+   {
+    "line": "Matthew 18:21-22 \u2014 \"Lord, how often shall my brother sin against me, and I forgive him? Until seven times?... until seventy times seven\" (WEB)",
+    "chunks": [
+     "Matthew 18:21-25"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* II.19 \u2014 \"Of bearing injuries, and who shall be approved as truly patient\": forgiveness as a practice carried before it is a feeling felt",
+    "chunks": [
+     "kempis-imitation-of-christ#3",
+     "kempis-imitation-of-christ#180"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G147": {
+  "echoes": [
+   {
+    "line": "Psalm 62:8 \u2014 \"pour out your heart before him; God is a refuge for us\" (WEB)",
+    "chunks": [
+     "Psalms 62:6-12"
+    ]
+   },
+   {
+    "line": "Jeremiah 20:7-9 \u2014 the prophet's raw accusation against God, kept in Scripture: \"O LORD, you have deceived me, and I was deceived\" (WEB)",
+    "chunks": [
+     "Jeremiah 20:6-10"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations* \u2014 \"all shall be well\" spoken to a soul at war with how God has governed things, not around the anger but through it",
+    "chunks": [
+     "julian-revelations#79",
+     "julian-revelations#80",
+     "julian-revelations#81",
+     "julian-revelations#100",
+     "julian-revelations#240",
+     "julian-revelations#254"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Romans 9:20 (\"who are you, a human being, to talk back to God?\" \u2014 retrieved as a rebuke that silences the prayer; this entry's whole movement is that the honest sentence can be said and survived)",
+   "chunks": [
+    "Romans 9:16-20"
+   ]
+  }
+ },
+ "G148": {
+  "echoes": [
+   {
+    "line": "Matthew 18:2-4 \u2014 \"unless you turn and become as little children, you will in no way enter into the Kingdom of Heaven\" (WEB)",
+    "chunks": [
+     "Matthew 18:1-5"
+    ]
+   },
+   {
+    "line": "Luke 10:21 \u2014 \"you have hidden these things from the wise and understanding, and revealed them to little children\" (WEB)",
+    "chunks": [
+     "Luke 10:21-25"
+    ]
+   },
+   {
+    "line": "Traherne, *Centuries of Meditations* \u2014 \"You never enjoy the world aright till the sea itself floweth in your veins\": the child's unqualified wonder recovered as the mature faith",
+    "chunks": [
+     "centuries-of-meditations__centuriesmedita00trahgoog#26"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G149": {
+  "echoes": [
+   {
+    "line": "Psalm 42:11 \u2014 \"why are you in despair, my soul?... Hope in God; for I shall again praise him\" \u2014 a song sung at the self, from inside the despair (WEB)",
+    "chunks": [
+     "Psalms 42:6-11"
+    ]
+   },
+   {
+    "line": "Psalm 51:17 \u2014 \"the sacrifices of God are a broken spirit; a broken and contrite heart, O God, you will not despise\" (WEB)",
+    "chunks": [
+     "Psalms 51:16-19"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple* (\"Aaron\") \u2014 the minister whose heart must be dressed before his voice: \"great Aaron's bell\" rung by a man conscious of his own unfitness",
+    "chunks": [
+     "herbert-the-temple#125"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G150": {
+  "echoes": [
+   {
+    "line": "Micah 6:8 \u2014 \"what does the LORD require of you, but to act justly, to love mercy, and to walk humbly with your God?\" (WEB)",
+    "chunks": [
+     "Micah 6:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 37:3 \u2014 \"trust in the LORD, and do good; dwell in the land, and enjoy safe pasture\" \u2014 staying put as the obedience (WEB)",
+    "chunks": [
+     "Psalms 37:1-5"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* \u2014 Christian, \"a man clothed with rags,\" fleeing his own town while neighbors mock and plead: faithfulness begun under the eyes of everyone who knew him",
+    "chunks": [
+     "bunyan-pilgrims-progress#24"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G151": {
+  "echoes": [
+   {
+    "line": "Genesis 12:1 \u2014 \"Go out of your country, and from your family, and from your father's house, to the land that I will show you\" (WEB)",
+    "chunks": [
+     "Genesis 12:1-5"
+    ]
+   },
+   {
+    "line": "Hebrews 11:8 \u2014 \"By faith, Abraham, when he was called, obeyed to go out... and he went out, not knowing where he went\"",
+    "chunks": [
+     "Hebrews 11:6-10"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* \u2014 Christian flees the City of Destruction with his fingers in his ears, crying \"Life! life! eternal life!\", leaving everyone he loves behind him",
+    "chunks": [
+     "bunyan-pilgrims-progress#30"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G152": {
+  "echoes": [
+   {
+    "line": "John 14:2 \u2014 \"In my Father's house are many homes. If it weren't so, I would have told you\" (WEB)",
+    "chunks": [
+     "John 14:1-5"
+    ]
+   },
+   {
+    "line": "2 Corinthians 5:1 \u2014 \"if the earthly house of our tent is dissolved, we have a building from God, a house not made with hands, eternal in the heavens\"",
+    "chunks": [
+     "2 Corinthians 5:1-5"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* \u2014 \"hold thyself as an exile and a pilgrim upon the earth\"; no earthly house is the lasting home",
+    "chunks": [
+     "kempis-imitation-of-christ#43"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G153": {
+  "echoes": [
+   {
+    "line": "Song of Solomon 2:11-13 \u2014 \"For behold, the winter is past. The rain is over and gone. The flowers appear on the earth\" (WEB)",
+    "chunks": [
+     "Song of Solomon 2:11-17"
+    ]
+   },
+   {
+    "line": "Isaiah 43:19 \u2014 \"Behold, I will do a new thing. It springs out now\"",
+    "chunks": [
+     "Isaiah 43:16-20"
+    ]
+   },
+   {
+    "line": "Bernard, *On Loving God* \u2014 the degrees of love: love maturing past need into love for the beloved's own sake",
+    "chunks": [
+     "on-loving-god-by-st-bernard-of-clairvaux__on-loving-god-by-saint-bernard-of-clairvaux#14",
+     "on-loving-god-by-st-bernard-of-clairvaux__on-loving-god-by-saint-bernard-of-clairvaux#15"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G154": {
+  "echoes": [
+   {
+    "line": "Psalm 90:12 \u2014 \"So teach us to number our days, that we may gain a heart of wisdom\" (WEB)",
+    "chunks": [
+     "Psalms 90:11-17"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 3:1 \u2014 \"For everything there is a season, and a time for every purpose under heaven\"",
+    "chunks": [
+     "Ecclesiastes 3:1-5"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I.20 \u2014 \"Of the love of solitude and silence\": the quiet season loved and used, not fled or wasted",
+    "chunks": [
+     "kempis-imitation-of-christ#0",
+     "kempis-imitation-of-christ#53"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G155": {
+  "echoes": [
+   {
+    "line": "Psalm 68:5 \u2014 \"A father of the fatherless, and a defender of the widows, is God in his holy habitation\" (WEB)",
+    "chunks": [
+     "Psalms 68:1-5"
+    ]
+   },
+   {
+    "line": "1 Timothy 5:5 \u2014 \"she who is a widow indeed... trusts in God and continues in prayer night and day\"",
+    "chunks": [
+     "1 Timothy 5:1-5"
+    ]
+   },
+   {
+    "line": "Chrysostom, *Letter to a Young Widow* \u2014 the young widow who faced \"the iron furnace of widowhood\" before her time, and bore it bravely",
+    "chunks": [
+     "an-exhortation-to-theodore-after-his-fall__st-chrysostom-on-the-priesthood-ascetic-treatises-select-homilies-and-letters-homilies-on-the-statutes#5"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "1 Timothy 5:14 (\"I desire therefore that the younger widows marry\" \u2014 retrieved as a next-step directive; she is eight months into grief with toddlers asking questions, not asking whether to remarry)",
+   "chunks": [
+    "1 Timothy 5:11-15"
+   ]
+  }
+ },
+ "G156": {
+  "echoes": [
+   {
+    "line": "Genesis 2:18 \u2014 \"It is not good that the man should be alone. I will make him a helper comparable to him\" (WEB)",
+    "chunks": [
+     "Genesis 2:16-20"
+    ]
+   },
+   {
+    "line": "Hebrews 13:4 \u2014 \"Let marriage be held in honor among all\"",
+    "chunks": [
+     "Hebrews 13:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* VI \u2014 betrothed to another while his heart was still torn and wounded from the woman taken from his side; beginning again over an unhealed bond",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#363"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "1 Corinthians 7:40 (\"she is happier if she remains as she is\" \u2014 lands as a ranking that makes his engagement the lesser, guiltier choice; the chapter itself permits the marriage)",
+   "chunks": [
+    "1 Corinthians 7:36-40"
+   ]
+  }
+ },
+ "G157": {
+  "echoes": [
+   {
+    "line": "Malachi 4:6 \u2014 \"He will turn the hearts of the fathers to the children, and the hearts of the children to their fathers\" (WEB)",
+    "chunks": [
+     "Malachi 4:1-6"
+    ]
+   },
+   {
+    "line": "Romans 12:18 \u2014 \"If it is possible, as much as it is up to you, be at peace with all men\"",
+    "chunks": [
+     "Romans 12:16-21"
+    ]
+   },
+   {
+    "line": "Baxter, *The Reformed Pastor* \u2014 Baxter's rule of going personally to every family, and going back for the ones who refuse to come",
+    "chunks": [
+     "the-reformed-pastor-a-discourse-on-the-pastoral-office__reformedpastor00baxtgoog#50"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G158": {
+  "echoes": [
+   {
+    "line": "Proverbs 18:24 \u2014 \"there is a friend who sticks closer than a brother\" (WEB)",
+    "chunks": [
+     "Proverbs 18:21-24"
+    ]
+   },
+   {
+    "line": "Job 19:14 \u2014 \"My relatives have gone away. My familiar friends have forgotten me\"",
+    "chunks": [
+     "Job 19:11-15"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* XVI \u2014 \"How friendship is indissoluble\": what lasting friendship is, and what actually dissolves it",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#2785",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#2862",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#3142",
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#3145"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G159": {
+  "echoes": [
+   {
+    "line": "Ecclesiastes 4:9-10 \u2014 \"Two are better than one... For if they fall, the one will lift up his fellow\" (WEB)",
+    "chunks": [
+     "Ecclesiastes 4:6-10"
+    ]
+   },
+   {
+    "line": "Proverbs 27:9 \u2014 \"so does the sweetness of a man's friend from hearty counsel\"",
+    "chunks": [
+     "Proverbs 27:6-10"
+    ]
+   },
+   {
+    "line": "Traherne, *Centuries of Meditations* \u2014 friendship as one of God's great gifts: \"as a deep friendship meditates and intends the deepest designs\" for the friend's good",
+    "chunks": [
+     "centuries-of-meditations__centuriesmedita00trahgoog#49"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G160": {
+  "echoes": [
+   {
+    "line": "Romans 12:18 \u2014 \"If it is possible, as much as it is up to you, be at peace with all men\" (WEB)",
+    "chunks": [
+     "Romans 12:16-21"
+    ]
+   },
+   {
+    "line": "Proverbs 15:1 \u2014 \"A gentle answer turns away wrath, but a harsh word stirs up anger\"",
+    "chunks": [
+     "Proverbs 15:1-5"
+    ]
+   },
+   {
+    "line": "F\u00e9nelon, *Spiritual Letters* \u2014 on renouncing resentments and learning \"to suffer with patience certain crosses\" instead of repaying them",
+    "chunks": [
+     "fenelon-spiritual-letters#191"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G161": {
+  "echoes": [
+   {
+    "line": "Proverbs 22:1 \u2014 \"A good name is more desirable than great riches\" (WEB)",
+    "chunks": [
+     "Proverbs 22:1-5"
+    ]
+   },
+   {
+    "line": "Psalm 69:19-20 \u2014 \"You know my reproach, my shame, and my dishonor. My adversaries are all before you\"",
+    "chunks": [
+     "Psalms 69:16-20"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 Bunyan vilified, slandered, and reproached in his own town for his preaching: \"rejoice in reproaches for Christ's sake\"",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#298"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G162": {
+  "echoes": [
+   {
+    "line": "Acts 2:46-47 \u2014 \"Day by day... breaking bread at home, they took their food with gladness and singleness of heart, praising God\" (WEB)",
+    "chunks": [
+     "Acts 2:41-47"
+    ]
+   },
+   {
+    "line": "Romans 12:5 \u2014 \"we, who are many, are one body in Christ, and individually members one of another\"",
+    "chunks": [
+     "Romans 12:1-5"
+    ]
+   },
+   {
+    "line": "Cassian, *Conferences* \u2014 the common life of the brothers, where \"all things were possessed in common\" and no one called anything his own",
+    "chunks": [
+     "the-conferences-of-john-cassian__npnf2-11-sulpitius-severus-vincent-of-lerins-john-cassian#134"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G163": {
+  "echoes": [
+   {
+    "line": "2 Corinthians 8:2-3 \u2014 \"in a severe ordeal of affliction, the abundance of their joy and their deep poverty overflowed in the riches of their generosity\" (WEB)",
+    "chunks": [
+     "2 Corinthians 8:1-5"
+    ]
+   },
+   {
+    "line": "Mark 12:43-44 \u2014 the widow who \"put in all that she had, even all her living\"",
+    "chunks": [
+     "Mark 12:41-44"
+    ]
+   },
+   {
+    "line": "Bonaventure, *Life of St Francis* \u2014 Francis and his brothers as \"lovers of holy poverty,\" giving away what little they had",
+    "chunks": [
+     "the-life-of-st-francis-of-assisi-from-the-legenda-santa-francisci-of-st-bonaventura__lifeofstfranciso00bona#1"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G164": {
+  "echoes": [
+   {
+    "line": "Luke 13:4-5 \u2014 \"those eighteen, on whom the tower in Siloam fell and killed them; do you think that they were worse offenders than all the men who dwell in Jerusalem? I tell you, no\" (WEB)",
+    "chunks": [
+     "Luke 13:1-5"
+    ]
+   },
+   {
+    "line": "Donne, *Devotions* XVII \u2014 \"No man is an island, entire of itself; every man is a piece of the continent\" \u2014 a neighbor's ruin is never not yours",
+    "chunks": [
+     "devotions-by-j-donne-with-two-sermons__devotionsbyjdon00donngoog#311"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 91:7 (\"a thousand may fall at your side, ten thousand at your right hand, but it will not come near you\" \u2014 retrieved as the reason his street was spared; Luke 13 forbids exactly that arithmetic)",
+   "chunks": [
+    "Luke 13:1-5",
+    "Luke 13:11-15",
+    "Luke 13:16-20",
+    "Luke 13:21-25",
+    "Luke 13:26-30",
+    "Luke 13:31-35",
+    "Luke 13:6-10",
+    "Psalms 91:6-10"
+   ]
+  }
+ },
+ "G165": {
+  "echoes": [
+   {
+    "line": "Deuteronomy 31:8 \u2014 \"Yahweh himself is who goes before you. He will be with you. He will not fail you nor forsake you. Don't be afraid\" (WEB)",
+    "chunks": [
+     "Deuteronomy 31:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 121:8 \u2014 \"Yahweh will keep your going out and your coming in, from this time forward, and forever more\"",
+    "chunks": [
+     "Psalms 121:6-8"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence* \u2014 Lawrence's own years as a soldier and the wound he carried home; God's presence practiced in camp and on duty, not only in a kitchen",
+    "chunks": [
+     "brother-lawrence-practice#1"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G166": {
+  "echoes": [
+   {
+    "line": "Hebrews 11:13-16 \u2014 \"they confessed that they were strangers and pilgrims on the earth... they desire a better country, that is, a heavenly one\" (WEB)",
+    "chunks": [
+     "Hebrews 11:11-15",
+     "Hebrews 11:16-20"
+    ]
+   },
+   {
+    "line": "Psalm 39:12 \u2014 \"I am a stranger with you, a foreigner, as all my fathers were\"",
+    "chunks": [
+     "Psalms 39:11-13"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple* \u2014 \"The Pilgrimage\": the footsore pilgrim at the journey's end, finding the arriving stranger than the road",
+    "chunks": [
+     "herbert-the-temple#167"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G167": {
+  "echoes": [
+   {
+    "line": "Psalm 55:6-8 \u2014 \"Oh that I had wings like a dove! Then I would fly away, and be at rest. Behold, then I would wander far off. I would lodge in the wilderness\" (WEB)",
+    "chunks": [
+     "Psalms 55:6-10"
+    ]
+   },
+   {
+    "line": "Isaiah 2:4 \u2014 \"they shall beat their swords into plowshares, and their spears into pruning hooks; nation shall not lift up sword against nation, neither shall they learn war any more\"",
+    "chunks": [
+     "Isaiah 2:1-5"
+    ]
+   },
+   {
+    "line": "Augustine, *City of God* I \u2014 the hardships and calamities of war inflicted on the godly and the ungodly alike; what war did to a man is no verdict on his faith",
+    "chunks": [
+     "the-city-of-god__npnf1-02-st-augustine-city-of-god-and-christian-doctrine#197"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Psalm 144:1 (\"Blessed be Yahweh, my rock, who teaches my hands to war\" \u2014 war-making blessed and trained for; this entry is a man trying to get the war out of his head, not back into his hands)",
+   "chunks": [
+    "Psalms 144:1-5"
+   ]
+  }
+ },
+ "G168": {
+  "echoes": [
+   {
+    "line": "Matthew 25:36 \u2014 \"I was in prison, and you came to me\" (WEB)",
+    "chunks": [
+     "Matthew 25:36-40"
+    ]
+   },
+   {
+    "line": "Hebrews 13:3 \u2014 \"Remember those who are in bonds, as bound with them\"",
+    "chunks": [
+     "Hebrews 13:1-5"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding* \u2014 Bunyan on his own imprisonment in Bedford jail: \"there have lain now complete twelve years\" \u2014 written by a man who knew the inside of that room",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#304"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G169": {
+  "echoes": [
+   {
+    "line": "Psalm 146:7 \u2014 \"Yahweh sets the prisoners free\" (WEB)",
+    "chunks": [
+     "Psalms 146:6-10"
+    ]
+   },
+   {
+    "line": "Isaiah 61:1 \u2014 \"he has sent me to proclaim liberty to the captives, and release to those who are bound\"",
+    "chunks": [
+     "Isaiah 61:1-5"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple* \u2014 \"Hope\": the poet gives Hope his watch and receives an anchor in return \u2014 \"An anchor gave to me\"",
+    "chunks": [
+     "herbert-the-temple#148"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G170": {
+  "echoes": [
+   {
+    "line": "Exodus 23:9 \u2014 \"You shall not oppress an alien, for you know the heart of an alien, since you were aliens in the land of Egypt\" (WEB)",
+    "chunks": [
+     "Exodus 23:6-10"
+    ]
+   },
+   {
+    "line": "Deuteronomy 10:18-19 \u2014 \"He executes justice for the fatherless and widow and loves the foreigner... Therefore love the foreigner\"",
+    "chunks": [
+     "Deuteronomy 10:16-22"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* V \u2014 Monica following her son \"over sea and land,\" the mother whose crossing and prayers he only understood years later",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#288"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G171": {
+  "echoes": [
+   {
+    "line": "2 Timothy 1:5 \u2014 \"the sincere faith that is in you, which lived first in your grandmother Lois, and your mother Eunice\" (WEB)",
+    "chunks": [
+     "2 Timothy 1:1-5"
+    ]
+   },
+   {
+    "line": "2 Timothy 3:14-15 \u2014 \"from infancy you have known the holy Scriptures, which are able to make you wise for salvation\"",
+    "chunks": [
+     "2 Timothy 3:11-17"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* III \u2014 the bishop's word to Monica over her years of praying tears: \"it is not possible that the son of these tears should perish\"",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#161"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G172": {
+  "echoes": [
+   {
+    "line": "Genesis 3:19 \u2014 \"By the sweat of your face will you eat bread\" (WEB)",
+    "chunks": [
+     "Genesis 3:16-20"
+    ]
+   },
+   {
+    "line": "Psalm 104:23 \u2014 \"Man goes out to his work, to his labor until the evening\"",
+    "chunks": [
+     "Psalms 104:21-25"
+    ]
+   },
+   {
+    "line": "Law, *A Serious Call to a Devout and Holy Life* \u2014 devotion carried into \"the common way of our life,\" in every employment and state; the work itself is a place of following Christ",
+    "chunks": [
+     "a-serious-call-to-a-devout-and-holy-life__aseriouscalltoa01lawgoog#88"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G173": {
+  "echoes": [
+   {
+    "line": "Psalm 134:1 \u2014 \"Behold, bless Yahweh, all you servants of Yahweh, who stand by night in Yahweh's house!\" (WEB)",
+    "chunks": [
+     "Psalms 134:1-3"
+    ]
+   },
+   {
+    "line": "Psalm 121:4 \u2014 \"Behold, he who keeps Israel will neither slumber nor sleep\"",
+    "chunks": [
+     "Psalms 121:1-5"
+    ]
+   },
+   {
+    "line": "John of the Cross, *Dark Night* \u2014 \"the night of sense is common\": the night seasons come to everyone, and God does some of his work in the dark",
+    "chunks": [
+     "john-of-the-cross-dark-night#60"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G174": {
+  "echoes": [
+   {
+    "line": "Deuteronomy 6:7 \u2014 \"you shall talk of them when you sit in your house, and when you walk by the way, and when you lie down, and when you rise up\" (WEB)",
+    "chunks": [
+     "Deuteronomy 6:6-10"
+    ]
+   },
+   {
+    "line": "Psalm 1:2 \u2014 \"on his law he meditates day and night\"",
+    "chunks": [
+     "Psalms 1:1-6"
+    ]
+   },
+   {
+    "line": "Pascal, *Pens\u00e9es* \u2014 on diversion: man's misery comes from not being able to stay quietly with his own thoughts; all our running is from that room",
+    "chunks": [
+     "pascal-pensees#87"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G175": {
+  "echoes": [
+   {
+    "line": "Zechariah 4:10 \u2014 \"For who has despised the day of small things?\" (WEB)",
+    "chunks": [
+     "Zechariah 4:6-10"
+    ]
+   },
+   {
+    "line": "Colossians 3:17 \u2014 \"Whatever you do, in word or in deed, do all in the name of the Lord Jesus\"",
+    "chunks": [
+     "Colossians 3:16-20"
+    ]
+   },
+   {
+    "line": "Caussade, *Abandonment to Divine Providence* \u2014 \"the revelation of the present moment\": God met in the duty and the errand of the moment at hand, not only in set-apart hours",
+    "chunks": [
+     "abandonment-to-divine-providence#31",
+     "abandonment-to-divine-providence#119",
+     "abandonment-to-divine-providence#121"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G176": {
+  "echoes": [
+   {
+    "line": "Romans 12:15 \u2014 \"Rejoice with those who rejoice. Weep with those who weep\" (WEB)",
+    "chunks": [
+     "Romans 12:11-15"
+    ]
+   },
+   {
+    "line": "1 Corinthians 12:26 \u2014 \"When one member suffers, all the members suffer with it. When one member is honored, all the members rejoice with it\"",
+    "chunks": [
+     "1 Corinthians 12:26-31"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 3:4 \u2014 \"a time to weep, and a time to laugh\"",
+    "chunks": [
+     "Ecclesiastes 3:1-5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G177": {
+  "echoes": [
+   {
+    "line": "Psalm 126:2 \u2014 \"Then our mouth was filled with laughter, and our tongue with singing\" (WEB)",
+    "chunks": [
+     "Psalms 126:1-6"
+    ]
+   },
+   {
+    "line": "Proverbs 14:13 \u2014 \"Even in laughter the heart may be sorrowful, and the end of mirth is heaviness\"",
+    "chunks": [
+     "Proverbs 14:11-15"
+    ]
+   },
+   {
+    "line": "Ecclesiastes 3:4 \u2014 \"a time to weep, and a time to laugh; a time to mourn, and a time to dance\"",
+    "chunks": [
+     "Ecclesiastes 3:1-5"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Ecclesiastes 7:2 (\"it is better to go to the house of mourning than to go to the house of feasting\" \u2014 topical on funerals, but it lands as a rebuke of the laughter; this entry's laughter was love breaking through grief, and the guilt is already doing the accusing)",
+   "chunks": [
+    "Ecclesiastes 7:1-5"
+   ]
+  }
+ },
+ "G178": {
+  "echoes": [
+   {
+    "line": "Psalm 116:1-2 \u2014 \"I love the LORD, because he has heard my voice... Because he has turned his ear to me\" (WEB)",
+    "chunks": [
+     "Psalms 116:1-5"
+    ]
+   },
+   {
+    "line": "Genesis 28:20-21 \u2014 Jacob's conditional vow at Bethel, \"If God will be with me... then the LORD will be my God\" \u2014 trust still hedging its bets",
+    "chunks": [
+     "Genesis 28:16-22"
+    ]
+   },
+   {
+    "line": "Edwards, *Religious Affections* \u2014 on telling true gracious affections from mere feeling; trust rests on God's work, not on the strength of what we feel",
+    "chunks": [
+     "a-treatise-concerning-religious-affections-in-three-parts__atreatiseconcer00edwagoog#104"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G179": {
+  "echoes": [
+   {
+    "line": "Luke 15:20 \u2014 \"While he was still a long way off, his father saw him, and was moved with compassion, and ran, and fell on his neck, and kissed him\" (WEB)",
+    "chunks": [
+     "Luke 15:16-20"
+    ]
+   },
+   {
+    "line": "Luke 15:28-31 \u2014 the elder brother, angry, refusing to go in: \"he was angry, and would not go in\" \u2014 the questions and the old accounts, still unsettled",
+    "chunks": [
+     "Luke 15:26-32"
+    ]
+   },
+   {
+    "line": "Chrysostom, *Exhortation to Theodore After His Fall* \u2014 pleading that the one who has fallen be received back and never despaired of",
+    "chunks": [
+     "an-exhortation-to-theodore-after-his-fall__st-chrysostom-on-the-priesthood-ascetic-treatises-select-homilies-and-letters-homilies-on-the-statutes#350"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G180": {
+  "echoes": [
+   {
+    "line": "Genesis 33:4, 10 \u2014 \"Esau ran to meet him, embraced him, fell on his neck, kissed him, and they wept... to see your face is like seeing the face of God\" (WEB)",
+    "chunks": [
+     "Genesis 33:1-5",
+     "Genesis 33:6-10"
+    ]
+   },
+   {
+    "line": "Genesis 45:14-15 \u2014 Joseph weeping on Benjamin's neck, kissing all his brothers after the long estrangement",
+    "chunks": [
+     "Genesis 45:11-15"
+    ]
+   },
+   {
+    "line": "F\u00e9nelon, *Spiritual Letters* \u2014 on making haste to be reconciled to our brother rather than nursing the wound",
+    "chunks": [
+     "fenelon-spiritual-letters#176"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G181": {
+  "echoes": [
+   {
+    "line": "Matthew 5:23-24 \u2014 \"first be reconciled to your brother, and then come and offer your gift\" (WEB)",
+    "chunks": [
+     "Matthew 5:21-25"
+    ]
+   },
+   {
+    "line": "Luke 19:8 \u2014 Zacchaeus: \"If I have wrongfully exacted anything of anyone, I restore him fourfold\"",
+    "chunks": [
+     "Luke 19:6-10"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I \u2014 on accusing yourself and excusing your brother, instead of the other way round",
+    "chunks": [
+     "kempis-imitation-of-christ#92"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G182": {
+  "echoes": [
+   {
+    "line": "Romans 5:8 \u2014 \"while we were still sinners, Christ died for us\" (WEB)",
+    "chunks": [
+     "Romans 5:6-10"
+    ]
+   },
+   {
+    "line": "Ephesians 2:8-9 \u2014 \"by grace you have been saved through faith... it is the gift of God, not of works\"",
+    "chunks": [
+     "Ephesians 2:6-10"
+    ]
+   },
+   {
+    "line": "Bunyan, *Grace Abounding to the Chief of Sinners* \u2014 the man who saw himself more loathsome than a toad, met by exceeding mercy he had done nothing to earn",
+    "chunks": [
+     "grace-abounding-to-the-chief-of-sinners__bwb-t3-cbt-732#116"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Romans 6:1-2 (\"Shall we continue in sin, that grace may abound? May it never be!\" \u2014 topical on unearned grace, but aimed at presumption; this entry is trembling gratitude, not someone gaming forgiveness)",
+   "chunks": [
+    "Romans 6:1-5"
+   ]
+  }
+ },
+ "G183": {
+  "echoes": [
+   {
+    "line": "Philippians 1:23 \u2014 \"having the desire to depart and be with Christ, for that is very much better\" (WEB)",
+    "chunks": [
+     "Philippians 1:21-25"
+    ]
+   },
+   {
+    "line": "Psalm 23:4 \u2014 \"Even though I walk through the valley of the shadow of death, I will fear no evil, for you are with me\"",
+    "chunks": [
+     "Psalms 23:1-6"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* II \u2014 Mr. Standfast at the river: he had lived by hearsay and faith, and now went to live by sight; a calm, unhurried crossing",
+    "chunks": [
+     "bunyan-pilgrims-progress#731"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Hebrews 9:27 (\"it is appointed for men to die once, and after this, judgment\" \u2014 topical on death, but it speaks threat where this entry is peace; the writer is not avoiding the appointment, he's ready for it)",
+   "chunks": [
+    "Hebrews 9:26-28"
+   ]
+  }
+ },
+ "G184": {
+  "echoes": [
+   {
+    "line": "Psalm 116:15 \u2014 \"Precious in the sight of the LORD is the death of his saints\" (WEB)",
+    "chunks": [
+     "Psalms 116:11-15"
+    ]
+   },
+   {
+    "line": "Psalm 73:26 \u2014 \"My flesh and my heart fails, but God is the strength of my heart and my portion forever\"",
+    "chunks": [
+     "Psalms 73:26-28"
+    ]
+   },
+   {
+    "line": "Augustine, *Confessions* IX \u2014 Monica's death: unafraid, telling her sons \"lay this body anywhere,\" her care for earthly things already set down",
+    "chunks": [
+     "the-confessions-of-st-augustin__st-augustine-the-confessions-and-letters-of-st-augustine-with-a-sketch-of-his-life-and-work#580"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G185": {
+  "echoes": [
+   {
+    "line": "Psalm 128:6 \u2014 \"Yes, may you see your children's children. Peace be on Israel\" (WEB)",
+    "chunks": [
+     "Psalms 128:1-6"
+    ]
+   },
+   {
+    "line": "Proverbs 17:6 \u2014 \"Children's children are the crown of old men\"",
+    "chunks": [
+     "Proverbs 17:6-10"
+    ]
+   },
+   {
+    "line": "Traherne, *Centuries of Meditations* \u2014 the world seen with infant eyes, the streets pleasing as gold; wonder handed back to the old by the new",
+    "chunks": [
+     "centuries-of-meditations__centuriesmedita00trahgoog#71"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G186": {
+  "echoes": [
+   {
+    "line": "Psalm 19:1 \u2014 \"The heavens declare the glory of God. The expanse shows his handiwork\" (WEB)",
+    "chunks": [
+     "Psalms 19:1-5"
+    ]
+   },
+   {
+    "line": "Genesis 1:14-16 \u2014 the lights set in the expanse \"for signs, and for seasons,\" the greater light and the lesser",
+    "chunks": [
+     "Genesis 1:11-15",
+     "Genesis 1:16-20"
+    ]
+   },
+   {
+    "line": "Traherne, *Centuries of Meditations* \u2014 \"You never enjoy the world aright till the sea itself floweth in your veins\": creation received as God's own, wonder as worship",
+    "chunks": [
+     "centuries-of-meditations__centuriesmedita00trahgoog#26"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G187": {
+  "echoes": [
+   {
+    "line": "John 12:24 \u2014 \"unless a grain of wheat falls into the earth and dies, it remains by itself alone. But if it dies, it bears much fruit\" (WEB)",
+    "chunks": [
+     "John 12:21-25"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple*, \"The Flower\" \u2014 after frost and storm, God's returns are sweet and clean as flowers in spring; the withered thing blooms again",
+    "chunks": [
+     "herbert-the-temple#195"
+    ]
+   },
+   {
+    "line": "Isaiah 35:1-2 \u2014 \"The wilderness and the dry land will be glad. The desert will rejoice and blossom like a rose\"",
+    "chunks": [
+     "Isaiah 35:1-5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G188": {
+  "echoes": [
+   {
+    "line": "Lamentations 3:22-23 \u2014 \"his mercies never come to an end. They are new every morning. Great is your faithfulness\" (WEB)",
+    "chunks": [
+     "Lamentations 3:21-25"
+    ]
+   },
+   {
+    "line": "Psalm 130:6 \u2014 \"My soul longs for the Lord more than watchmen long for the morning\"",
+    "chunks": [
+     "Psalms 130:6-8"
+    ]
+   },
+   {
+    "line": "Julian of Norwich, *Revelations of Divine Love* \u2014 \"all shall be well, and all shall be well, and all manner of thing shall be well,\" spoken over a world of suffering, not around it",
+    "chunks": [
+     "julian-revelations#79",
+     "julian-revelations#80",
+     "julian-revelations#81",
+     "julian-revelations#100",
+     "julian-revelations#240",
+     "julian-revelations#254"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G189": {
+  "echoes": [
+   {
+    "line": "Luke 10:33-34 \u2014 the Samaritan \"was moved with compassion, came to him, and bound up his wounds\" (WEB)",
+    "chunks": [
+     "Luke 10:31-35"
+    ]
+   },
+   {
+    "line": "Hebrews 13:2 \u2014 \"Don't forget to show hospitality to strangers, for in doing so, some have entertained angels unawares\"",
+    "chunks": [
+     "Hebrews 13:1-5"
+    ]
+   },
+   {
+    "line": "Galatians 6:2 \u2014 \"Bear one another's burdens, and so fulfill the law of Christ\"",
+    "chunks": [
+     "Galatians 6:1-5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G190": {
+  "echoes": [
+   {
+    "line": "Philippians 1:3 \u2014 \"I thank my God whenever I remember you\" (WEB)",
+    "chunks": [
+     "Philippians 1:1-5"
+    ]
+   },
+   {
+    "line": "1 Thessalonians 1:2 \u2014 \"We always give thanks to God for all of you, mentioning you in our prayers\"",
+    "chunks": [
+     "1 Thessalonians 1:1-5"
+    ]
+   },
+   {
+    "line": "2 Timothy 1:5 \u2014 faith handed down and remembered across generations: \"the unfeigned faith that is in you, which lived first in your grandmother Lois, and your mother Eunice\"",
+    "chunks": [
+     "2 Timothy 1:1-5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G191": {
+  "echoes": [
+   {
+    "line": "Isaiah 65:21-22 \u2014 \"They will not build and another inhabit. They will not plant and another eat... for my chosen will long enjoy the work of their hands\" (WEB)",
+    "chunks": [
+     "Isaiah 65:21-25"
+    ]
+   },
+   {
+    "line": "John 4:38 \u2014 \"Other men have labored, and you have entered into their labor\" \u2014 said here in reverse: laboring so others enter in",
+    "chunks": [
+     "John 4:36-40"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G192": {
+  "echoes": [
+   {
+    "line": "Isaiah 61:3-4 \u2014 \"to give to them a garland for ashes... They will rebuild the ancient ruins. They will raise up the former devastations\" (WEB)",
+    "chunks": [
+     "Isaiah 61:1-5"
+    ]
+   },
+   {
+    "line": "Isaiah 43:2 \u2014 \"When you walk through the fire, you will not be burned, and flame will not scorch you\"",
+    "chunks": [
+     "Isaiah 43:1-5"
+    ]
+   },
+   {
+    "line": "Joel 2:25 \u2014 \"I will restore to you the years that the swarming locust has eaten\"",
+    "chunks": [
+     "Joel 2:21-25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G193": {
+  "echoes": [
+   {
+    "line": "Acts 5:29 \u2014 \"We must obey God rather than men\" (WEB)",
+    "chunks": [
+     "Acts 5:26-30"
+    ]
+   },
+   {
+    "line": "Bunyan, *Pilgrim's Progress* \u2014 Faithful at Vanity Fair, the town where all sorts of vanity are sold; he would buy only the truth, and it cost him his life",
+    "chunks": [
+     "bunyan-pilgrims-progress#221"
+    ]
+   },
+   {
+    "line": "Ephesians 4:25 \u2014 \"speak truth each one with his neighbor. For we are members of one another\"",
+    "chunks": [
+     "Ephesians 4:21-25"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G194": {
+  "echoes": [
+   {
+    "line": "James 1:27 \u2014 \"Pure religion and undefiled before our God and Father is this: to visit the fatherless and widows in their affliction\" (WEB)",
+    "chunks": [
+     "James 1:21-27"
+    ]
+   },
+   {
+    "line": "Psalm 68:5-6 \u2014 \"A father of the fatherless... God sets the lonely in families\"",
+    "chunks": [
+     "Psalms 68:1-5",
+     "Psalms 68:6-10"
+    ]
+   },
+   {
+    "line": "Matthew 18:5 \u2014 \"Whoever receives one such little child in my name receives me\"",
+    "chunks": [
+     "Matthew 18:1-5"
+    ]
+   }
+  ],
+  "negative": {
+   "line": "Ephesians 1:5 (\"he predestined us for adoption as children through Jesus Christ\" \u2014 same word, wrong subject: theological adoption of believers, not a frightened eleven-year-old getting a room of her own)",
+   "chunks": [
+    "Ephesians 1:1-5"
+   ]
+  }
+ },
+ "G195": {
+  "echoes": [
+   {
+    "line": "Philippians 4:11 \u2014 \"I have learned, in whatever state I am, to be content in it\" (WEB)",
+    "chunks": [
+     "Philippians 4:11-15"
+    ]
+   },
+   {
+    "line": "1 Timothy 6:6-8 \u2014 \"godliness with contentment is great gain... having food and clothing, we will be content with that\"",
+    "chunks": [
+     "1 Timothy 6:6-10"
+    ]
+   },
+   {
+    "line": "Caussade, *Abandonment to Divine Providence* \u2014 the duty of each present moment, faithfully fulfilled, as the place where God is hidden and found",
+    "chunks": [
+     "abandonment-to-divine-providence#34"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G196": {
+  "echoes": [
+   {
+    "line": "Mark 8:36 \u2014 \"For what does it profit a man, to gain the whole world, and forfeit his life?\" (WEB)",
+    "chunks": [
+     "Mark 8:36-38"
+    ]
+   },
+   {
+    "line": "Matthew 6:33 \u2014 \"But seek first God's Kingdom, and his righteousness; and all these things will be given to you as well\"",
+    "chunks": [
+     "Matthew 6:31-34"
+    ]
+   },
+   {
+    "line": "Kempis, *Imitation of Christ* I \u2014 \"Vanity of vanities, all is vanity, save to love God, and Him only to serve\": honours and advancement weighed and found light",
+    "chunks": [
+     "kempis-imitation-of-christ#12"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G197": {
+  "echoes": [
+   {
+    "line": "Philippians 3:13-14 \u2014 \"forgetting the things which are behind, and stretching forward to the things which are before, I press on toward the goal\" (WEB)",
+    "chunks": [
+     "Philippians 3:11-15"
+    ]
+   },
+   {
+    "line": "Isaiah 43:18-19 \u2014 \"Don't remember the former things, and don't consider the things of old. Behold, I will do a new thing\"",
+    "chunks": [
+     "Isaiah 43:16-20"
+    ]
+   },
+   {
+    "line": "Eckhart, *Selected Sermons* (Field 1909) \u2014 detachment: the man who finds God within himself can let go externals, holding every outward thing loosely",
+    "chunks": [
+     "eckhart-selected-sermons#61"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G198": {
+  "echoes": [
+   {
+    "line": "Psalm 78:4 \u2014 \"We will not hide them from their children, telling to the generation to come the praises of the LORD\" (WEB)",
+    "chunks": [
+     "Psalms 78:1-5"
+    ]
+   },
+   {
+    "line": "Deuteronomy 6:7 \u2014 \"you shall teach them diligently to your children, and shall talk of them when you sit in your house, and when you walk by the way\"",
+    "chunks": [
+     "Deuteronomy 6:6-10"
+    ]
+   },
+   {
+    "line": "2 Timothy 2:2 \u2014 \"the things which you have heard from me... entrust to faithful men, who will be able to teach others also\" \u2014 the handing-on, gladly done",
+    "chunks": [
+     "2 Timothy 2:1-5"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G199": {
+  "echoes": [
+   {
+    "line": "Psalm 90:17 \u2014 \"establish the work of our hands for us; yes, establish the work of our hands\" (WEB)",
+    "chunks": [
+     "Psalms 90:11-17"
+    ]
+   },
+   {
+    "line": "1 Corinthians 15:58 \u2014 \"your labor is not in vain in the Lord\"",
+    "chunks": [
+     "1 Corinthians 15:56-58"
+    ]
+   },
+   {
+    "line": "Herbert, *The Temple*, \"The Elixir\" \u2014 the servant with this clause makes drudgery divine: plain work, done as for God, outlasts the doing of it",
+    "chunks": [
+     "herbert-the-temple#212"
+    ]
+   }
+  ],
+  "negative": null
+ },
+ "G200": {
+  "echoes": [
+   {
+    "line": "Numbers 6:24-26 \u2014 \"The LORD bless you, and keep you. The LORD make his face to shine on you, and be gracious to you\" (WEB)",
+    "chunks": [
+     "Numbers 6:21-27"
+    ]
+   },
+   {
+    "line": "Psalm 92:12-14 \u2014 \"They will still bring forth fruit in old age. They will be full of sap and green\"",
+    "chunks": [
+     "Psalms 92:11-15"
+    ]
+   },
+   {
+    "line": "Brother Lawrence, *Practice of the Presence of God* \u2014 to the end, the time of business did not differ from the time of prayer; kitchen work and gate-latch work done in God's presence",
+    "chunks": [
+     "brother-lawrence-practice#25"
+    ]
+   }
+  ],
+  "negative": null
+ }
+}

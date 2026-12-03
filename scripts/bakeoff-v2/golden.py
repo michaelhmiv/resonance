@@ -12,7 +12,7 @@ def parse_golden(path=None):
     for block in re.split(r"\n### ", text)[1:]:
         head = block.splitlines()[0].strip()
         gid = head.split(" — ")[0].strip()
-        if not re.fullmatch(r"G\d\d", gid):
+        if not re.fullmatch(r"G\d+", gid):
             continue
         jm = re.search(r"\*\*Journal:\*\* \"(.+?)\"", block, re.S)
         echoes, negative = [], None
@@ -22,6 +22,8 @@ def parse_golden(path=None):
             if s.startswith("**Expected echoes:**"):
                 in_echoes = True
                 continue
+            if s.startswith("<!--"):
+                continue  # v3 verified-anchor comments ride along; never end the list
             if in_echoes and s and not s.startswith("- "):
                 in_echoes = False  # list is contiguous; anything else ends it
             if in_echoes and s.startswith("- "):
