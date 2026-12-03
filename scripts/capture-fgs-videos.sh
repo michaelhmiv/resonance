@@ -171,6 +171,25 @@ PY
 # y=0 never grabbed the shade on the AOSP launcher (run 1, frame 25).
 shade_open() { adb shell cmd statusbar expand-notifications; sleep 2; }
 shade_close() { adb shell cmd statusbar collapse; sleep 2; }
+# Full quick-settings panel: session-based media controls (expo-audio
+# posts no MediaStyle notification — run 6's notification dump held
+# zero Resonance records while its media session was PLAYING) are
+# rendered by SystemUI in the QS panel, NOT in the notifications-only
+# shade run 6 captured, which showed only Android System alerts.
+qs_open() { adb shell cmd statusbar expand-settings; sleep 2; }
+
+# Media gate: our session exists AND is actively playing. Used to
+# prove playback is live before any shade/lock screenshot is taken,
+# instead of trusting that the Play tap landed.
+media_playing() {
+  adb shell dumpsys media_session 2>/dev/null | grep -A6 "package=$PKG" | grep -q "state=PlaybackState {state=PLAYING"
+}
+# Keyguard gate: a real lock screen is on display (run 6's "lock
+# screen" was the home launcher — this AVD has no lock set by
+# default, so the power toggle woke straight past the keyguard).
+keyguard_showing() {
+  adb shell dumpsys window 2>/dev/null | grep -qiE "isKeyguardShowing=true|mDreamingLockscreen=true|KeyguardController.*mKeyguardShowing=true"
+}
 
 start_rec() { # start_rec <name>
   adb shell "screenrecord --size 1080x2400 --bit-rate 8000000 /sdcard/$1.mp4" >/dev/null 2>&1 &
@@ -443,23 +462,61 @@ shot b-note-card.png
 start_rec video-b-mediaplayback
 tap_xy $PLAY_XY
 sleep 4
+# Gate on the media session actually PLAYING before leaving the app;
+# a still screenshot of a paused note would fake the whole take.
+PLAYING=0
+for try in 1 2 3 4 5; do
+  if media_playing; then PLAYING=1; echo "media session PLAYING (try $try)"; break; fi
+  echo "media session not PLAYING yet (try $try)"
+  sleep 3
+done
 adb shell dumpsys media_session > "$OUT/dumpsys-media-session.txt" 2>/dev/null || true
-# Leave the app mid-playback; open the shade: media controls must show.
+if [ "$PLAYING" != "1" ]; then
+  echo "ERROR: playback never entered PLAYING state" >&2
+  shot fail-b-not-playing.png
+  stop_rec video-b-mediaplayback
+  exit 1
+fi
+# Give the keyguard something to engage BEFORE recording the lock
+# segment: this AVD ships with no lock, so run 6's power toggle woke
+# straight to the launcher and b-lockscreen.png was the home screen.
+adb shell locksettings set-pin 1234 >/dev/null 2>&1 || true
+# Leave the app mid-playback; open the FULL quick-settings panel:
+# that is where SystemUI renders the media controls for a session
+# (the notifications shade in run 6 held no Resonance card at all).
 adb shell input keyevent 3
 sleep 3
-shade_open
+qs_open
 shot b-shade.png
 sleep 8
 shade_close
 # Lock the phone, wake to the lock screen: playback still going.
+# Wake with KEYCODE_WAKEUP (224), not a second power toggle, and
+# gate the screenshot on the keyguard actually showing.
 adb shell input keyevent 26
 sleep 3
-adb shell input keyevent 26
+adb shell input keyevent 224
 sleep 2
+LOCKED=0
+for try in 1 2 3 4 5; do
+  if keyguard_showing; then LOCKED=1; echo "keyguard showing (try $try)"; break; fi
+  echo "keyguard not showing yet (try $try)"
+  sleep 2
+done
+if [ "$LOCKED" != "1" ]; then
+  echo "ERROR: lock screen never engaged (no keyguard after wake)" >&2
+  shot fail-b-no-keyguard.png
+  stop_rec video-b-mediaplayback
+  exit 1
+fi
 shot b-lockscreen.png
 sleep 5
-adb shell input swipe 540 2000 540 800 300   # dismiss lock screen (no PIN)
+# Dismiss the lock screen with the PIN set above, then clear it.
+adb shell input text 1234
+sleep 1
+adb shell input keyevent 66
 sleep 3
+adb shell locksettings clear --old 1234 >/dev/null 2>&1 || true
 adb shell dumpsys notification --noredact > "$OUT/dumpsys-notification-b.txt" 2>/dev/null || true
 stop_rec video-b-mediaplayback
 
