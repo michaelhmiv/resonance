@@ -48,6 +48,14 @@ raise SystemExit(0 if mean > 250 else 1)
 PY
 }
 anr_clear() {
+  # Only the LAUNCHER's ANR dialog may be tapped away. Inside our own
+  # app a white modal is the app's own dialog (run 1: ANR taps landed
+  # on a Settings row and opened a 'Clear vectors' confirmation).
+  local focus
+  focus=$(adb shell dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus' || true)
+  case "$focus" in
+    *"$PKG"*) echo "anr_clear skipped: our app is in focus"; return 0 ;;
+  esac
   for i in $(seq 1 8); do
     if anr_up; then
       if [ "$i" -le 3 ]; then tap_xy 400 1362; else tap_xy 400 1235; fi
@@ -110,6 +118,32 @@ tap_found() { # tap_found <pattern> -> 0 if tapped
   return 1
 }
 
+# First EditText (text input) on screen -> "x y". RN TextInputs map to
+# android.widget.EditText; their placeholder text does NOT reliably
+# appear in uiautomator dumps (run 1 hunted the placeholder 6 times).
+find_edittext() {
+  dump_ui
+  python3 - <<'PY'
+import re
+try:
+    xml = open('/tmp/ui.xml', encoding='utf-8').read()
+except Exception:
+    raise SystemExit(0)
+for m in re.finditer(r'<node[^>]*>', xml):
+    node = m.group(0)
+    if 'android.widget.EditText' in node:
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if b:
+            print(f"{(int(b.group(1))+int(b.group(3)))//2} {(int(b.group(2))+int(b.group(4)))//2}")
+            raise SystemExit(0)
+PY
+}
+
+# Notification shade via the statusbar service — an edge swipe from
+# y=0 never grabbed the shade on the AOSP launcher (run 1, frame 25).
+shade_open() { adb shell cmd statusbar expand-notifications; sleep 2; }
+shade_close() { adb shell cmd statusbar collapse; sleep 2; }
+
 start_rec() { # start_rec <name>
   adb shell "screenrecord --size 1080x2400 --bit-rate 8000000 /sdcard/$1.mp4" >/dev/null 2>&1 &
   sleep 2
@@ -156,15 +190,13 @@ else
   exit 1
 fi
 adb shell dumpsys notification --noredact > "$OUT/dumpsys-notification-a.txt" 2>/dev/null || true
-# Leave the app, pull the shade down: the download must still be running.
+# Leave the app, open the shade: the download must still be running.
 adb shell input keyevent 3
 sleep 3
-adb shell input swipe 540 0 540 1000 300
-sleep 2
+shade_open
 shot a-shade.png
-sleep 8
-adb shell input swipe 540 1200 540 200 300
-sleep 2
+sleep 10
+shade_close
 # Reopen the app: in-app progress has advanced too.
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 sleep 6
@@ -186,20 +218,33 @@ anr_clear
 # never used for an actual API call in these takes.
 tap_xy 1017 205   # Settings gear (measured from verified captures)
 sleep 5
-anr_clear
+# If a stray confirmation dialog is up, cancel it before hunting.
+if [ -n "$(find_xy 'Clear resonance vectors')" ]; then
+  echo "stray dialog up; tapping Cancel"
+  tap_found "Cancel" || true
+  sleep 2
+fi
 KEY_DONE=0
-for try in 1 2 3 4 5 6; do
-  if tap_found "sk-or-v1-"; then
-    sleep 2
-    adb shell input text 'sk-or-v1-fgsdemo0000000000000000000000000000'
-    sleep 1
-    if tap_found "Save & Verify Key"; then KEY_DONE=1; fi
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  if [ -n "$(find_xy 'Save & Verify Key')" ]; then
+    FIELD_XY=$(find_edittext)
+    if [ -n "$FIELD_XY" ]; then
+      tap_xy $FIELD_XY
+      sleep 2
+      adb shell input text 'sk-or-v1-fgsdemo0000000000000000000000000000'
+      sleep 1
+      # Hide the keyboard (Gboard chevron) so the Save button is tappable.
+      if adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+        tap_xy 113 2338
+        sleep 2
+      fi
+      if tap_found "Save & Verify Key"; then KEY_DONE=1; fi
+    fi
     break
   fi
-  echo "key field not visible yet; scrolling settings (try $try)"
+  echo "key section not visible yet; scrolling settings (try $try)"
   adb shell input swipe 540 1800 540 700 400
   sleep 3
-  anr_clear
 done
 sleep 8   # verification round-trip fails fast on the dummy key; save stands
 shot b-after-key-save.png
@@ -252,15 +297,13 @@ start_rec video-b-mediaplayback
 tap_xy $PLAY_XY
 sleep 4
 adb shell dumpsys media_session > "$OUT/dumpsys-media-session.txt" 2>/dev/null || true
-# Leave the app mid-playback; pull the shade: media controls must show.
+# Leave the app mid-playback; open the shade: media controls must show.
 adb shell input keyevent 3
 sleep 3
-adb shell input swipe 540 0 540 1000 300
-sleep 2
+shade_open
 shot b-shade.png
-sleep 6
-adb shell input swipe 540 1200 540 200 300
-sleep 1
+sleep 8
+shade_close
 # Lock the phone, wake to the lock screen: playback still going.
 adb shell input keyevent 26
 sleep 3
