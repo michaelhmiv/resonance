@@ -24,7 +24,11 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import {
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+} from 'expo-audio';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import type { DiaryMediaItem, DiaryPerson } from '@resonance/core';
 import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
@@ -73,12 +77,43 @@ function VoicePlayerStrip({
   const togglePlay = useCallback(() => {
     if (status.playing) {
       player.pause();
-    } else {
+      return;
+    }
+    void (async () => {
+      // Background / lock-screen playback (mediaPlayback FGS): expo-audio
+      // only publishes system media controls — the QS-panel player and
+      // the lock-screen player — for a player that has been made active
+      // for the lock screen, with a background-capable audio mode whose
+      // interruption mode is doNotMix. Without this the media session
+      // stayed PLAYING with null metadata (measured in the run
+      // 47170695105 dumpsys: "metadata: size=2, description=null") and
+      // SystemUI rendered no controls in the shade or on the lock
+      // screen, so the FGS demo video showed a bare clock / QS tiles.
+      try {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: 'doNotMix',
+        });
+        player.setActiveForLockScreen(
+          true,
+          {
+            title: 'Voice note',
+            artist: 'Resonance',
+            albumTitle: 'Resonance Journal',
+          },
+          { showSeekForward: true, showSeekBackward: true }
+        );
+      } catch {
+        // Lock-screen activation is best-effort: in-app playback must
+        // still start if the system rejects the mode change.
+      }
       if (totalSec > 0 && currentSec >= totalSec - 0.2) {
-        void player.seekTo(0);
+        await player.seekTo(0);
       }
       player.play();
-    }
+    })();
   }, [player, status.playing, currentSec, totalSec]);
 
   return (
