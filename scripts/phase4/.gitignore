@@ -1,0 +1,7 @@
+sources/
+data/synthetic_cache.jsonl
+data/teacher_cache.npz
+data/passage_emb_base.npy
+data/query_emb_base.npy
+__pycache__/
+*.log
