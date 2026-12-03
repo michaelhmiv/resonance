@@ -658,13 +658,13 @@ await test('Live OpenRouter /models?endpoints=/api/v1/audio/transcriptions retur
   );
 });
 
-await test('Live OpenRouter /models confirms google/gemini-2.5-flash supports image & video inputs', async () => {
+await test('Live OpenRouter /models confirms google/gemini-2.5-flash-lite supports image & video inputs', async () => {
   const json = await fetchJson('https://openrouter.ai/api/v1/models');
-  const gemini = (json.data ?? []).find((m) => m.id === 'google/gemini-2.5-flash');
-  assert.ok(gemini, 'Missing default vision/video model google/gemini-2.5-flash');
+  const gemini = (json.data ?? []).find((m) => m.id === 'google/gemini-2.5-flash-lite');
+  assert.ok(gemini, 'Missing default vision/video model google/gemini-2.5-flash-lite');
   const mods = gemini.architecture?.input_modalities ?? [];
-  assert.ok(mods.includes('image'), 'gemini-2.5-flash must support image input');
-  assert.ok(mods.includes('video'), 'gemini-2.5-flash must support video input');
+  assert.ok(mods.includes('image'), 'gemini-2.5-flash-lite must support image input');
+  assert.ok(mods.includes('video'), 'gemini-2.5-flash-lite must support video input');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);

@@ -75,7 +75,7 @@ export const CLOUD_QUALITY_PRESETS: readonly CloudQualityPreset[] = [
       reranker: 'qwen/qwen3-reranker-8b',
       canonical: '~deepseek/deepseek-flash-latest',
       transcription: 'openai/gpt-4o-mini-transcribe',
-      vision: 'google/gemini-2.5-flash',
+      vision: 'google/gemini-2.5-flash-lite',
     },
   },
   {
@@ -91,7 +91,7 @@ export const CLOUD_QUALITY_PRESETS: readonly CloudQualityPreset[] = [
       reranker: 'cohere/rerank-4-pro',
       canonical: '~deepseek/deepseek-flash-latest',
       transcription: 'openai/gpt-4o-transcribe',
-      vision: 'google/gemini-2.5-flash',
+      vision: 'google/gemini-2.5-flash-lite',
     },
   },
 ] as const;

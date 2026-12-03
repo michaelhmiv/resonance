@@ -732,7 +732,7 @@ export const DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL = '~deepseek/deepseek-fla
 export const DEFAULT_OPENROUTER_ESSENCE_MODEL = 'google/gemini-2.5-flash-lite';
 export const DEFAULT_OPENROUTER_LIBRARIAN_MODEL = '~deepseek/deepseek-flash-latest';
 export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = 'openai/whisper-large-v3-turbo';
-export const DEFAULT_OPENROUTER_VISION_MODEL = 'google/gemini-2.5-flash';
+export const DEFAULT_OPENROUTER_VISION_MODEL = 'google/gemini-2.5-flash-lite';
 
 /**
  * Per-model request tuning for fast, structured JSON responses (Canonical Recall &
