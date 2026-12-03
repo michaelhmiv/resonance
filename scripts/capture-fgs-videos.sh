@@ -257,8 +257,21 @@ fi
 # was never rendered).
 CLOUD_OPEN=0
 for try in 1 2 3 4 5 6 7 8 9 10; do
-  if tap_found "Resonance Cloud (optional)"; then CLOUD_OPEN=1; break; fi
-  echo "cloud section not visible yet; scrolling settings (try $try)"
+  # Run 6: the row CAN be "found" while sitting at the very bottom of
+  # the screen — b-settings.png showed it half-hidden behind the nav
+  # bar, its dump center was 540,2338, and tapping that center hit the
+  # system HOME button (focus went to QuickstepLauncher; the BYOK hunt
+  # then ran on the launcher/app drawer). Never tap a row whose center
+  # is in the nav-bar danger zone: scroll it up into the safe area
+  # first, and only tap when its center is at y <= 2050.
+  CLOUD_XY=$(find_xy "Resonance Cloud (optional)")
+  if [ -n "$CLOUD_XY" ]; then
+    set -- $CLOUD_XY
+    if [ "$2" -le 2050 ]; then tap_xy "$1" "$2"; CLOUD_OPEN=1; break; fi
+    echo "cloud row found at $CLOUD_XY but too low (nav-bar zone); scrolling up instead of tapping (try $try)"
+  else
+    echo "cloud section not visible yet; scrolling settings (try $try)"
+  fi
   adb shell input swipe 540 1800 540 700 400
   sleep 3
 done
@@ -271,12 +284,33 @@ fi
 sleep 3
 shot b-cloud-expanded.png
 echo "focus after row tap: $(adb shell dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus')"
+# Foreground gate: if the row tap still left our app (any stray system
+# button / launcher), fail HERE with evidence instead of hunting for
+# the BYOK pill on the launcher for five more tries (run 6).
+focus=$(adb shell dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus' || true)
+case "$focus" in
+  *"$PKG"*) echo "foreground OK after cloud row tap" ;;
+  *)
+    echo "ERROR: app lost foreground after cloud row tap ($focus)" >&2
+    shot fail-b-lost-foreground.png
+    adb logcat -d -t 300 > fgs-videos/logcat-b-fail.txt 2>/dev/null || true
+    exit 1
+    ;;
+esac
 # The BYOK pill can sit below the fold once the card expands — hunt
 # with small scrolls instead of failing on a single dump (run 4).
 BYOK_DONE=0
 for try in 1 2 3 4 5; do
-  if tap_found "Bring Your Own Key"; then BYOK_DONE=1; break; fi
-  echo "BYOK pill not in dump; small scroll (try $try)"
+  # Same nav-bar guard as the cloud row (run 6): a pill found with its
+  # center in the nav-bar zone gets scrolled up, never tapped there.
+  BYOK_XY=$(find_xy "Bring Your Own Key")
+  if [ -n "$BYOK_XY" ]; then
+    set -- $BYOK_XY
+    if [ "$2" -le 2050 ]; then tap_xy "$1" "$2"; BYOK_DONE=1; break; fi
+    echo "BYOK pill found at $BYOK_XY but too low (nav-bar zone); scrolling up instead of tapping (try $try)"
+  else
+    echo "BYOK pill not in dump; small scroll (try $try)"
+  fi
   adb shell input swipe 540 1700 540 1200 350
   sleep 2
 done
