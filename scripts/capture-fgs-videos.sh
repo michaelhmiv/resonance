@@ -84,6 +84,10 @@ PY
 # "x y" center of its bounds, or nothing. RN pressables expose their
 # accessibilityLabel as content-desc in uiautomator dumps.
 dump_ui() {
+  # Delete the remote file first: a failed dump must not let a later
+  # find read a STALE hierarchy from an earlier screen (run 3 hunted
+  # Settings nodes while sitting on the launcher).
+  adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
   adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
 }
@@ -205,10 +209,32 @@ stop_rec video-a-datasync
 
 # Close the sheet via its own downloading-state action ("Journal while
 # downloading" hides the sheet; the FGS keeps the download running).
-if sheet_up_img; then
-  tap_found "Journal while downloading" || tap_found "Return to Journal" || tap_xy 965 400
-  sleep 3
-fi
+# The modal's nodes intermittently vanish from single dumps (run 3
+# missed twice, then tapped blind) — retry the whole dismissal, and
+# verify against the sheet image check, before touching Settings.
+ensure_journal() {
+  for round in 1 2 3 4 5 6; do
+    if ! sheet_up_img; then echo "sheet closed (round $round)"; return 0; fi
+    tap_found "Journal while downloading" || tap_found "Return to Journal" || tap_found "Not now" || tap_xy 965 400
+    sleep 4
+  done
+  echo "ERROR: engine sheet would not close" >&2
+  shot fail-sheet-stuck.png
+  return 1
+}
+ensure_journal
+# Foreground guard: the Settings gear tap is meaningless unless our
+# app holds focus (run 3's hunt ran on the launcher).
+focus=$(adb shell dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus' || true)
+case "$focus" in
+  *"$PKG"*) echo "foreground OK: $focus" ;;
+  *)
+    echo "app not in focus ($focus); relaunching"
+    adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+    sleep 8
+    ensure_journal
+    ;;
+esac
 anr_clear
 
 # ══ Unlock the diary capture bar (local gate: any saved BYOK key) ═════
