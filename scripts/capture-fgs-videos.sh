@@ -224,28 +224,39 @@ if [ -n "$(find_xy 'Clear resonance vectors')" ]; then
   tap_found "Cancel" || true
   sleep 2
 fi
-KEY_DONE=0
+# The Resonance Cloud section starts COLLAPSED: expand the row, pick
+# the "Bring Your Own Key" tab, only then do the key field + Save
+# button exist (run 2 scrolled the whole list hunting a button that
+# was never rendered).
+CLOUD_OPEN=0
 for try in 1 2 3 4 5 6 7 8 9 10; do
-  if [ -n "$(find_xy 'Save & Verify Key')" ]; then
-    FIELD_XY=$(find_edittext)
-    if [ -n "$FIELD_XY" ]; then
-      tap_xy $FIELD_XY
-      sleep 2
-      adb shell input text 'sk-or-v1-fgsdemo0000000000000000000000000000'
-      sleep 1
-      # Hide the keyboard (Gboard chevron) so the Save button is tappable.
-      if adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
-        tap_xy 113 2338
-        sleep 2
-      fi
-      if tap_found "Save & Verify Key"; then KEY_DONE=1; fi
-    fi
-    break
-  fi
-  echo "key section not visible yet; scrolling settings (try $try)"
+  if tap_found "Resonance Cloud (optional)"; then CLOUD_OPEN=1; break; fi
+  echo "cloud section not visible yet; scrolling settings (try $try)"
   adb shell input swipe 540 1800 540 700 400
   sleep 3
 done
+if [ "$CLOUD_OPEN" != "1" ]; then
+  echo "ERROR: Resonance Cloud row never found in Settings" >&2
+  shot fail-b-no-cloud-row.png
+  exit 1
+fi
+sleep 3
+tap_found "Bring Your Own Key" || { echo "ERROR: BYOK tab not found after expanding" >&2; shot fail-b-no-byok.png; exit 1; }
+sleep 3
+KEY_DONE=0
+FIELD_XY=$(find_edittext)
+if [ -n "$FIELD_XY" ]; then
+  tap_xy $FIELD_XY
+  sleep 2
+  adb shell input text 'sk-or-v1-fgsdemo0000000000000000000000000000'
+  sleep 1
+  # Hide the keyboard (Gboard chevron) so the Save button is tappable.
+  if adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+    tap_xy 113 2338
+    sleep 2
+  fi
+  if tap_found "Save & Verify Key"; then KEY_DONE=1; fi
+fi
 sleep 8   # verification round-trip fails fast on the dummy key; save stands
 shot b-after-key-save.png
 if [ "$KEY_DONE" != "1" ]; then
