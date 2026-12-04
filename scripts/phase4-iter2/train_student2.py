@@ -103,6 +103,7 @@ def main():
     # resumed run follows the identical trajectory.
     resume_step = 0
     resume_micro = 0
+    step_budget = int(os.environ.get("P4_STEP_BUDGET", "0"))
     if os.environ.get("P4_RESUME"):
         state = torch.load(Path(BASE) / "train_state.pt",
                            map_location="cpu", weights_only=False)
@@ -214,6 +215,7 @@ def main():
            "micro_tokens": MICRO_TOKENS, "accum": ACCUM,
            "resumed_from": os.environ.get("P4_RESUME")}
     step = resume_step
+    steps_this_run = 0
     micro = 0
     t0 = time.time()
     for ep in range(EPOCHS):
@@ -243,6 +245,7 @@ def main():
                 opt.step()
                 opt.zero_grad(set_to_none=True)
                 step += 1
+                steps_this_run += 1
                 if step in ckpt_marks:
                     model.save(ckpt_marks[step])
                     torch.save({"step": step, "micro": micro,
@@ -261,6 +264,21 @@ def main():
                                (time.time() - t0) / 60, 1)}
                     log["steps"].append(msg)
                     print(msg, flush=True)
+                if step_budget and steps_this_run >= step_budget:
+                    # Segment boundary: save a resumable checkpoint
+                    # and exit cleanly; the driver relaunches with
+                    # P4_RESUME=ckpt_seg (same VM if it is still
+                    # alive, a fresh one if Colab reaped it).
+                    model.save("ckpt_seg")
+                    torch.save({"step": step, "micro": micro,
+                                "opt": opt.state_dict()},
+                               Path("ckpt_seg") / "train_state.pt")
+                    log["segment_end"] = {"step": step, "micro": micro}
+                    Path("train_log.json").write_text(
+                        json.dumps(log, indent=1))
+                    print(f"saved ckpt_seg at step {step} "
+                          f"(segment budget {step_budget})", flush=True)
+                    return
         model.save(f"student_ep{ep + 1}")
         print(f"saved student_ep{ep + 1}", flush=True)
     model.save("ckpt_100")
