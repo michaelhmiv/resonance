@@ -12,6 +12,12 @@ scorecard-phase4-2026-12-03.md; the Phase 4 run is the control):
     on numbers, so both candidate dims are trained at full weight.
   - Checkpoints at 25/50/75/100% of the epoch; the best is selected on
     the held-out dev set (dev_eval.py), never on GutenBench.
+  - Exact resume: each fractional checkpoint also saves
+    train_state.pt (optimizer state + step/micro counters);
+    P4_RESUME=<ckpt dir> continues the identical trajectory (the
+    micro list is a deterministic function of the seed). Added after
+    Colab runtimes died mid-run three times on 2026-12-04; checkpoints
+    are mirrored off the VM as they land.
 Loss machinery, memory design, and optimizer are Phase 4's, unchanged:
 listwise distillation where teacher grades exist, multi-positive
 InfoNCE elsewhere; gradient checkpointing; token-budgeted micros;
@@ -36,7 +42,8 @@ import torch
 import torch.nn.functional as F
 from sentence_transformers import SentenceTransformer
 
-BASE = os.environ.get("P4_BASE_MODEL", "google/embeddinggemma-2")
+BASE = os.environ.get("P4_RESUME") or os.environ.get(
+    "P4_BASE_MODEL", "google/embeddinggemma-2")
 DIMS = [768, 512, 256, 128]
 DIM_W = {768: 0.5, 512: 1.0, 256: 1.0, 128: 0.25}
 TAU = 0.04
@@ -86,6 +93,30 @@ def main():
         opt = torch.optim.AdamW(model.parameters(), lr=LR,
                                 weight_decay=0.01)
         print("optimizer: AdamW", flush=True)
+
+    # Exact resume (Colab runtimes die mid-run; checkpoints are
+    # mirrored off the VM as they land): P4_RESUME=<ckpt dir> reloads
+    # the weights (via BASE above) plus the optimizer state saved in
+    # train_state.pt, and the epoch loop skips the micros already
+    # consumed. The micro list is a deterministic function of
+    # (SEED, rows): seed 42 shuffle + token-budget packing, so a
+    # resumed run follows the identical trajectory.
+    resume_step = 0
+    resume_micro = 0
+    if os.environ.get("P4_RESUME"):
+        state = torch.load(Path(BASE) / "train_state.pt",
+                           map_location="cpu", weights_only=False)
+        opt.load_state_dict(state["opt"])
+        for group in opt.param_groups:
+            for p in group["params"]:
+                st = opt.state[p]
+                for k, v in list(st.items()):
+                    if isinstance(v, torch.Tensor):
+                        st[k] = v.cuda()
+        resume_step = state["step"]
+        resume_micro = state["micro"]
+        print(f"resumed: step {resume_step}, micro {resume_micro}",
+              flush=True)
 
     pas_words = {ref: len(t.split()) for ref, t in pas.items()}
 
@@ -180,8 +211,9 @@ def main():
             return (a + b) / 2
 
     log = {"steps": [], "base": BASE, "epochs": EPOCHS, "lr": LR,
-           "micro_tokens": MICRO_TOKENS, "accum": ACCUM}
-    step = 0
+           "micro_tokens": MICRO_TOKENS, "accum": ACCUM,
+           "resumed_from": os.environ.get("P4_RESUME")}
+    step = resume_step
     micro = 0
     t0 = time.time()
     for ep in range(EPOCHS):
@@ -198,7 +230,10 @@ def main():
             cur_tok += rt
         if cur:
             micros.append(cur)
-        for batch in micros:
+        for bi, batch in enumerate(micros):
+            if bi < resume_micro:
+                micro += 1
+                continue
             loss_val = run_micro(batch)
             micro += 1
             if micro % ACCUM == 0 or batch is micros[-1]:
@@ -210,6 +245,9 @@ def main():
                 step += 1
                 if step in ckpt_marks:
                     model.save(ckpt_marks[step])
+                    torch.save({"step": step, "micro": micro,
+                                "opt": opt.state_dict()},
+                               Path(ckpt_marks[step]) / "train_state.pt")
                     log.setdefault("checkpoints", {})[ckpt_marks[step]] = step
                     print(f"saved {ckpt_marks[step]} at step {step}",
                           flush=True)
