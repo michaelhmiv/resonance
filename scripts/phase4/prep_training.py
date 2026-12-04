@@ -64,18 +64,28 @@ def main():
     ref_idx = {p["ref"]: i for i, p in enumerate(passages)}
     ptexts = [p["text"] for p in passages]
 
-    model = SentenceTransformer(STUDENT_ID, trust_remote_code=False)
-    model.max_seq_length = 512
-    print("embedding passages...", flush=True)
-    pemb = model.encode(ptexts, batch_size=256, show_progress_bar=False,
-                        normalize_embeddings=True,
-                        prompt_name="Document")
-    print("embedding queries...", flush=True)
-    qemb = model.encode([r["query"] for r in rows], batch_size=256,
-                        show_progress_bar=False, normalize_embeddings=True,
-                        prompt_name="query")
-    np.save("data/passage_emb_base.npy", pemb)
-    np.save("data/query_emb_base.npy", qemb)
+    import os
+    model = None
+    if os.path.exists("data/passage_emb_base.npy"):
+        pemb = np.load("data/passage_emb_base.npy")
+        qemb = np.load("data/query_emb_base.npy")
+        print("loaded cached base embeddings", pemb.shape, qemb.shape,
+              flush=True)
+    else:
+        model = SentenceTransformer(STUDENT_ID, trust_remote_code=False)
+        model = model.to(torch.bfloat16)  # card: bf16/fp32; bf16 halves RAM
+        model.max_seq_length = 512
+        print("embedding passages...", flush=True)
+        pemb = model.encode(ptexts, batch_size=64, show_progress_bar=False,
+                            normalize_embeddings=True,
+                            prompt_name="Document")
+        print("embedding queries...", flush=True)
+        qemb = model.encode([r["query"] for r in rows], batch_size=64,
+                            show_progress_bar=False,
+                            normalize_embeddings=True,
+                            prompt_name="query")
+        np.save("data/passage_emb_base.npy", pemb)
+        np.save("data/query_emb_base.npy", qemb)
 
     # ---- mine candidates -------------------------------------------------
     print("mining negatives...", flush=True)
@@ -123,33 +133,81 @@ def main():
                 "retrieve the Scripture passage that it points to or echoes")
 
     def ce_probs(pairs):
-        probs = []
-        B = 64
-        for i in range(0, len(pairs), B):
-            chunk = pairs[i:i + B]
+        # Length-sorted batching: pairs in a chunk share a padded length,
+        # which roughly halves wasted compute on this mixed-length data.
+        # Chunked results are checkpointed to data/ce_cache.jsonl — a
+        # crash (OOM on the longest tail chunks) resumes instead of
+        # losing the whole scoring pass.
+        import os
+        order = sorted(range(len(pairs)),
+                       key=lambda i: len(pairs[i][0]) + len(pairs[i][1]))
+        probs = [None] * len(pairs)
+        cache_path = "data/ce_cache.jsonl"
+        done_until = 0
+        if os.path.exists(cache_path):
+            for l in open(cache_path):
+                rec = json.loads(l)
+                for i, v in zip(rec["idxs"], rec["vals"]):
+                    probs[i] = v
+                done_until = max(done_until, rec["end"])
+            print(f"    ce cache: resuming at {done_until}/{len(pairs)}",
+                  flush=True)
+        cache_f = open(cache_path, "a")
+        s = done_until
+        while s < len(order):
+            # adaptive chunk: the longest tail pairs get small chunks
+            B = 256 if s < 0.9 * len(order) else 48
+            idxs = order[s:s + B]
+            chunk = [pairs[i] for i in idxs]
             texts = [PREFIX + f"<Instruct>: {INSTRUCT}\n<Query>: {q}\n"
                      f"<Document>: {d}" + SUFFIX for q, d in chunk]
-            enc = tok(texts, padding=True, truncation=True, max_length=640,
+            enc = tok(texts, padding=True, truncation=True, max_length=512,
                       return_tensors="pt").to("cuda")
             with torch.no_grad():
-                logits = ce(**enc).logits[:, -1, :]
+                # logits_to_keep=1: score only the final position; the
+                # full-vocab logits for all positions OOM the T4.
+                logits = ce(**enc, logits_to_keep=1).logits[:, -1, :]
             pair = torch.stack([logits[:, no_id], logits[:, yes_id]], dim=1)
-            probs.extend(torch.softmax(pair, dim=1)[:, 1]
-                         .float().cpu().tolist())
+            vals = torch.softmax(pair, dim=1)[:, 1].float().cpu().tolist()
+            for i, v in zip(idxs, vals):
+                probs[i] = v
+            cache_f.write(json.dumps({"idxs": idxs, "vals": vals,
+                                      "end": s + len(chunk)}) + "\n")
+            cache_f.flush()
+            del enc, logits, pair
+            torch.cuda.empty_cache()
+            s += len(chunk)
+            if (s // 256) % 50 == 0:
+                print(f"    ce {s}/{len(pairs)}", flush=True)
+        cache_f.close()
         return probs
 
-    print("scoring pairs with cross-encoder...", flush=True)
+    print("scoring pairs with cross-encoder (flat batches)...", flush=True)
+    pas_text = {p["ref"]: p["text"] for p in passages}
+    # Flat pair list across all queries: per query, its first positive
+    # then its mined candidates. Per-query batching starved the GPU.
+    flat_pairs, flat_meta = [], []
+    for qi, r in enumerate(rows):
+        flat_meta.append((qi, "pos", r["positive_refs"][0]))
+        flat_pairs.append((r["query"], pas_text[r["positive_refs"][0]]))
+        for c in mined[r["id"]]:
+            flat_meta.append((qi, "cand", c))
+            flat_pairs.append((r["query"], pas_text[c]))
+    print(f"pairs to score: {len(flat_pairs)}", flush=True)
+    flat_probs = ce_probs(flat_pairs)
+    pos_prob, cand_probs = {}, {}
+    for (qi, kind, ref), p in zip(flat_meta, flat_probs):
+        if kind == "pos":
+            pos_prob[qi] = p
+        else:
+            cand_probs.setdefault(qi, []).append((ref, p))
+
     out_rows, stats = [], {"queries": 0, "neg_mined": 0, "neg_dropped_fn": 0,
                            "neg_kept": 0, "queries_no_negs": 0}
-    pas_text = {p["ref"]: p["text"] for p in passages}
     for qi, r in enumerate(rows):
-        cand = mined[r["id"]]
-        pairs = [(r["query"], pas_text[r["positive_refs"][0]])]
-        pairs += [(r["query"], pas_text[c]) for c in cand]
-        probs = ce_probs(pairs)
-        pos_p, neg_ps = probs[0], probs[1:]
+        pos_p = pos_prob[qi]
         kept = []
-        for ref, p in zip(cand, neg_ps):
+        for ref, p in cand_probs.get(qi, []):
             stats["neg_mined"] += 1
             if p >= MARGIN * pos_p:
                 stats["neg_dropped_fn"] += 1
@@ -166,8 +224,6 @@ def main():
                          "positive_refs": r["positive_refs"],
                          "negative_refs": kept,
                          "ce_pos_prob": round(pos_p, 4)})
-        if qi % 2000 == 0:
-            print(f"  filtered {qi}/{len(rows)}", flush=True)
     with (DATA / "prep.jsonl").open("w") as f:
         for r in out_rows:
             f.write(json.dumps(r) + "\n")
