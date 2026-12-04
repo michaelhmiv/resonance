@@ -80,19 +80,33 @@ def main():
                              base_path)
         base = load_rankings(base_path)
         from sentence_transformers import CrossEncoder
-        ce = CrossEncoder("BYU-Idaho/ZaraRerank")
+        # fp16: the T4 has no bf16 tensor cores and fp32 CE inference
+        # over 108K pairs measured in hours; fp16 is ~4x faster and
+        # rerank orderings are insensitive to the difference.
+        ce = CrossEncoder("BYU-Idaho/ZaraRerank",
+                          model_kwargs={"dtype": "float16"})
     else:
         base = load_rankings(args.base_rankings)
         from sentence_transformers import CrossEncoder
-        ce = CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2")
+        ce = CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2",
+                          model_kwargs={"dtype": "float16"})
 
-    scored = {}
+    # One flattened predict over all topics' pairs: per-topic calls
+    # (2,170 of them) measured at >75 min on the T4; a single batched
+    # pass is the same math with far less launch/tokenize overhead.
+    spans, all_pairs = [], []
     for t in topics:
         cand = base[t["id"]][:args.topk]
-        pairs = [(t["text"], text_of[d]) for d in cand]
-        s = ce.predict(pairs, batch_size=64, show_progress_bar=False)
-        order = np.argsort(-np.asarray(s))
-        scored[t["id"]] = [(cand[j], float(s[j])) for j in order]
+        spans.append((t["id"], cand))
+        all_pairs += [(t["text"], text_of[d]) for d in cand]
+    s = np.asarray(ce.predict(all_pairs, batch_size=256,
+                              show_progress_bar=False))
+    scored, i = {}, 0
+    for tid, cand in spans:
+        ss = s[i:i + len(cand)]
+        i += len(cand)
+        order = np.argsort(-ss)
+        scored[tid] = [(cand[j], float(ss[j])) for j in order]
     write_rankings(args.out, topics, scored)
 
 

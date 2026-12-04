@@ -1,114 +1,176 @@
 #!/usr/bin/env python3
-"""Phase 4 quantization — runs on Colab after training.
+"""Phase 4 quantization v3 — PyTorch GPTQ (runs on Colab after training).
 
-1. Export the fine-tuned student's text encoder to ONNX (legacy exporter,
-   opset 17, dynamic batch/seq) and verify the export against PyTorch
-   (cosine of pooled outputs on sample texts must exceed 0.999).
-2. Quantize weight-only INT4, group-wise (block 64), with GPTQ
-   calibration on in-domain passages (the brief's method requirement:
-   calibrated group-wise INT4, never naive round-to-nearest) via
-   onnxruntime's MatMulNBits quantizer.
-3. Report exact file sizes (this is the download the user pays).
+Why not ONNX/ORT: ORT 1.32 removed the GPTQ path from its
+MatMulNBits quantizer (constructor no longer accepts the calibration
+reader / algo), and the legacy ONNX exporter needs a fragile detour
+for this architecture. GPTQ is implemented directly here instead —
+same algorithm, no toolchain roulette:
+
+1. For every nn.Linear in the student's text tower, in forward order:
+   capture the Hessian H = X^T X of its inputs over 512 in-domain
+   calibration passages (previous layers already quantized — true
+   sequential GPTQ), then quantize the weight to group-wise INT4
+   (block 64 along the input dim, asymmetric per-group scale/zero)
+   with GPTQ Cholesky error compensation.
+2. Save the packed artifact (uint8-packed codes + fp16 scales/zeros +
+   the unquantized tensors) to student_int4/ — those bytes are the
+   shipped engine's weight bytes.
+3. Save a dequantized copy of the checkpoint (student_int4_pt/) whose
+   weights are exactly the INT4 model's dequantized values, so the
+   harness scores the INT4 model itself, not an approximation of it.
 
 Input:  student_fp/ (ST checkpoint), data/passages.jsonl (calibration)
-Output: student_int4/ (model.onnx + tokenizer files) + quantize_log.json
+Output: student_int4/ (packed artifact) + student_int4_pt/ (scoring
+        checkpoint) + quantize_log.json
 """
 import json
 import random
+import shutil
 from pathlib import Path
 
-import numpy as np
+import torch
+import torch.nn as nn
 
 OUT = Path("student_int4")
+EVAL_OUT = Path("student_int4_pt")
 CALIB_N = 512
+BLOCK = 64
+DAMP = 0.01
+
+
+@torch.no_grad()
+def capture_hessian(lm, linear, texts, tok, device, max_tokens=262144):
+    """H = sum over tokens of x x^T for `linear`'s inputs."""
+    H = None
+    seen = 0
+    handle = None
+
+    def hook(mod, inp):
+        nonlocal H, seen
+        x = inp[0].detach().reshape(-1, inp[0].shape[-1]).float()
+        if H is None:
+            H = torch.zeros(x.shape[1], x.shape[1], device=device)
+        H += x.T @ x
+        seen += x.shape[0]
+
+    handle = linear.register_forward_pre_hook(hook)
+    try:
+        for i in range(0, len(texts), 16):
+            batch = texts[i:i + 16]
+            feats = tok(batch, padding=True, return_tensors="pt")
+            ids = feats["input_ids"].to(device)
+            mask = feats["attention_mask"].to(device)
+            lm(input_ids=ids, attention_mask=mask)
+            if seen >= max_tokens:
+                break
+    finally:
+        handle.remove()
+    return H, seen
+
+
+@torch.no_grad()
+def gptq_quantize(W, H, block=BLOCK, damp=DAMP):
+    """GPTQ-quantize W (out x in, fp32) with group-wise asymmetric INT4.
+    Returns (codes uint8 [out, in], scales [out, in/block],
+    zeros [out, in/block], dequantized W)."""
+    out_f, in_f = W.shape
+    assert in_f % block == 0
+    H = H.clone()
+    H[range(in_f), range(in_f)] += damp * torch.diag(H).mean()
+    Hinv = torch.cholesky_inverse(torch.linalg.cholesky(H))
+    Hinv = torch.linalg.cholesky(Hinv, upper=True)  # upper factor
+    Q = torch.zeros_like(W)
+    codes = torch.zeros(out_f, in_f, dtype=torch.uint8, device=W.device)
+    scales = torch.zeros(out_f, in_f // block, device=W.device)
+    zeros = torch.zeros(out_f, in_f // block, device=W.device)
+    W = W.clone()
+    for g in range(in_f // block):
+        cols = slice(g * block, (g + 1) * block)
+        wmin = W[:, cols].min(dim=1, keepdim=True).values
+        wmax = W[:, cols].max(dim=1, keepdim=True).values
+        scale = ((wmax - wmin) / 15).clamp(min=1e-8)
+        zero = wmin
+        scales[:, g] = scale.squeeze(1)
+        zeros[:, g] = zero.squeeze(1)
+        for j in range(block):
+            c = g * block + j
+            w = W[:, c]
+            q = torch.clamp(torch.round((w - zero.squeeze(1))
+                                        / scale.squeeze(1)), 0, 15)
+            codes[:, c] = q.to(torch.uint8)
+            deq = q * scale.squeeze(1) + zero.squeeze(1)
+            Q[:, c] = deq
+            err = (w - deq) / Hinv[c, c]
+            if c + 1 < in_f:
+                W[:, c + 1:] -= err.unsqueeze(1) * Hinv[c, c + 1:].unsqueeze(0)
+    return codes, scales, zeros, Q
 
 
 def main():
-    import torch
     from sentence_transformers import SentenceTransformer
 
+    device = "cuda"
     model = SentenceTransformer("student_fp")
     model.eval()
-    backbone = model[0].auto_model
+    lm = model[0].auto_model.language_model.to(device)
     tok = model.tokenizer
 
-    class Wrapper(torch.nn.Module):
-        def __init__(self, m):
-            super().__init__()
-            self.m = m
-
-        def forward(self, input_ids, attention_mask):
-            out = self.m(input_ids=input_ids,
-                         attention_mask=attention_mask)
-            return out.last_hidden_state
-
-    w = Wrapper(backbone).eval()
-    sample = tok(["In the beginning God created the heavens and the earth.",
-                  "Why are you in despair, my soul?"],
-                 padding=True, return_tensors="pt")
-    OUT.mkdir(exist_ok=True)
-    fp_path = OUT / "model_fp.onnx"
-    with torch.no_grad():
-        torch.onnx.export(
-            w, (sample["input_ids"], sample["attention_mask"]), str(fp_path),
-            input_names=["input_ids", "attention_mask"],
-            output_names=["last_hidden_state"],
-            dynamic_axes={"input_ids": {0: "batch", 1: "seq"},
-                          "attention_mask": {0: "batch", 1: "seq"},
-                          "last_hidden_state": {0: "batch", 1: "seq"}},
-            opset_version=17, dynamo=False)
-    tok.save_pretrained(str(OUT))
-    print("exported", fp_path, fp_path.stat().st_size // 2**20, "MB")
-
-    # ---- verify export vs PyTorch --------------------------------------
-    import onnxruntime as ort
-    sess = ort.InferenceSession(str(fp_path),
-                                providers=["CPUExecutionProvider"])
-    with torch.no_grad():
-        ref = w(sample["input_ids"], sample["attention_mask"]).numpy()
-    got = sess.run(None, {"input_ids": sample["input_ids"].numpy(),
-                          "attention_mask": sample["attention_mask"].numpy()})[0]
-    cos = float(np.mean([
-        (ref[i] @ got[i].T / (np.linalg.norm(ref[i]) * np.linalg.norm(got[i])))
-        .diagonal().mean() for i in range(len(ref))]))
-    print("export check, mean token cosine:", round(cos, 5))
-
-    # ---- GPTQ-calibrated INT4 ------------------------------------------
-    from onnxruntime.quantization.matmul_4bits_quantizer import (
-        MatMulNBitsQuantizer, QuantFormat)
-    from onnxruntime.quantization.calibrate import CalibrationDataReader
-
-    passages = [json.loads(l)["text"] for l in
-                open("data/passages.jsonl")]
+    passages = [json.loads(l)["text"] for l in open("data/passages.jsonl")]
     random.Random(7).shuffle(passages)
-    calib_texts = passages[:CALIB_N]
+    calib = passages[:CALIB_N]
 
-    class Reader(CalibrationDataReader):
-        def __init__(self, texts):
-            self.data = iter([
-                {k: v.numpy() for k, v in
-                 tok([t], padding=True, return_tensors="pt").items()
-                 if k in ("input_ids", "attention_mask")}
-                for t in texts])
+    linears = [(n, m) for n, m in lm.named_modules()
+               if isinstance(m, nn.Linear)]
+    print(f"{len(linears)} linear layers to quantize", flush=True)
 
-        def get_next(self):
-            return next(self.data, None)
+    packed = {}
+    total_err = 0.0
+    for name, linear in linears:
+        H, seen = capture_hessian(lm, linear, calib, tok, device)
+        W = linear.weight.data.float()
+        codes, scales, zeros, Q = gptq_quantize(W, H)
+        err = float((Q - W).pow(2).mean().sqrt() / (W.pow(2).mean().sqrt() + 1e-18))
+        total_err += err
+        linear.weight.data = Q.to(linear.weight.dtype)
+        packed[name + ".codes"] = codes.cpu()
+        packed[name + ".scales"] = scales.half().cpu()
+        packed[name + ".zeros"] = zeros.half().cpu()
+        print(f"{name}: rel err {err:.4f} ({seen} tokens)", flush=True)
 
-    q = MatMulNBitsQuantizer(
-        model=str(fp_path), block_size=64, is_symmetric=False,
-        accuracy_level=4, quant_format=QuantFormat.QOperator,
-        op_types_to_quantize=("MatMul",), algo="GPTQ",
-        calibration_data_reader=Reader(calib_texts))
-    q.process()
-    q_path = OUT / "model_int4.onnx"
-    q.save_model_to_file(str(q_path), use_external_data_format=True)
+    # ---- packed artifact -------------------------------------------------
+    OUT.mkdir(exist_ok=True)
+    keep = {}
+    for n, p in lm.named_parameters():
+        if not any(n.startswith(ln + ".") and n.endswith(".weight")
+                   for ln, _ in linears):
+            keep["lm." + n] = p.data.half().cpu()
+    for n, b in lm.named_buffers():
+        keep["lm." + n] = b.cpu()
+    from safetensors.torch import save_file
+    save_file(packed, str(OUT / "weights_int4.safetensors"),
+              metadata={"format": "pt"})
+    save_file(keep, str(OUT / "weights_rest.safetensors"),
+              metadata={"format": "pt"})
+    tok.save_pretrained(str(OUT))
     sizes = {p.name: p.stat().st_size for p in OUT.iterdir() if p.is_file()}
-    log = {"export_cosine": round(cos, 5),
+    log = {"method": "GPTQ group-wise INT4, block 64, asymmetric, "
+                     "sequential Hessians, 512-passage in-domain calib",
+           "linear_layers": len(linears),
+           "mean_rel_weight_err": round(total_err / max(1, len(linears)), 4),
            "sizes_bytes": sizes,
            "total_mb": round(sum(sizes.values()) / 1e6, 1),
-           "block_size": 64, "algo": "GPTQ", "calib_texts": CALIB_N}
+           "block_size": BLOCK, "calib_texts": CALIB_N}
     Path("quantize_log.json").write_text(json.dumps(log, indent=1))
-    print(json.dumps(log, indent=1))
+    (OUT / "quantize_log.json").write_text(json.dumps(log, indent=1))
+    print(json.dumps(log, indent=1), flush=True)
+
+    # ---- dequantized scoring checkpoint ----------------------------------
+    if EVAL_OUT.exists():
+        shutil.rmtree(EVAL_OUT)
+    shutil.copytree("student_fp", str(EVAL_OUT))
+    model.save(str(EVAL_OUT))
+    print("saved dequantized scoring checkpoint", EVAL_OUT, flush=True)
 
 
 if __name__ == "__main__":

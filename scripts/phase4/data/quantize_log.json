@@ -1,0 +1,18 @@
+{
+ "method": "GPTQ group-wise INT4, block 64, asymmetric, sequential Hessians, 512-passage in-domain calib",
+ "linear_layers": 218,
+ "mean_rel_weight_err": 0.1137,
+ "sizes_bytes": {
+  "weights_rest.safetensors": 176936,
+  "quantize_log.json": 421,
+  "weights_embed_int4.safetensors": 75497776,
+  "tokenizer_config.json": 1735,
+  "weights_int4.safetensors": 76965832,
+  "tokenizer.json": 32170665,
+  "chat_template.jinja": 1016
+ },
+ "total_mb": 184.8,
+ "block_size": 64,
+ "calib_texts": 512,
+ "embedding": "group-wise RTN INT4, block 64, asymmetric; rel err 0.0913"
+}

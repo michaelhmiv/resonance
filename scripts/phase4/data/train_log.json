@@ -1,0 +1,164 @@
+{
+ "steps": [
+  {
+   "step": 20,
+   "epoch": 0,
+   "loss": 0.9842,
+   "gpu_gb": 9.1,
+   "elapsed_min": 6.5
+  },
+  {
+   "step": 40,
+   "epoch": 0,
+   "loss": 0.8069,
+   "gpu_gb": 9.4,
+   "elapsed_min": 13.0
+  },
+  {
+   "step": 60,
+   "epoch": 0,
+   "loss": 0.8225,
+   "gpu_gb": 9.4,
+   "elapsed_min": 19.6
+  },
+  {
+   "step": 80,
+   "epoch": 0,
+   "loss": 0.9247,
+   "gpu_gb": 9.4,
+   "elapsed_min": 26.4
+  },
+  {
+   "step": 100,
+   "epoch": 0,
+   "loss": 0.9511,
+   "gpu_gb": 9.7,
+   "elapsed_min": 33.1
+  },
+  {
+   "step": 120,
+   "epoch": 0,
+   "loss": 0.9356,
+   "gpu_gb": 9.7,
+   "elapsed_min": 39.8
+  },
+  {
+   "step": 140,
+   "epoch": 0,
+   "loss": 0.9403,
+   "gpu_gb": 9.7,
+   "elapsed_min": 46.6
+  },
+  {
+   "step": 160,
+   "epoch": 0,
+   "loss": 0.9606,
+   "gpu_gb": 9.7,
+   "elapsed_min": 53.4
+  },
+  {
+   "step": 180,
+   "epoch": 0,
+   "loss": 0.8109,
+   "gpu_gb": 9.7,
+   "elapsed_min": 59.9
+  },
+  {
+   "step": 200,
+   "epoch": 0,
+   "loss": 0.8825,
+   "gpu_gb": 10.0,
+   "elapsed_min": 66.6
+  },
+  {
+   "step": 220,
+   "epoch": 0,
+   "loss": 0.9101,
+   "gpu_gb": 10.0,
+   "elapsed_min": 73.2
+  },
+  {
+   "step": 240,
+   "epoch": 1,
+   "loss": 0.7965,
+   "gpu_gb": 10.0,
+   "elapsed_min": 80.7
+  },
+  {
+   "step": 260,
+   "epoch": 1,
+   "loss": 0.7307,
+   "gpu_gb": 10.0,
+   "elapsed_min": 87.3
+  },
+  {
+   "step": 280,
+   "epoch": 1,
+   "loss": 0.8093,
+   "gpu_gb": 10.0,
+   "elapsed_min": 93.9
+  },
+  {
+   "step": 300,
+   "epoch": 1,
+   "loss": 0.727,
+   "gpu_gb": 10.0,
+   "elapsed_min": 100.5
+  },
+  {
+   "step": 320,
+   "epoch": 1,
+   "loss": 0.867,
+   "gpu_gb": 10.0,
+   "elapsed_min": 107.2
+  },
+  {
+   "step": 340,
+   "epoch": 1,
+   "loss": 0.8422,
+   "gpu_gb": 10.0,
+   "elapsed_min": 113.9
+  },
+  {
+   "step": 360,
+   "epoch": 1,
+   "loss": 0.9455,
+   "gpu_gb": 10.0,
+   "elapsed_min": 120.4
+  },
+  {
+   "step": 380,
+   "epoch": 1,
+   "loss": 0.8639,
+   "gpu_gb": 10.0,
+   "elapsed_min": 126.9
+  },
+  {
+   "step": 400,
+   "epoch": 1,
+   "loss": 0.9014,
+   "gpu_gb": 10.0,
+   "elapsed_min": 133.6
+  },
+  {
+   "step": 420,
+   "epoch": 1,
+   "loss": 0.824,
+   "gpu_gb": 10.0,
+   "elapsed_min": 140.2
+  },
+  {
+   "step": 440,
+   "epoch": 1,
+   "loss": 0.7441,
+   "gpu_gb": 10.0,
+   "elapsed_min": 146.9
+  }
+ ],
+ "base": "google/embeddinggemma-2",
+ "epochs": 2,
+ "lr": 2e-05,
+ "micro_tokens": 12000,
+ "accum": 3,
+ "total_min": 151.3
+}
