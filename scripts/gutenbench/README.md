@@ -29,7 +29,7 @@ qualitative pastor-test spot-check; nothing is accepted or rejected on it.
 |---|---|---|
 | `embed_voyage.py` | Shipped baseline | Voyage-4-Nano INT8 ONNX @ pinned commit `fb6f32cc…`, shipped prefixes, max len 512, pooled output preferred else masked mean-pool, MRL slice 512d, L2 norm — identical to `packages/core/src/embedding.ts` / `scripts/bakeoff-v2/run_eval.py` |
 | `embed_ceiling.py` | Ceiling (embeddings) | `google/gemini-embedding-2` via OpenRouter, `dimensions=1024` (the app's Deep-preset shape), L2 norm. A measurement target, never a shipped artifact |
-| `rerank_ceiling.py` | Ceiling (reranked) | Deep preset's reranker `cohere/rerank-4-pro` via OpenRouter `/rerank`, top-50 candidates, app request shape incl. the shipped reranker instruction (recorded on the scorecard) |
+| `rerank_ceiling.py --model …` | Ceiling (reranked) | Best-in-category rerankers over the ceiling top-50, all via OpenRouter `/rerank` under the existing key: `qwen/qwen3-reranker-8b` (app Qwen instructed shape), `mongodb/rerank-3` and `cohere/rerank-5-pro` (plain query), `cohere/rerank-4-pro` (the Deep preset's shipped reranker, app instructed shape). Per-model caches/ledgers in `runs/` |
 
 ## Metrics (`score.py`, `common.py`)
 
