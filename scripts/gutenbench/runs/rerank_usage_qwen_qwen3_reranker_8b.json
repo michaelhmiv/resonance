@@ -1,6 +1,6 @@
 {
-  "calls": 203,
-  "cost_usd": 0.020156,
+  "calls": 2280,
+  "cost_usd": 11.071777,
   "model": "qwen/qwen3-reranker-8b",
   "query_mode": "qwen",
   "failed_topics": 199

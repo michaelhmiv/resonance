@@ -26,6 +26,7 @@ a model slug, so an interrupted run resumes without re-spending and
 arms never share caches.
 """
 import argparse
+import http.client
 import json
 import time
 import urllib.error
@@ -179,7 +180,11 @@ def main():
                     time.sleep(wait)
                     continue
                 break  # non-retryable (e.g. 400 oversize payload): give up
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
+            except (urllib.error.URLError, TimeoutError, OSError,
+                    http.client.HTTPException) as e:
+                # (HTTPException added 2026-12-03: IncompleteRead from the
+                # proxy is a transport error too, and it escaped this
+                # tuple twice, killing the mongodb/rerank-3 arm.)
                 # A proxied connection can park a worker in a read that the
                 # socket timeout never interrupts (observed 2026-12-03: all
                 # workers idle in poll for 15+ min). Retry transport errors;
