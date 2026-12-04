@@ -1,0 +1,7 @@
+{
+ "queries": 9882,
+ "neg_mined": 158112,
+ "neg_dropped_fn": 17240,
+ "neg_kept": 76985,
+ "queries_no_negs": 58
+}

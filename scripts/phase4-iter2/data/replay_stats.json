@@ -1,0 +1,6 @@
+{
+ "rows": 8000,
+ "unique_passages": 71733,
+ "scanned": 13788,
+ "source": "microsoft/ms_marco v2.1 train (streamed, first usable examples)"
+}
