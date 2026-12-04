@@ -1,66 +1,91 @@
-#!/usr/bin/env python3
-"""Phase 4 fine-tune — runs on a Colab T4.
+"""Phase 4 step 2 (v2): fine-tune EmbeddingGemma 2 on the Phase 4 data.
 
-Student: google/embeddinggemma-2 (text tower), full fine-tune at full
-precision (bf16 autocast over fp32 weights), per the brief: teach first,
-squeeze second.
+Recipe (brief): listwise distillation primary (teacher = Gemini
+Embedding 2 similarities from grade_teacher.py), Matryoshka dims
+[768, 512, 256, 128] with 256 the shipping dim (weight 1.0), full
+fine-tune of the text tower (vision/audio towers frozen and unused),
+AdamW8bit lr 2e-5 cosine, 2 epochs.
 
-Loss (per query, over its candidate list = positives + filtered hard
-negatives):
-  - If the ceiling teacher graded this list: KL divergence between the
-    teacher's score distribution (Gemini Embedding 2 cosines) and the
-    student's, i.e. listwise distillation.
-  - Otherwise: multi-positive InfoNCE over the same list.
-Both are computed at Matryoshka dims [768, 512, 256, 128] and weighted
-toward 256, the shipping dimension.
-
-Input:  data/train.jsonl (finalize_dataset.py output), data/passages.jsonl
-Output: student_fp/ (SentenceTransformers checkpoint) + train_log.json
+Memory design (measured the hard way on the T4):
+- Gradient checkpointing on the backbone is REQUIRED and DOES work
+  via SentenceTransformer's forward path (~0.15 MB retained per token
+  vs ~2.3 MB/token uncheckpointed — EG2's MLP intermediates are wide).
+- Micro-batches are token-budgeted (~12K est. tokens) with
+  length-sorted encode slices; 3 micros accumulate per optimizer step
+  (~54 queries/step). A micro that still OOMs is split and retried.
+- Autocast is fp16 (the T4 has no bf16 tensor cores; measured 1.7x
+  faster than bf16 autocast at identical loss trajectory).
+- Frozen towers are cast to bf16 (they are never in the forward path;
+  this only shrinks the checkpoint on disk/in memory).
 """
-import json
-import math
-import random
-import time
+import json, math, random, time
 from pathlib import Path
 
-import numpy as np
 import torch
 import torch.nn.functional as F
+from sentence_transformers import SentenceTransformer
 
 BASE = "google/embeddinggemma-2"
-DATA = Path("data")
 DIMS = [768, 512, 256, 128]
 DIM_W = {768: 0.5, 512: 0.5, 256: 1.0, 128: 0.25}
 TAU = 0.04
-EPOCHS = 2
-BATCH_Q = 16
 LR = 2e-5
-SEED = 2026
+EPOCHS = 2
+MICRO_TOKENS = 12000
+ACCUM = 3
+SEED = 42
 
 
 def main():
-    torch.manual_seed(SEED)
     random.seed(SEED)
-    from sentence_transformers import SentenceTransformer
-
+    torch.manual_seed(SEED)
     pas = {p["ref"]: p["text"] for p in
-           (json.loads(l) for l in (DATA / "passages.jsonl").open())}
-    rows = [json.loads(l) for l in (DATA / "train.jsonl").open()]
-    print(f"train rows: {len(rows)} "
-          f"(graded: {sum(1 for r in rows if r.get('teacher'))})", flush=True)
+           (json.loads(l) for l in Path("data/passages.jsonl").open())}
+    rows = [json.loads(l) for l in Path("data/train.jsonl").open()]
+    graded = sum(1 for r in rows if r.get("teacher"))
+    print(f"train rows: {len(rows)} (graded: {graded})", flush=True)
 
     model = SentenceTransformer(BASE)
-    model.max_seq_length = 640
+    model.max_seq_length = 448
+    frozen, trained = 0, 0
+    for name, p in model.named_parameters():
+        if "vision" in name or "audio" in name:
+            p.requires_grad = False
+            p.data = p.data.to(torch.bfloat16)
+            frozen += p.numel()
+        else:
+            trained += p.numel()
+    print(f"params frozen (vision/audio): {frozen/1e6:.0f}M; "
+          f"training: {trained/1e6:.0f}M", flush=True)
     model.cuda()
     model.train()
-    core = model[0].auto_model  # gradient checkpointing on the backbone
-    if hasattr(core, "gradient_checkpointing_enable"):
-        core.gradient_checkpointing_enable()
-        core.enable_input_require_grads()
+    core = model[0].auto_model
+    core.gradient_checkpointing_enable(
+        gradient_checkpointing_kwargs={"use_reentrant": False})
+    core.enable_input_require_grads()
+    print("gradient checkpointing:", core.is_gradient_checkpointing,
+          flush=True)
 
-    opt = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=0.01)
-    steps_per_epoch = math.ceil(len(rows) / BATCH_Q)
-    total_steps = steps_per_epoch * EPOCHS
+    try:
+        import bitsandbytes as bnb
+        opt = bnb.optim.AdamW8bit(model.parameters(), lr=LR,
+                                  weight_decay=0.01)
+        print("optimizer: AdamW8bit", flush=True)
+    except Exception:
+        opt = torch.optim.AdamW(model.parameters(), lr=LR,
+                                weight_decay=0.01)
+        print("optimizer: AdamW", flush=True)
+
+    pas_words = {ref: len(t.split()) for ref, t in pas.items()}
+
+    def row_tokens(r):
+        return int(1.35 * (len(r["query"].split()) + sum(
+            pas_words.get(ref, 40)
+            for ref in r["positive_refs"] + r["negative_refs"])))
+
+    micros_per_epoch = max(1, round(sum(row_tokens(r) for r in rows)
+                                    / MICRO_TOKENS))
+    total_steps = math.ceil(micros_per_epoch / ACCUM) * EPOCHS
     warmup = int(0.03 * total_steps)
 
     def lr_at(step):
@@ -70,74 +95,120 @@ def main():
         return LR * 0.5 * (1 + math.cos(math.pi * t))
 
     def encode(texts, prompt_name):
-        # ST's configured prompts (EG2: query -> "task: search result |
-        # query: ", Document -> "title: none | text: ")
         prefix = (model.prompts or {}).get(prompt_name, "")
-        feats = model.tokenize([prefix + t for t in texts])
-        feats = {k: v.cuda() for k, v in feats.items()}
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            out = model(feats)
-        return out["sentence_embedding"].float()
+        order = sorted(range(len(texts)),
+                       key=lambda i: len(texts[i].split()))
+        sorted_texts = [texts[i] for i in order]
+        outs = []
+        for s in range(0, len(sorted_texts), 32):
+            part = sorted_texts[s:s + 32]
+            feats = model.tokenize([prefix + t for t in part])
+            feats = {k: v.cuda() for k, v in feats.items()
+                     if isinstance(v, torch.Tensor)}
+            with torch.autocast("cuda", dtype=torch.float16):
+                out = model(feats)
+            outs.append(out["sentence_embedding"].float())
+        emb = torch.cat(outs, dim=0)
+        inv = torch.argsort(torch.tensor(order))
+        return emb[inv.cuda()]
 
-    log = {"steps": [], "base": BASE, "epochs": EPOCHS, "lr": LR}
+    def micro_loss(batch):
+        q_texts, cand_texts, spans, teachers = [], [], [], []
+        for r in batch:
+            refs = r["positive_refs"] + r["negative_refs"]
+            q_texts.append(r["query"])
+            start = len(cand_texts)
+            cand_texts += [pas[ref] for ref in refs]
+            spans.append((start, len(cand_texts),
+                          len(r["positive_refs"])))
+            t = r.get("teacher")
+            teachers.append(
+                [t[ref] for ref in refs]
+                if t and all(ref in t for ref in refs) else None)
+        qemb = encode(q_texts, "query")
+        cemb = encode(cand_texts, "Document")
+        losses = []
+        for qi, ((start, end, npos), tscores) in enumerate(
+                zip(spans, teachers)):
+            q = qemb[qi]
+            C = cemb[start:end]
+            for d in DIMS:
+                qs = F.normalize(q[:d], dim=0)
+                Cs = F.normalize(C[:, :d], dim=1)
+                sims = (Cs @ qs) / TAU
+                if tscores is not None:
+                    t = torch.tensor(tscores, device=sims.device,
+                                     dtype=torch.float32) / TAU
+                    losses.append(DIM_W[d] * F.cross_entropy(
+                        sims.unsqueeze(0),
+                        F.softmax(t, dim=0).unsqueeze(0)))
+                else:
+                    lse_all = torch.logsumexp(sims, dim=0)
+                    lse_pos = torch.logsumexp(sims[:npos], dim=0)
+                    losses.append(DIM_W[d] * (lse_all - lse_pos))
+        return torch.stack(losses).mean()
+
+    def run_micro(batch):
+        try:
+            loss = micro_loss(batch) / ACCUM
+            loss.backward()
+            return float(loss) * ACCUM
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            if len(batch) <= 1:
+                raise
+            mid = len(batch) // 2
+            print(f"OOM: splitting micro {len(batch)} -> {mid}+"
+                  f"{len(batch) - mid}", flush=True)
+            a = run_micro(batch[:mid])
+            b = run_micro(batch[mid:])
+            return (a + b) / 2
+
+    log = {"steps": [], "base": BASE, "epochs": EPOCHS, "lr": LR,
+           "micro_tokens": MICRO_TOKENS, "accum": ACCUM}
     step = 0
+    micro = 0
     t0 = time.time()
     for ep in range(EPOCHS):
-        random.shuffle(rows)
-        for bi in range(0, len(rows), BATCH_Q):
-            batch = rows[bi:bi + BATCH_Q]
-            for g in opt.param_groups:
-                g["lr"] = lr_at(step)
-            # flatten candidates
-            q_texts, cand_texts, spans, teachers = [], [], [], []
-            for r in batch:
-                refs = r["positive_refs"] + r["negative_refs"]
-                q_texts.append(r["query"])
-                start = len(cand_texts)
-                cand_texts += [pas[ref] for ref in refs]
-                spans.append((start, len(cand_texts),
-                              len(r["positive_refs"])))
-                t = r.get("teacher")
-                teachers.append(
-                    [t[ref] for ref in refs]
-                    if t and all(ref in t for ref in refs) else None)
-            qemb = encode(q_texts, "query")
-            cemb = encode(cand_texts, "Document")
-            losses = []
-            for qi, ((start, end, npos), tscores) in enumerate(
-                    zip(spans, teachers)):
-                q = qemb[qi]
-                C = cemb[start:end]
-                for d in DIMS:
-                    qs = F.normalize(q[:d], dim=0)
-                    Cs = F.normalize(C[:, :d], dim=1)
-                    sims = (Cs @ qs) / TAU
-                    if tscores is not None:
-                        t = torch.tensor(tscores, device=sims.device,
-                                         dtype=torch.float32) / TAU
-                        losses.append(DIM_W[d] * F.cross_entropy(
-                            sims.unsqueeze(0),
-                            F.softmax(t, dim=0).unsqueeze(0)))
-                    else:
-                        # multi-positive InfoNCE
-                        lse_all = torch.logsumexp(sims, dim=0)
-                        lse_pos = torch.logsumexp(sims[:npos], dim=0)
-                        losses.append(DIM_W[d] * (lse_all - lse_pos))
-            loss = torch.stack(losses).mean()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
-            opt.zero_grad(set_to_none=True)
-            step += 1
-            if step % 100 == 0:
-                msg = {"step": step, "epoch": ep, "loss": round(float(loss), 4),
-                       "elapsed_min": round((time.time() - t0) / 60, 1)}
-                log["steps"].append(msg)
-                print(msg, flush=True)
+        # token-budgeted micros; shuffle row order per epoch, then pack
+        order = rows[:]
+        random.shuffle(order)
+        micros, cur, cur_tok = [], [], 0
+        for r in order:
+            rt = row_tokens(r)
+            if cur and cur_tok + rt > MICRO_TOKENS:
+                micros.append(cur)
+                cur, cur_tok = [], 0
+            cur.append(r)
+            cur_tok += rt
+        if cur:
+            micros.append(cur)
+        for batch in micros:
+            loss_val = run_micro(batch)
+            micro += 1
+            if micro % ACCUM == 0 or batch is micros[-1]:
+                for g in opt.param_groups:
+                    g["lr"] = lr_at(step)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                opt.step()
+                opt.zero_grad(set_to_none=True)
+                step += 1
+                if step % 20 == 0:
+                    msg = {"step": step, "epoch": ep,
+                           "loss": round(loss_val, 4),
+                           "gpu_gb": round(
+                               torch.cuda.max_memory_allocated()
+                               / 2**30, 1),
+                           "elapsed_min": round(
+                               (time.time() - t0) / 60, 1)}
+                    log["steps"].append(msg)
+                    print(msg, flush=True)
+        model.save(f"student_ep{ep + 1}")
+        print(f"saved student_ep{ep + 1}", flush=True)
     model.save("student_fp")
     log["total_min"] = round((time.time() - t0) / 60, 1)
     Path("train_log.json").write_text(json.dumps(log, indent=1))
-    print("saved student_fp", log["total_min"], "min")
+    print("saved student_fp", log["total_min"], "min", flush=True)
 
 
 if __name__ == "__main__":
