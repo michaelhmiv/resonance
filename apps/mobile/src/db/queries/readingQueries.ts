@@ -11,6 +11,7 @@
  */
 
 import { getDatabase } from '../database';
+import { recordTombstone } from './tombstoneQueries';
 import type { Translation } from '../types/word';
 import { highlightPalette } from '@resonance/theme';
 
@@ -717,6 +718,7 @@ export async function deleteFullHighlightById(id: string): Promise<void> {
   try {
     await db.runAsync(`DELETE FROM highlight_vectors WHERE highlight_id = ?;`, [id]).catch(() => {});
     await db.runAsync(`DELETE FROM highlights WHERE id = ?;`, [id]);
+    await recordTombstone('highlight', id, db);
   } catch {
     const fallbackRef = id.replace(/^mobile-/, '').replace(/^legacy-/, '');
     await removeHighlight(fallbackRef);

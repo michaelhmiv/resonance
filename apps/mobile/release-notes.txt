@@ -1,3 +1,8 @@
+Resonance Android Preview — User-Owned Cloud Backup & Sync:
+• Opt-in Google Drive Backup: back up your journal, Word highlights/notes/bookmarks, portable settings, and (optionally) personal-library source files and diary media directly to your own Google Drive app folder (`drive.appdata`). Resonance servers never see your data.
+• Optional End-to-End Passphrase Encryption: encrypt backups on-device with a passphrase + printable Recovery Key before upload or export.
+• Manual Export & Safe Restore (No-Account Floor): export a single portable `.resbackup` file via the OS share sheet and restore anywhere. Every restore first snapshots your current state (with one-tap "Undo last restore"), merges entries by ID without silently overwriting conflicting edits, and re-embeds locally without spending cloud credits.
+• Android OS Auto Backup is now disabled by default so writing never leaves your device unless you explicitly opt in.
 Resonance Android Preview — new app identity:
 • The Android package is now app.resonance.journal (the old one was already taken on Google Play), so this build installs as a fresh app rather than updating the previous preview — you can uninstall the old one. Same Resonance, same features; the Play Console record, purchase notifications, and credits service are now wired to the new package.
 Resonance Android Preview — Cloud Credits now wired to the live provisioning service:

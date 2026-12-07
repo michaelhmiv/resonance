@@ -52,6 +52,7 @@
       "expo-sqlite",
       "./plugins/withOnnxRuntimeFix",
       "./plugins/withBackgroundKeepAlive",
+      "./plugins/withNoOsAutoBackup",
       "expo-secure-store",
       "expo-iap",
       [

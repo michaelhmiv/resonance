@@ -40,4 +40,9 @@ export * from './reader-utils';
 // ── Resonance Cloud Credits & packaged quality presets (pure TS) ───────────
 export * from './cloud-credits';
 
+// ── User-Owned Cloud Backup & Sync (types, deterministic merge, E2EE crypto) ──
+export * from './backup-types';
+export * from './backup-merge';
+export * from './backup-crypto';
+
 

@@ -43,8 +43,8 @@ function loadRealMigrations() {
   while ((m = regex.exec(src)) !== null) {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
-  assert.ok(migrations.length >= 6, `Expected >= 6 migrations, found ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 6, 'Latest schema version must be 6');
+  assert.ok(migrations.length >= 7, `Expected >= 7 migrations, found ${migrations.length}`);
+  assert.equal(migrations[migrations.length - 1].version, 7, 'Latest schema version must be 7');
   return migrations;
 }
 
@@ -72,7 +72,7 @@ function applyMigrations(db, fromExclusive, toInclusive) {
   }
 }
 
-function openFreshDb(maxVersion = 6) {
+function openFreshDb(maxVersion = 7) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
   applyMigrations(db, 0, maxVersion);
@@ -91,8 +91,8 @@ console.log('\n=== OpenRouter BYOK & Multimodal Life Diary — Real E2E Test Sui
 
 // ── 1. Real SQLite Schema Migrations ────────────────────────────────────────
 
-await test('SQLite fresh migration v1 -> v6 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
-  const db = openFreshDb(6);
+await test('SQLite fresh migration v1 -> v7 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
+  const db = openFreshDb(7);
   const tables = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;`)
     .all()
@@ -112,6 +112,8 @@ await test('SQLite fresh migration v1 -> v6 with PRAGMA foreign_keys = ON & fore
     'diary_media_people',
     'journal_segment_people',
     'openrouter_usage_log',
+    'sync_tombstones',
+    'backup_blob_state',
   ]) {
     assert.ok(tables.includes(expected), `Missing table ${expected}`);
   }
@@ -120,7 +122,7 @@ await test('SQLite fresh migration v1 -> v6 with PRAGMA foreign_keys = ON & fore
   db.close();
 });
 
-await test('SQLite upgrade v4 -> v6 preserves existing passages, vectors, journal, highlights & FK targets', () => {
+await test('SQLite upgrade v4 -> v7 preserves existing passages, vectors, journal, highlights & FK targets', () => {
   const db = openFreshDb(4);
   const now = Date.now();
 
@@ -166,8 +168,8 @@ await test('SQLite upgrade v4 -> v6 preserves existing passages, vectors, journa
      VALUES ('hl_v4_1:highlight', 'hl_v4_1', 'highlight', 'voyage-4-nano', 512, 0.01, ?, 'Psalm 23:1', ?);`
   ).run(makeInt8Vec(512, 9), now);
 
-  // Now run Migrations v5 -> v6!
-  applyMigrations(db, 4, 6);
+  // Now run Migrations v5 -> v7!
+  applyMigrations(db, 4, 7);
 
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM passage_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segments').get().c, 1);
@@ -216,7 +218,7 @@ await test('SQLite upgrade v5 -> v6 (from PR #71 build) preserves rows and unloc
 // ── 2. Diary Media FK Persistence, ON CONFLICT Safety & Cascade ─────────────
 
 await test('Diary capture (voice/photo/video) + ON CONFLICT auto-save preserves media, people & vectors', () => {
-  const db = openFreshDb(6);
+  const db = openFreshDb(7);
   const now = Date.now();
 
   for (const [idx, kind] of ['voice', 'photo', 'video'].entries()) {
@@ -320,7 +322,7 @@ await test('Diary capture (voice/photo/video) + ON CONFLICT auto-save preserves 
 // ── 3. Multi-Model Vector Isolation & Production SQL Queries ────────────────
 
 await test('Multi-model vectors coexist non-destructively across passage/journal/highlight tables', () => {
-  const db = openFreshDb(6);
+  const db = openFreshDb(7);
   const now = Date.now();
 
   // Bible passage + Church passage + Personal passage
@@ -522,7 +524,7 @@ await test('Multi-model vectors coexist non-destructively across passage/journal
 });
 
 await test('Dual-space Gemini Embedding 2 (1024d) + Voyage-4-Nano (512d) offline redundancy & multimodal photo re-embed SQL', () => {
-  const db = openFreshDb(6);
+  const db = openFreshDb(7);
   const now = Date.now();
 
   db.prepare(`INSERT INTO books (id, title, author, type, source) VALUES ('augustine_conf', 'Confessions', 'Augustine', 'voice', 'classic');`).run();

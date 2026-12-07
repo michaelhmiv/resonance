@@ -22,6 +22,7 @@ import {
   type DiaryProcessingStatus,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
+import { recordTombstone } from '../db/queries/tombstoneQueries';
 import { useJournalStore } from '../journal/journalStore';
 import {
   OpenRouterApiError,
@@ -687,6 +688,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     }
 
     await db.runAsync(`DELETE FROM diary_media WHERE id = ?;`, [mediaId]);
+    await recordTombstone('diary_media', mediaId, db);
     useJournalStore.getState().deleteSegment(current.segmentId);
     await get().loadAll();
   },

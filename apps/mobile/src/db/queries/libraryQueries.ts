@@ -23,6 +23,7 @@ import type {
   PersonalWorkMetadataPatch,
 } from '@resonance/core';
 import { getDatabase } from '../database';
+import { recordTombstone } from './tombstoneQueries';
 
 export type { LibraryBook, LibraryPackage, LibraryPassage };
 
@@ -476,6 +477,7 @@ export async function deletePersonalWork(bookId: string): Promise<boolean> {
       await db.runAsync(`DELETE FROM passages WHERE book_id = ?;`, [bookId]);
       await db.runAsync(`DELETE FROM personal_books WHERE book_id = ?;`, [bookId]);
       await db.runAsync(`DELETE FROM books WHERE id = ?;`, [bookId]);
+      await recordTombstone('personal_book', bookId, db);
     });
 
     if (existing?.localFilePath) {

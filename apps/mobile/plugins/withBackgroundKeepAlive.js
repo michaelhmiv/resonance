@@ -4,7 +4,7 @@
  * seamlessly after the user leaves the app or locks the screen.
  *
  * Zero external npm dependencies — injects 3 minimal Kotlin files directly into
- * the app's native package (`com.resonance.app`), declares the required Android
+ * the app's native package (`app.resonance.journal`), declares the required Android
  * 14/15/16 foreground service permissions + `<service android:foregroundServiceType="dataSync">`,
  * registers `ResonanceBackgroundPackage` in `MainApplication.kt`, and adds
  * R8/ProGuard keep rules.
@@ -387,12 +387,14 @@ class ResonanceBackgroundPackage : ReactPackage {
 `;
 }
 
-const PROGUARD_RULES = `
+function buildProguardRules(packageName) {
+  return `
 # ResonanceBackgroundService native bridge (added by withBackgroundKeepAlive)
--keep class com.resonance.app.ResonanceBackgroundService { *; }
--keep class com.resonance.app.ResonanceBackgroundModule { *; }
--keep class com.resonance.app.ResonanceBackgroundPackage { *; }
+-keep class ${packageName}.ResonanceBackgroundService { *; }
+-keep class ${packageName}.ResonanceBackgroundModule { *; }
+-keep class ${packageName}.ResonanceBackgroundPackage { *; }
 `;
+}
 
 module.exports = function withBackgroundKeepAlive(config) {
   // 1. Declare permissions + dataSync foreground service in AndroidManifest.xml
@@ -460,7 +462,7 @@ module.exports = function withBackgroundKeepAlive(config) {
     'android',
     async (modConfig) => {
       const packageName =
-        modConfig.android?.package || 'com.resonance.app';
+        modConfig.android?.package || 'app.resonance.journal';
       const javaDir = path.join(
         modConfig.modRequest.platformProjectRoot,
         'app',
@@ -497,7 +499,7 @@ module.exports = function withBackgroundKeepAlive(config) {
         if (!current.includes('ResonanceBackgroundModule')) {
           fs.writeFileSync(
             proguardPath,
-            `${current.trimEnd()}\n${PROGUARD_RULES}`,
+            `${current.trimEnd()}\n${buildProguardRules(packageName)}`,
             'utf8'
           );
         }

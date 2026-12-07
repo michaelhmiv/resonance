@@ -16,6 +16,7 @@
 import { create } from 'zustand';
 
 import type { DatabaseConnection } from '../db/database';
+import { recordTombstone } from '../db/queries/tombstoneQueries';
 import type { SegmentRow } from './segmentModel';
 import {
   type JournalSegment,
@@ -66,6 +67,18 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingUpserts = new Map<string, JournalSegment>();
 const pendingDeletes = new Set<string>();
 let savingInFlight = false;
+const flushListeners = new Set<() => void>();
+
+/**
+ * Subscribe to successful journal SQLite flushes (used by BackupCoordinator
+ * to schedule debounced auto-backup after writes settle; Q17).
+ */
+export function registerOnJournalFlushed(listener: () => void): () => void {
+  flushListeners.add(listener);
+  return () => {
+    flushListeners.delete(listener);
+  };
+}
 
 function scheduleSave(): void {
   if (saveTimer) clearTimeout(saveTimer);
@@ -147,11 +160,19 @@ export async function flushPending(): Promise<void> {
       }
       for (const id of toDelete) {
         await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, id);
+        await recordTombstone('journal_segment', id, db);
       }
     });
     pendingUpserts.clear();
     pendingDeletes.clear();
     useJournalStore.setState({ saving: false, lastSavedAt: Date.now() });
+    for (const cb of flushListeners) {
+      try {
+        cb();
+      } catch {
+        // non-fatal
+      }
+    }
   } catch (err) {
     useJournalStore.setState({ saving: false });
     // eslint-disable-next-line no-console
