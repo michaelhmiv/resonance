@@ -1,3 +1,5 @@
+Resonance Android Preview — Google Drive backup sign-in is live:
+• Settings → Backup & Sync can now actually connect your Google account: the OAuth registration is complete (consent screen published, Drive API enabled, signing keys registered), so Drive backup/restore works end to end. Backups go only to your own Drive — Resonance servers never receive them.
 Resonance Android Preview — User-Owned Cloud Backup & Sync:
 • Opt-in Google Drive Backup: back up your journal, Word highlights/notes/bookmarks, portable settings, and (optionally) personal-library source files and diary media directly to your own Google Drive app folder (`drive.appdata`). Resonance servers never see your data.
 • Optional End-to-End Passphrase Encryption: encrypt backups on-device with a passphrase + printable Recovery Key before upload or export.
