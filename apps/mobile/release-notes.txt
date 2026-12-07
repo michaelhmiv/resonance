@@ -1,3 +1,8 @@
+Resonance Android Preview — Multiple Journals:
+• Side Journals (Calm, One-Level Organization): tap the Journal header title to open the Journals sheet — your existing writing stays in Main Journal, and you can create, rename, archive, or delete side journals without nested folders or clutter. Deleting a journal never destroys writing (all entries move safely back to Main Journal under their original dates).
+• Move Entries & Bulk Selection: long-press any text entry or media card to select one or many entries and move them to another journal in chronological order, with a 4-second Undo toast.
+• Scoped Journal Search: when you have side journals, the collapsible search bar lets you switch between "This journal" and "All journals" (with opt-in "Include archived"), showing quiet journal labels and jumping straight to cross-journal matches.
+• Backup & Sync Format v2: journal records, entry assignments, and deleted-journal tombstones now round-trip cleanly through `.resbackup` exports and Google Drive backup/sync (while staying backward-compatible with v1 backups).
 Resonance Android Preview — Google Drive backup sign-in is live:
 • Settings → Backup & Sync can now actually connect your Google account: the OAuth registration is complete (consent screen published, Drive API enabled, signing keys registered), so Drive backup/restore works end to end. Backups go only to your own Drive — Resonance servers never receive them.
 Resonance Android Preview — User-Owned Cloud Backup & Sync:
