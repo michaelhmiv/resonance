@@ -15,6 +15,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { File as ExpoFile } from 'expo-file-system';
 import {
   BACKUP_FORMAT_VERSION,
+  MAIN_JOURNAL_ID,
   extractDocumentFromBytesAsync,
   filterPortableSettings,
   processPersonalDocument,
@@ -27,6 +28,7 @@ import {
   type BackupDiaryPerson,
   type BackupDurableState,
   type BackupHighlight,
+  type BackupJournal,
   type BackupJournalSegment,
   type BackupJournalSegmentPerson,
   type BackupOcrPassage,
@@ -140,6 +142,7 @@ export async function collectLocalDurableState(options: {
 
   const deviceId = await getOrCreateDeviceId();
   const [
+    journals,
     journalSegments,
     highlights,
     annotations,
@@ -155,9 +158,13 @@ export async function collectLocalDurableState(options: {
     rawSettingsRows,
     tombstones,
   ] = await Promise.all([
+    db.getAllAsync<BackupJournal>(
+      `SELECT id, name, is_main, archived_at, sort_order, created_at, updated_at
+       FROM journals ORDER BY is_main DESC, sort_order ASC, created_at ASC;`
+    ),
     db.getAllAsync<BackupJournalSegment>(
-      `SELECT id, created_at, updated_at, segment_type, text, position_index, parent_date
-       FROM journal_segments ORDER BY position_index ASC;`
+      `SELECT id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date
+       FROM journal_segments ORDER BY journal_id ASC, position_index ASC;`
     ),
     db.getAllAsync<BackupHighlight>(
       `SELECT id, verse_ref, color, created_at, start_offset, end_offset,
@@ -394,6 +401,7 @@ export async function collectLocalDurableState(options: {
       schemaVersion: CURRENT_SCHEMA_VERSION,
       exportedAt: Date.now(),
       deviceId,
+      journals,
       journalSegments,
       highlights,
       annotations,
@@ -428,15 +436,55 @@ export async function applyMergedStateToDatabase(params: {
   const { merged, applySettings, restoredPersonalFiles } = params;
 
   await db.withTransactionAsync(async () => {
-    // 1. Journal segments (replace with merged contiguous 0..n-1 set)
+    // 0. Journals (replace with merged set, always guaranteeing 'main')
+    await db.runAsync(`DELETE FROM journals;`);
+    const journalsToApply: BackupJournal[] =
+      merged.journals && merged.journals.length > 0
+        ? merged.journals
+        : [
+            {
+              id: MAIN_JOURNAL_ID,
+              name: 'Main Journal',
+              is_main: 1,
+              archived_at: null,
+              sort_order: 0,
+              created_at: 0,
+              updated_at: 0,
+            },
+          ];
+    for (const j of journalsToApply) {
+      await db.runAsync(
+        `INSERT INTO journals
+           (id, name, is_main, archived_at, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [
+          j.id,
+          j.name,
+          j.id === MAIN_JOURNAL_ID ? 1 : j.is_main ? 1 : 0,
+          j.id === MAIN_JOURNAL_ID ? null : (j.archived_at ?? null),
+          j.sort_order ?? 0,
+          j.created_at ?? 0,
+          j.updated_at ?? 0,
+        ]
+      );
+    }
+    await db.runAsync(
+      `INSERT OR IGNORE INTO journals
+         (id, name, is_main, archived_at, sort_order, created_at, updated_at)
+       VALUES (?, 'Main Journal', 1, NULL, 0, 0, 0);`,
+      [MAIN_JOURNAL_ID]
+    );
+
+    // 1. Journal segments (replace with merged per-journal contiguous 0..n-1 set)
     await db.runAsync(`DELETE FROM journal_segments;`);
     for (const seg of merged.journalSegments) {
       await db.runAsync(
         `INSERT INTO journal_segments
-           (id, created_at, updated_at, segment_type, text, position_index, parent_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+           (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           seg.id,
+          seg.journal_id || MAIN_JOURNAL_ID,
           seg.created_at,
           seg.updated_at,
           seg.segment_type,

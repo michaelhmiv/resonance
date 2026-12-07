@@ -1,35 +1,61 @@
 /**
- * Journal document store — the living document state.
+ * Journal document store — the living document state across multiple journals.
  *
- * Single source of truth for the ordered segment list. Loads from SQLite on
- * mount (sorted by `position_index`), and persists edits through a debounced
- * auto-save (~1.2s after the last keystroke) so writing always feels local and
- * immediate while the database stays consistent.
+ * Single source of truth for the `journals` list, `activeJournalId`, and the
+ * ordered segment list across all journals. Loads from SQLite on mount, and
+ * persists edits through a debounced auto-save (~1.2s after the last keystroke)
+ * so writing always feels local and immediate while the database stays
+ * consistent.
  *
- * Structural edits (insert / delete / paste / merge) run entirely in memory and
- * re-stamp `position_index` to stay contiguous; only the affected + repositioned
- * rows are flushed, so saving is cheap even on a months-long document.
- *
- * (design spec §3.2, §5.4 — segments, auto-save, ordering)
+ * `position_index` is kept contiguous `0..n-1` per `journal_id`, so structural
+ * edits inside one journal only dirty rows belonging to that journal.
  */
 
 import { create } from 'zustand';
+import {
+  MAIN_JOURNAL_ID,
+  getSegmentJournalId,
+  insertChronologically,
+  isCountableEntrySegment,
+  reindexPositionsByJournal,
+  type Journal,
+} from '@resonance/core';
 
 import type { DatabaseConnection } from '../db/database';
+import {
+  createMainJournalRecord,
+  deleteJournalMovingEntriesToMain,
+  generateJournalId,
+  getAllJournals,
+  getLastActiveJournalId,
+  renameJournalRow,
+  setJournalArchivedRow,
+  setLastActiveJournalId,
+  upsertJournal,
+} from '../db/queries/journalQueries';
 import { recordTombstone } from '../db/queries/tombstoneQueries';
 import type { SegmentRow } from './segmentModel';
 import {
   type JournalSegment,
+  isTextSegment,
   rowToSegment,
-  sortSegments,
-  reindexPositions,
 } from './segmentModel';
 
 /** Debounce window after the last edit before flushing to SQLite. */
 const SAVE_DEBOUNCE_MS = 1200;
 
+export interface MoveUndoSnapshot {
+  movedIds: string[];
+  targetJournalId: string;
+  previousSegments: JournalSegment[];
+}
+
 export interface JournalStoreState {
-  /** Ordered segments (oldest first). */
+  /** All journals (Main Journal + user-created active & archived journals). */
+  journals: Journal[];
+  /** Currently viewed journal ID (defaults to `'main'`). */
+  activeJournalId: string;
+  /** Ordered segments across all journals (per-journal contiguous position_index). */
   segments: JournalSegment[];
   /** True while the initial load from SQLite is in flight. */
   loading: boolean;
@@ -38,8 +64,35 @@ export interface JournalStoreState {
   /** Ms timestamp of the last successful flush (null until first save). */
   lastSavedAt: number | null;
 
-  /** Load all segments from SQLite, sorted by position_index. */
+  /** Load journals, segments, and last active journal from SQLite. */
   load: (db: DatabaseConnection) => Promise<void>;
+  /** Switch the active journal (pruning any untouched empty stub in the previous journal). */
+  setActiveJournal: (journalId: string) => void;
+  /** Create a new user journal and return it. */
+  createJournal: (name: string) => Promise<Journal>;
+  /** Rename a non-main journal. */
+  renameJournal: (journalId: string, name: string) => Promise<void>;
+  /** Archive a non-main journal (sets archived_at = Date.now()). */
+  archiveJournal: (journalId: string) => Promise<void>;
+  /** Unarchive a non-main journal (sets archived_at = null). */
+  unarchiveJournal: (journalId: string) => Promise<void>;
+  /**
+   * Delete a non-main journal without destroying writing:
+   * atomically moves all its entries chronologically into Main and records a
+   * `'journal'` tombstone.
+   */
+  deleteJournal: (journalId: string) => Promise<void>;
+  /**
+   * Move one or more segments into `targetJournalId` in chronological order,
+   * preserving `parent_date` and `created_at`. Returns an undo snapshot.
+   */
+  moveSegments: (
+    segmentIds: string[],
+    targetJournalId: string
+  ) => MoveUndoSnapshot | null;
+  /** Restore a prior move operation from its undo snapshot. */
+  restoreMoveUndo: (snapshot: MoveUndoSnapshot) => void;
+
   /** Insert one segment at `atIndex` (default: end). */
   insertSegment: (seg: JournalSegment, atIndex?: number) => void;
   /** Insert a run of segments (e.g. paste-split) starting at `atIndex`. */
@@ -50,7 +103,7 @@ export interface JournalStoreState {
   deleteSegment: (id: string) => void;
   /** Replace the run beginning at `startIndex` with `newSegs`. */
   replaceRange: (startIndex: number, newSegs: JournalSegment[]) => void;
-  /** Re-stamp ordering so positions are contiguous (no-op for save otherwise). */
+  /** Re-stamp ordering so per-journal positions are contiguous. */
   reorderSegments: () => void;
   /** Flush any pending writes to SQLite now. */
   flush: () => Promise<void>;
@@ -59,8 +112,6 @@ export interface JournalStoreState {
 }
 
 // ── Module-level save plumbing ──────────────────────────────────────────────────
-// Kept outside the store so the debounce timer + dirty sets survive renders
-// without being copied into React state.
 
 let dbRef: DatabaseConnection | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -80,6 +131,16 @@ export function registerOnJournalFlushed(listener: () => void): () => void {
   };
 }
 
+function notifyFlushListeners(): void {
+  for (const cb of flushListeners) {
+    try {
+      cb();
+    } catch {
+      // non-fatal
+    }
+  }
+}
+
 function scheduleSave(): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -90,7 +151,10 @@ function scheduleSave(): void {
 /** Upsert a single segment (and cancel any pending delete for it). */
 function markDirty(seg: JournalSegment): void {
   pendingDeletes.delete(seg.id);
-  pendingUpserts.set(seg.id, seg);
+  pendingUpserts.set(seg.id, {
+    ...seg,
+    journal_id: getSegmentJournalId(seg),
+  });
   scheduleSave();
 }
 
@@ -103,13 +167,7 @@ function markDeleted(id: string): void {
 
 /**
  * Apply structural dirtiness: queue `deletedIds` for DB removal and
- * `upsertSegs` for DB write. The `segments` argument is the new full
- * list (also installed via setState by the caller, so only the dirty
- * tracking happens here).
- *
- * Also re-stamps position_index on any upsert whose position changed
- * relative to the pending state, so structural edits that shift indices
- * are persisted correctly.
+ * `upsertSegs` for DB write.
  */
 export function markStructuralDirty(
   _segments: JournalSegment[],
@@ -124,12 +182,25 @@ export function markStructuralDirty(
   }
 }
 
+/** Sort segments by journal_id (main first) then position_index ASC. */
+function sortAllSegments(segments: JournalSegment[]): JournalSegment[] {
+  return [...segments].sort((a, b) => {
+    const jA = getSegmentJournalId(a);
+    const jB = getSegmentJournalId(b);
+    if (jA !== jB) {
+      if (jA === MAIN_JOURNAL_ID) return -1;
+      if (jB === MAIN_JOURNAL_ID) return 1;
+      return jA.localeCompare(jB);
+    }
+    return a.position_index - b.position_index;
+  });
+}
+
 /** Write every queued upsert + delete in one transaction, then clear. */
 export async function flushPending(): Promise<void> {
   if (savingInFlight) return;
   const db = dbRef;
   if (!db) return;
-  // Nothing to do — keep `saving` false so the chrome never flashes.
   if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return;
 
   savingInFlight = true;
@@ -141,15 +212,17 @@ export async function flushPending(): Promise<void> {
       for (const seg of toWrite) {
         await db.runAsync(
           `INSERT INTO journal_segments
-            (id, created_at, updated_at, segment_type, text, position_index, parent_date)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+            (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
+             journal_id = excluded.journal_id,
              updated_at = excluded.updated_at,
              segment_type = excluded.segment_type,
              text = excluded.text,
              position_index = excluded.position_index,
              parent_date = excluded.parent_date;`,
           seg.id,
+          getSegmentJournalId(seg),
           seg.created_at,
           seg.updated_at,
           seg.segment_type,
@@ -166,13 +239,7 @@ export async function flushPending(): Promise<void> {
     pendingUpserts.clear();
     pendingDeletes.clear();
     useJournalStore.setState({ saving: false, lastSavedAt: Date.now() });
-    for (const cb of flushListeners) {
-      try {
-        cb();
-      } catch {
-        // non-fatal
-      }
-    }
+    notifyFlushListeners();
   } catch (err) {
     useJournalStore.setState({ saving: false });
     // eslint-disable-next-line no-console
@@ -184,20 +251,30 @@ export async function flushPending(): Promise<void> {
 }
 
 /**
- * Apply a structural edit (insert/delete/replace), reindex positions, and mark
- * dirty every row whose identity or position changed relative to before.
+ * Apply a structural edit (insert/delete/replace/move), reindex positions
+ * per-journal, and mark dirty every row whose identity, journal, or position
+ * changed relative to before.
  */
 function applyStructure(
   newSegments: JournalSegment[],
   touchedIds: string[]
 ): void {
   const prev = useJournalStore.getState().segments;
-  const prevPos = new Map(prev.map((s) => [s.id, s.position_index]));
-  const reindexed = reindexPositions(newSegments);
+  const prevMeta = new Map(
+    prev.map((s) => [s.id, { pos: s.position_index, jid: getSegmentJournalId(s) }])
+  );
+  const reindexed = reindexPositionsByJournal(newSegments);
+  const touchedSet = new Set(touchedIds);
 
   for (const s of reindexed) {
-    const before = prevPos.get(s.id);
-    if (touchedIds.includes(s.id) || before !== s.position_index) {
+    const before = prevMeta.get(s.id);
+    const jid = getSegmentJournalId(s);
+    if (
+      touchedSet.has(s.id) ||
+      !before ||
+      before.pos !== s.position_index ||
+      before.jid !== jid
+    ) {
       markDirty(s);
     }
   }
@@ -206,6 +283,8 @@ function applyStructure(
 }
 
 export const useJournalStore = create<JournalStoreState>((set, get) => ({
+  journals: [createMainJournalRecord()],
+  activeJournalId: MAIN_JOURNAL_ID,
   segments: [],
   loading: false,
   saving: false,
@@ -215,12 +294,41 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     dbRef = db;
     set({ loading: true });
     try {
-      const rows = await db.getAllAsync<SegmentRow>(
-        `SELECT id, created_at, updated_at, segment_type, text, position_index, parent_date
-         FROM journal_segments ORDER BY position_index ASC;`
+      const [journals, rows, savedActiveId] = await Promise.all([
+        getAllJournals(db),
+        db.getAllAsync<SegmentRow>(
+          `SELECT id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date
+           FROM journal_segments ORDER BY journal_id ASC, position_index ASC;`
+        ),
+        getLastActiveJournalId(db),
+      ]);
+
+      const validJournalIds = new Set(journals.map((j) => j.id));
+      const segments = sortAllSegments(
+        rows.map((r) => {
+          const seg = rowToSegment(r);
+          const jid = getSegmentJournalId(seg);
+          return validJournalIds.has(jid)
+            ? seg
+            : { ...seg, journal_id: MAIN_JOURNAL_ID };
+        })
       );
-      const segments = sortSegments(rows.map(rowToSegment));
-      set({ segments, loading: false, lastSavedAt: Date.now() });
+
+      // Keep current activeJournalId if valid, else saved pref, else 'main'
+      const currentActive = get().activeJournalId;
+      const nextActive = validJournalIds.has(currentActive)
+        ? currentActive
+        : validJournalIds.has(savedActiveId)
+          ? savedActiveId
+          : MAIN_JOURNAL_ID;
+
+      set({
+        journals,
+        activeJournalId: nextActive,
+        segments,
+        loading: false,
+        lastSavedAt: Date.now(),
+      });
     } catch (err) {
       set({ loading: false });
       // eslint-disable-next-line no-console
@@ -229,20 +337,248 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     }
   },
 
+  setActiveJournal: (journalId) => {
+    const { journals, activeJournalId: prevJournalId, segments } = get();
+    const targetExists = journals.some((j) => j.id === journalId);
+    const nextId = targetExists ? journalId : MAIN_JOURNAL_ID;
+
+    // Req 12: If leaving an empty journal that only has untouched blank text stub(s),
+    // prune them cleanly without recording tombstones so empty journals stay at 0.
+    let nextSegments = segments;
+    if (prevJournalId && prevJournalId !== nextId) {
+      const prevSegs = segments.filter(
+        (s) => getSegmentJournalId(s) === prevJournalId
+      );
+      const hasRealEntries = prevSegs.some(isCountableEntrySegment);
+      if (!hasRealEntries && prevSegs.length > 0) {
+        const stubIds = prevSegs
+          .filter((s) => isTextSegment(s) && (s.text ?? '').trim().length === 0)
+          .map((s) => s.id);
+        if (stubIds.length > 0) {
+          const stubSet = new Set(stubIds);
+          nextSegments = segments.filter((s) => !stubSet.has(s.id));
+          for (const stubId of stubIds) {
+            pendingUpserts.delete(stubId);
+            pendingDeletes.delete(stubId);
+          }
+          const db = dbRef;
+          if (db) {
+            void (async () => {
+              for (const stubId of stubIds) {
+                await db
+                  .runAsync(`DELETE FROM journal_segments WHERE id = ?;`, stubId)
+                  .catch(() => {});
+              }
+            })();
+          }
+        }
+      }
+    }
+
+    set({ activeJournalId: nextId, segments: nextSegments });
+    void setLastActiveJournalId(nextId, dbRef);
+  },
+
+  createJournal: async (rawName) => {
+    const name = rawName.trim();
+    if (!name) {
+      throw new Error('Journal name cannot be empty.');
+    }
+    const now = Date.now();
+    const existing = get().journals;
+    const maxSort = existing.reduce((m, j) => Math.max(m, j.sort_order), 0);
+    const journal: Journal = {
+      id: generateJournalId(),
+      name,
+      is_main: false,
+      archived_at: null,
+      sort_order: maxSort + 1,
+      created_at: now,
+      updated_at: now,
+    };
+    await upsertJournal(journal, dbRef);
+    set({ journals: [...existing, journal] });
+    notifyFlushListeners();
+    return journal;
+  },
+
+  renameJournal: async (journalId, rawName) => {
+    if (journalId === MAIN_JOURNAL_ID) return;
+    const name = rawName.trim();
+    if (!name) return;
+    const now = Date.now();
+    await renameJournalRow(journalId, name, now, dbRef);
+    set({
+      journals: get().journals.map((j) =>
+        j.id === journalId ? { ...j, name, updated_at: now } : j
+      ),
+    });
+    notifyFlushListeners();
+  },
+
+  archiveJournal: async (journalId) => {
+    if (journalId === MAIN_JOURNAL_ID) return;
+    const now = Date.now();
+    await setJournalArchivedRow(journalId, now, now, dbRef);
+    set({
+      journals: get().journals.map((j) =>
+        j.id === journalId ? { ...j, archived_at: now, updated_at: now } : j
+      ),
+    });
+    notifyFlushListeners();
+  },
+
+  unarchiveJournal: async (journalId) => {
+    if (journalId === MAIN_JOURNAL_ID) return;
+    const now = Date.now();
+    await setJournalArchivedRow(journalId, null, now, dbRef);
+    set({
+      journals: get().journals.map((j) =>
+        j.id === journalId ? { ...j, archived_at: null, updated_at: now } : j
+      ),
+    });
+    notifyFlushListeners();
+  },
+
+  deleteJournal: async (journalId) => {
+    if (journalId === MAIN_JOURNAL_ID) return;
+    // Flush any pending edits first so nothing is lost
+    await flushPending();
+
+    const now = Date.now();
+    const { segments, journals, activeJournalId } = get();
+
+    const doomedSegs = segments.filter(
+      (s) => getSegmentJournalId(s) === journalId
+    );
+    const realToMove = doomedSegs.filter(isCountableEntrySegment);
+    const emptyStubs = doomedSegs.filter(
+      (s) => isTextSegment(s) && (s.text ?? '').trim().length === 0
+    );
+    const otherStructuralToDrop = doomedSegs.filter(
+      (s) => !isCountableEntrySegment(s) && !(isTextSegment(s) && (s.text ?? '').trim().length === 0)
+    );
+    const droppedStubIds = [...emptyStubs, ...otherStructuralToDrop].map((s) => s.id);
+
+    const existingMainSegs = segments.filter(
+      (s) => getSegmentJournalId(s) === MAIN_JOURNAL_ID
+    );
+    const mergedMainSegs =
+      realToMove.length > 0
+        ? insertChronologically(existingMainSegs, realToMove, MAIN_JOURNAL_ID, now)
+        : existingMainSegs;
+
+    await deleteJournalMovingEntriesToMain({
+      journalId,
+      updatedMainSegments: mergedMainSegs,
+      droppedEmptyStubIds: droppedStubIds,
+      dbOverride: dbRef,
+    });
+
+    const otherJournalsSegs = segments.filter((s) => {
+      const jid = getSegmentJournalId(s);
+      return jid !== journalId && jid !== MAIN_JOURNAL_ID;
+    });
+
+    const nextSegments = sortAllSegments([...mergedMainSegs, ...otherJournalsSegs]);
+    const nextJournals = journals.filter((j) => j.id !== journalId);
+    const nextActiveId =
+      activeJournalId === journalId ? MAIN_JOURNAL_ID : activeJournalId;
+
+    set({
+      journals: nextJournals,
+      segments: nextSegments,
+      activeJournalId: nextActiveId,
+      lastSavedAt: now,
+    });
+    if (nextActiveId !== activeJournalId) {
+      void setLastActiveJournalId(nextActiveId, dbRef);
+    }
+    notifyFlushListeners();
+  },
+
+  moveSegments: (segmentIds, targetJournalId) => {
+    if (segmentIds.length === 0) return null;
+    const { segments, journals } = get();
+    if (!journals.some((j) => j.id === targetJournalId)) return null;
+
+    const idSet = new Set(segmentIds);
+    const moving = segments.filter(
+      (s) => idSet.has(s.id) && getSegmentJournalId(s) !== targetJournalId
+    );
+    if (moving.length === 0) return null;
+
+    const snapshot: MoveUndoSnapshot = {
+      movedIds: moving.map((s) => s.id),
+      targetJournalId,
+      previousSegments: segments.map((s) => ({ ...s })),
+    };
+
+    const now = Date.now();
+    const movingSet = new Set(moving.map((s) => s.id));
+    const remaining = segments.filter((s) => !movingSet.has(s.id));
+    const targetExisting = remaining.filter(
+      (s) => getSegmentJournalId(s) === targetJournalId
+    );
+    const others = remaining.filter(
+      (s) => getSegmentJournalId(s) !== targetJournalId
+    );
+
+    const updatedTarget = insertChronologically(
+      targetExisting,
+      moving,
+      targetJournalId,
+      now
+    );
+
+    const combined = sortAllSegments([...others, ...updatedTarget]);
+    applyStructure(
+      combined,
+      moving.map((s) => s.id)
+    );
+    void flushPending();
+    return snapshot;
+  },
+
+  restoreMoveUndo: (snapshot) => {
+    const now = Date.now();
+    const movedSet = new Set(snapshot.movedIds);
+    const restored = snapshot.previousSegments.map((s) =>
+      movedSet.has(s.id) ? { ...s, updated_at: now } : { ...s }
+    );
+    applyStructure(sortAllSegments(restored), snapshot.movedIds);
+    void flushPending();
+  },
+
   insertSegment: (seg, atIndex) => {
     const segs = get().segments;
+    const normalized: JournalSegment = {
+      ...seg,
+      journal_id: seg.journal_id || get().activeJournalId || MAIN_JOURNAL_ID,
+    };
     const idx = atIndex ?? segs.length;
-    applyStructure([...segs.slice(0, idx), seg, ...segs.slice(idx)], [seg.id]);
+    applyStructure(
+      [...segs.slice(0, idx), normalized, ...segs.slice(idx)],
+      [normalized.id]
+    );
   },
 
   insertSegments: (newSegs, atIndex) => {
     const segs = get().segments;
+    const fallbackJournal = get().activeJournalId || MAIN_JOURNAL_ID;
+    const normalized = newSegs.map((s) => ({
+      ...s,
+      journal_id: s.journal_id || fallbackJournal,
+    }));
     const next = [
       ...segs.slice(0, atIndex),
-      ...newSegs,
+      ...normalized,
       ...segs.slice(atIndex),
     ];
-    applyStructure(next, newSegs.map((s) => s.id));
+    applyStructure(
+      next,
+      normalized.map((s) => s.id)
+    );
   },
 
   updateSegmentText: (id, text) => {
@@ -272,19 +608,32 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
   replaceRange: (startIndex, newSegs) => {
     const segs = get().segments;
     const safeStart = Math.max(0, Math.min(startIndex, segs.length));
-    const next = [...segs.slice(0, safeStart), ...newSegs, ...segs.slice(safeStart + 1)];
-    // The segment previously at safeStart is gone; everything from safeStart on
-    // may have shifted ids — diffuse dirtiness to the new run + the tail.
-    const touched = newSegs.map((s) => s.id);
-    applyStructure(next, touched);
+    const fallbackJournal =
+      segs[safeStart]?.journal_id || get().activeJournalId || MAIN_JOURNAL_ID;
+    const normalized = newSegs.map((s) => ({
+      ...s,
+      journal_id: s.journal_id || fallbackJournal,
+    }));
+    const next = [
+      ...segs.slice(0, safeStart),
+      ...normalized,
+      ...segs.slice(safeStart + 1),
+    ];
+    applyStructure(
+      next,
+      normalized.map((s) => s.id)
+    );
   },
 
   reorderSegments: () => {
     const segs = get().segments;
-    applyStructure(segs, segs.map((s) => s.id));
+    applyStructure(
+      segs,
+      segs.map((s) => s.id)
+    );
   },
 
   flush: flushPending,
 
-  _replaceSegments: (segs) => set({ segments: sortSegments(segs) }),
+  _replaceSegments: (segs) => set({ segments: sortAllSegments(segs) }),
 }));

@@ -21,9 +21,10 @@ import { useJournalStore, markStructuralDirty } from './journalStore';
 import {
   type JournalSegment,
   createSegment,
+  getSegmentJournalId,
   isMediaSegment,
-  isNonTextSegment,
   isTextSegment,
+  reindexPositionsByJournal,
 } from './segmentModel';
 
 export interface FocusState {
@@ -61,25 +62,33 @@ export interface FocusState {
 
 // ── Helpers: locate a segment in the ordered document ───────────────────────────—
 
-/** Snapshot of the current segments + position of the segment by id. */
+/** Snapshot of the current segments + position of the segment by id, scoped to its journal. */
 interface SegmentContext {
   seg: JournalSegment;
+  /** Index within the global `segments` array. */
   index: number;
+  /** Previous segment inside the SAME journal (never crosses a journal boundary). */
   prev: JournalSegment | null;
+  /** Closest text sibling before `seg` inside the SAME journal. */
   prevText: JournalSegment | null;
 }
 
-function segmentContext(
+export function segmentContext(
   segs: JournalSegment[],
   id: string
 ): SegmentContext | null {
   const index = segs.findIndex((s) => s.id === id);
   if (index < 0) return null;
   const seg = segs[index];
-  const prev = index > 0 ? segs[index - 1] : null;
-  // The closest *text* sibling before this one (skipping non-text markers).
+  const jid = getSegmentJournalId(seg);
+
+  let prev: JournalSegment | null = null;
   let prevText: JournalSegment | null = null;
   for (let i = index - 1; i >= 0; i--) {
+    if (getSegmentJournalId(segs[i]) !== jid) continue;
+    if (!prev) {
+      prev = segs[i];
+    }
     if (isTextSegment(segs[i])) {
       prevText = segs[i];
       break;
@@ -154,15 +163,13 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     const segs = store.segments;
     const ctx = segmentContext(segs, segmentId);
     if (!ctx) return;
-    const { seg, index } = ctx;
+    const { seg, prev } = ctx;
 
-    const prev = index > 0 ? segs[index - 1] : null;
-
-    if (!prev) return; // nothing before — at document start.
+    if (!prev) return; // nothing before in this journal — at journal start.
 
     if (isTextSegment(prev)) {
-      // Merge two adjacent text segments: prepend prev's text to the current
-      // segment, delete prev, drop the caret right at the join.
+      // Merge two adjacent text segments inside the same journal: prepend prev's
+      // text to the current segment, delete prev, drop the caret right at the join.
       const left = prev.text ?? '';
       const right = seg.text ?? '';
       const mergedText = left + right;
@@ -171,16 +178,14 @@ export const useFocusStore = create<FocusState>((set, get) => ({
         text: mergedText,
         updated_at: Date.now(),
       };
-      // Replace prev+seg with the single merged segment, keep the rest.
-      const next = [
-        ...segs.slice(0, index - 1),
-        newSeg,
-        ...segs.slice(index + 1),
-      ];
-      store._replaceSegments(next); // reindex handled by store flush path
-      // Mark dirty via the store so the merge persists.
+      const next = reindexPositionsByJournal(
+        segs
+          .filter((s) => s.id !== prev.id)
+          .map((s) => (s.id === seg.id ? newSeg : s))
+      );
       useJournalStore.setState({ segments: next });
-      markStructuralDirty(next, [prev.id], [newSeg]);
+      const updatedSeg = next.find((s) => s.id === seg.id) ?? newSeg;
+      markStructuralDirty(next, [prev.id], [updatedSeg]);
       set({ activeSegmentId: seg.id, cursorPosition: left.length });
       return;
     }
@@ -191,10 +196,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       return;
     }
 
-    // Prev is a non-text marker (date divider / card / footnote). Removing it
-    // and merging the text segments that bracket it is the spec'd behaviour:
-    // "backspacing through a non-text segment boundary removes the segment and
-    // merges adjacent text segments."
+    // Prev is a non-text marker (date divider / card / footnote) inside the same journal.
     const prevText = ctx.prevText;
     if (prevText) {
       const left = prevText.text ?? '';
@@ -205,28 +207,18 @@ export const useFocusStore = create<FocusState>((set, get) => ({
         text: mergedText,
         updated_at: Date.now(),
       };
-      // Remove both `prevText` and `prev`; replace `seg` with the merged copy
-      // living on prevText's id so the caret segment identity is prevText.
-      const next = segs.filter(
-        (s) => s.id !== prev.id && s.id !== prevText.id && s.id !== seg.id
+      const next = reindexPositionsByJournal(
+        segs
+          .filter((s) => s.id !== prev.id && s.id !== seg.id)
+          .map((s) => (s.id === prevText.id ? mergedSeg : s))
       );
-      const insertAt = Math.min(
-        index - 2 < 0 ? 0 : index - 2,
-        next.length
-      );
-      // Re-insert the merged segment where `prevText` originally was, and make
-      // *that* the active id so the caret lives over the joined text.
-      const reordered = [
-        ...next.slice(0, insertAt),
-        mergedSeg,
-        ...next.slice(insertAt),
-      ];
-      useJournalStore.setState({ segments: reordered });
-      markStructuralDirty(reordered, [prev.id, prevText.id, seg.id], [mergedSeg]);
+      useJournalStore.setState({ segments: next });
+      const updatedMerged = next.find((s) => s.id === mergedSeg.id) ?? mergedSeg;
+      markStructuralDirty(next, [prev.id, seg.id], [updatedMerged]);
       set({ activeSegmentId: mergedSeg.id, cursorPosition: left.length });
     } else {
       // No text to merge with before the marker — just remove the marker.
-      const next = segs.filter((s) => s.id !== prev.id);
+      const next = reindexPositionsByJournal(segs.filter((s) => s.id !== prev.id));
       useJournalStore.setState({ segments: next });
       markStructuralDirty(next, [prev.id], []);
       set({ activeSegmentId: seg.id, cursorPosition: 0 });
@@ -263,21 +255,26 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     // text; the last piece rejoins its trailing text; middle pieces become
     // fresh text segments of their own (in the same parent_date).
     const parentDate = seg.parent_date;
+    const journalId = getSegmentJournalId(seg);
     const firstText = before + pieces[0];
     const lastText = pieces[pieces.length - 1] + after;
     const updatedFirst: JournalSegment = {
       ...seg,
+      journal_id: journalId,
       text: firstText,
       updated_at: Date.now(),
     };
     const middleSegs: JournalSegment[] = pieces.slice(1, -1).map((p, i) =>
-      createSegment('text', p, /* re-stamped below */ i, parentDate)
+      createSegment('text', p, /* re-stamped below */ i, parentDate, {
+        journal_id: journalId,
+      })
     );
     const lastSeg: JournalSegment = createSegment(
       'text',
       lastText,
       /* re-stamped below */ 0,
-      parentDate
+      parentDate,
+      { journal_id: journalId }
     );
     const newRun = [updatedFirst, ...middleSegs, lastSeg];
 

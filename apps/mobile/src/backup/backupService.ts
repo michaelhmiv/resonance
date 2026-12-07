@@ -337,6 +337,7 @@ export async function backupToGoogleDrive(options: {
     stateFileId,
     stateSha256,
     counts: {
+      journals: collected.state.journals?.length ?? 1,
       journalSegments: collected.state.journalSegments.length,
       highlights: collected.state.highlights.length,
       annotations: collected.state.annotations.length,
