@@ -1,0 +1,391 @@
+{
+  "student2regen-fp-512d-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.5917,
+      "recall@10": 0.6867,
+      "hit@10": 0.8359
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.6889,
+      "recall@10": 0.8085,
+      "hit@10": 0.8776
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4221,
+      "recall@10": 0.5748,
+      "hit@10": 0.6536
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.3942,
+      "recall@10": 0.3258,
+      "hit@10": 0.8738
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.3069,
+      "recall@10": 0.1684,
+      "hit@10": 0.8932
+    }
+  },
+  "student2regen-fp-256d-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.5661,
+      "recall@10": 0.6707,
+      "hit@10": 0.8212
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.6648,
+      "recall@10": 0.7959,
+      "hit@10": 0.8651
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.3867,
+      "recall@10": 0.5398,
+      "hit@10": 0.6167
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.3732,
+      "recall@10": 0.3208,
+      "hit@10": 0.8692
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.2893,
+      "recall@10": 0.1572,
+      "hit@10": 0.9126
+    }
+  },
+  "student2regen-int4-512d-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.5842,
+      "recall@10": 0.6825,
+      "hit@10": 0.8318
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.681,
+      "recall@10": 0.8021,
+      "hit@10": 0.8721
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4191,
+      "recall@10": 0.5801,
+      "hit@10": 0.6536
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.3813,
+      "recall@10": 0.3177,
+      "hit@10": 0.8692
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.3006,
+      "recall@10": 0.165,
+      "hit@10": 0.8932
+    }
+  },
+  "student2regen-int4-256d-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.5594,
+      "recall@10": 0.6623,
+      "hit@10": 0.8115
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.6593,
+      "recall@10": 0.7883,
+      "hit@10": 0.8575
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.3788,
+      "recall@10": 0.5303,
+      "hit@10": 0.6093
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.3626,
+      "recall@10": 0.3085,
+      "hit@10": 0.8551
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.2796,
+      "recall@10": 0.1502,
+      "hit@10": 0.8738
+    }
+  },
+  "student2regen-int4-384d-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.5733,
+      "recall@10": 0.671,
+      "hit@10": 0.8189
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.6715,
+      "recall@10": 0.7945,
+      "hit@10": 0.8631
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4031,
+      "recall@10": 0.5509,
+      "hit@10": 0.6241
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.3712,
+      "recall@10": 0.3121,
+      "hit@10": 0.8645
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.2875,
+      "recall@10": 0.1567,
+      "hit@10": 0.8738
+    }
+  },
+  "student2regen-int4-512d-minilm-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.6373,
+      "recall@10": 0.7238,
+      "hit@10": 0.871
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.7526,
+      "recall@10": 0.8531,
+      "hit@10": 0.9225
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4352,
+      "recall@10": 0.6062,
+      "hit@10": 0.6781
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.4142,
+      "recall@10": 0.3496,
+      "hit@10": 0.8972
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.2814,
+      "recall@10": 0.1511,
+      "hit@10": 0.8544
+    }
+  },
+  "student2regen-int4-256d-minilm-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.6335,
+      "recall@10": 0.7194,
+      "hit@10": 0.8664
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.7468,
+      "recall@10": 0.8466,
+      "hit@10": 0.9163
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4398,
+      "recall@10": 0.6074,
+      "hit@10": 0.683
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.4105,
+      "recall@10": 0.3475,
+      "hit@10": 0.8879
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.272,
+      "recall@10": 0.148,
+      "hit@10": 0.8447
+    }
+  },
+  "student2regen-int4-384d-minilm-ckpt100": {
+    "overall": {
+      "topics": 2170,
+      "ndcg_topics": 2170,
+      "ndcg@10": 0.6366,
+      "recall@10": 0.7238,
+      "hit@10": 0.8705
+    },
+    "L1": {
+      "topics": 1446,
+      "ndcg_topics": 1446,
+      "ndcg@10": 0.7514,
+      "recall@10": 0.8519,
+      "hit@10": 0.9198
+    },
+    "L2": {
+      "topics": 407,
+      "ndcg_topics": 407,
+      "ndcg@10": 0.4378,
+      "recall@10": 0.6104,
+      "hit@10": 0.688
+    },
+    "L3": {
+      "topics": 214,
+      "ndcg_topics": 214,
+      "ndcg@10": 0.4128,
+      "recall@10": 0.3495,
+      "hit@10": 0.8925
+    },
+    "L4": {
+      "topics": 103,
+      "ndcg_topics": 103,
+      "ndcg@10": 0.2754,
+      "recall@10": 0.1502,
+      "hit@10": 0.8544
+    }
+  },
+  "regen-meta": {
+    "benchmark": "GutenBench rev 332bace214a48e58578c2acbfa9b756f2cd96e80",
+    "acceptance_bar": "beat shipped-voyage-int8 0.6325 nDCG@10 at <=250 MB total engine",
+    "purpose": "Regeneration of the lost iteration-2 student (PRs #126/#127) from the committed recipe, to measure the never-measured 384d configuration and re-score the neighboring arms on the regenerated checkpoint.",
+    "verdict": {
+      "student2regen-int4-384d-minilm": "0.6366 beats baseline by +0.0041 at 248.2 MB (inside the bar by 1.8 MB) \u2014 BOTH BARS CLEARED",
+      "student2regen-int4-384d": "0.5733 embedder-only at 225.0 MB; does not beat baseline (embedder-only arms never have)",
+      "bar_met": true
+    },
+    "dev_checkpoint_selection": {
+      "results": {
+        "ckpt_50": {
+          "256": 0.6755,
+          "512": 0.6842
+        },
+        "ckpt_75": {
+          "256": 0.6788,
+          "512": 0.6855
+        },
+        "ckpt_100": {
+          "256": 0.6796,
+          "512": 0.6866
+        }
+      },
+      "winner": "ckpt_100",
+      "metric": "dev candidate-list nDCG@10, positives rel=1, mean over dims 256/512",
+      "note": "ckpt_25 was evaluated in the same regen dev pass (curve consistent with iter2's 0.6671/0.6742) but its printed line was lost when the session was reaped before the log could be pulled; ckpt_50/75/100 values above are from the pulled dev_eval runs. Iter2 selected ckpt_75 over ckpt_100 by 0.00015 mean; the regen reverses that coin-flip (ckpt_100 ahead by 0.0011 mean). Both are within the noise band iter2 itself flagged."
+    },
+    "quantize_log": {
+      "method": "GPTQ group-wise INT4, block 64, asymmetric, sequential Hessians, 512-passage in-domain calib",
+      "linear_layers": 218,
+      "mean_rel_weight_err": 0.114,
+      "sizes_bytes": {
+        "chat_template.jinja": 1016,
+        "tokenizer_config.json": 1735,
+        "weights_rest.safetensors": 176936,
+        "weights_embed_int4.safetensors": 75497776,
+        "tokenizer.json": 32170665,
+        "weights_int4.safetensors": 76965832,
+        "quantize_log.json": 420
+      },
+      "total_mb": 184.8,
+      "block_size": 64,
+      "calib_texts": 512,
+      "embedding": "group-wise RTN INT4, block 64, asymmetric; rel err 0.0913"
+    },
+    "engine_sizes_mb": {
+      "embedder_int4": 184.8,
+      "index_512d_int8": 53.6,
+      "index_384d_int8": 40.2,
+      "index_256d_int8": 26.8,
+      "minilm_l6_reranker_int8_onnx": 23.2,
+      "total_int4_512d": 238.4,
+      "total_int4_384d": 225.0,
+      "total_int4_256d": 211.6,
+      "total_int4_512d_minilm": 261.6,
+      "total_int4_384d_minilm": 248.2,
+      "total_int4_256d_minilm": 234.8
+    },
+    "neighbor_comparison_vs_iter2": {
+      "fp_512d": {
+        "iter2_ckpt75": 0.5918,
+        "regen_ckpt100": 0.5917
+      },
+      "fp_256d": {
+        "iter2_ckpt75": 0.5665,
+        "regen_ckpt100": 0.5661
+      },
+      "int4_512d": {
+        "iter2_ckpt75": 0.5895,
+        "regen_ckpt100": 0.5842
+      },
+      "int4_256d": {
+        "iter2_ckpt75": 0.561,
+        "regen_ckpt100": 0.5594
+      },
+      "int4_512d_minilm": {
+        "iter2_ckpt75": 0.6397,
+        "regen_ckpt100": 0.6373
+      },
+      "int4_256d_minilm": {
+        "iter2_ckpt75": 0.6322,
+        "regen_ckpt100": 0.6335
+      }
+    },
+    "spend": {
+      "openrouter_usd": 0.0,
+      "colab_cu": 16.66,
+      "colab_balance_before": 365.61,
+      "colab_balance_after": 348.95
+    },
+    "artifacts_preserved_locally": "~/workspace/resonance-weights/iter2-regen/ (student_int4/, student_int4_pt/, FP ckpt_100, all checkpoint tars sha256-verified against session-side files)"
+  }
+}
