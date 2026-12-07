@@ -644,7 +644,7 @@ export function BackgroundActivityBar({
 
     return (
       <View
-        style={[styles.container, { bottom: bottomOffset }]}
+        style={[styles.overlay, { bottom: bottomOffset }]}
         pointerEvents="box-none"
       >
         <View style={styles.card}>

@@ -174,7 +174,7 @@ export async function readAndExtractBackupArchiveFile(params: {
     dataKey = unlockEncryptionEnvelope(manifest.crypto, params.secret ?? '');
   }
 
-  const rawStateEntry = zip.readBytes(manifest.stateEntry);
+  const rawStateEntry = zip.readEntry(manifest.stateEntry);
   if (!rawStateEntry) {
     throw new Error(`Backup archive is missing ${manifest.stateEntry}.`);
   }
@@ -202,7 +202,7 @@ export async function readAndExtractBackupArchiveFile(params: {
   }
 
   for (const blob of manifest.blobs) {
-    const rawBlob = zip.readBytes(blob.archivePath);
+    const rawBlob = zip.readEntry(blob.archivePath);
     if (!rawBlob) continue;
     const plainBlob =
       blob.encrypted && dataKey

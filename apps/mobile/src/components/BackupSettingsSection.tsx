@@ -381,28 +381,24 @@ export function BackupSettingsSection(): ReactNode {
           <RowDivider />
           <ActionRow
             label="Back up to Google Drive now"
-            onPress={handleBackupNow}
-            disabled={isWorking}
+            onPress={() => { if (!isWorking) void handleBackupNow(); }}
           />
           <RowDivider />
           <ActionRow
             label="Restore from Google Drive"
-            onPress={handleStartDriveRestore}
-            disabled={isWorking}
+            onPress={() => { if (!isWorking) void handleStartDriveRestore(); }}
           />
           <RowDivider />
           <ActionRow
             label="Disconnect Google Drive"
             destructive
-            onPress={handleDisconnectDrive}
-            disabled={isWorking}
+            onPress={() => { if (!isWorking) void handleDisconnectDrive(); }}
           />
         </>
       ) : (
         <ActionRow
           label="Connect Google Drive"
-          onPress={handleConnectDrive}
-          disabled={isWorking}
+          onPress={() => { if (!isWorking) void handleConnectDrive(); }}
         />
       )}
 
@@ -451,24 +447,24 @@ export function BackupSettingsSection(): ReactNode {
             label="Disable passphrase encryption"
             destructive
             onPress={() => {
+              if (isWorking) return;
               void disableEncryption().then(() =>
                 setNotice('Passphrase encryption disabled for future backups.')
               );
             }}
-            disabled={isWorking}
           />
         </>
       ) : (
         <ActionRow
           label="Encrypt backups with passphrase (Recommended)"
           onPress={() => {
+            if (isWorking) return;
             setPassInput('');
             setPassConfirm('');
             setGeneratedRecoveryKey(null);
             setEncryptError(null);
             setEncryptModalOpen(true);
           }}
-          disabled={isWorking}
         />
       )}
 
@@ -477,14 +473,12 @@ export function BackupSettingsSection(): ReactNode {
       {/* ── Manual Export / Import Floor (Q10, Q11, Q12) ── */}
       <ActionRow
         label="Export full backup (.resbackup)"
-        onPress={handleOpenExportModal}
-        disabled={isWorking}
+        onPress={() => { if (!isWorking) handleOpenExportModal(); }}
       />
       <RowDivider />
       <ActionRow
         label="Import backup file…"
-        onPress={handlePickImportFile}
-        disabled={isWorking}
+        onPress={() => { if (!isWorking) void handlePickImportFile(); }}
       />
 
       {snapshots.length > 0 ? (
@@ -492,8 +486,7 @@ export function BackupSettingsSection(): ReactNode {
           <RowDivider />
           <ActionRow
             label={`Undo last restore (${formatRelativeTime(snapshots[0].createdAt)})`}
-            onPress={handleUndoRestore}
-            disabled={isWorking}
+            onPress={() => { if (!isWorking) void handleUndoRestore(); }}
           />
         </>
       ) : null}
@@ -759,7 +752,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   workingText: {
-    fontFamily: fontFamilies.sansRegular,
+    fontFamily: fontFamilies.sans,
     fontSize: 13,
     color: colors.textSecondary,
   },
@@ -784,14 +777,14 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   modalBody: {
-    fontFamily: fontFamilies.sansRegular,
+    fontFamily: fontFamilies.sans,
     fontSize: 14,
     lineHeight: 20,
     color: colors.textSecondary,
     marginBottom: spacing.md,
   },
   modalSubNote: {
-    fontFamily: fontFamilies.sansRegular,
+    fontFamily: fontFamilies.sans,
     fontSize: 13,
     lineHeight: 18,
     color: colors.textTertiary,
@@ -803,7 +796,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sansRegular,
+    fontFamily: fontFamilies.sans,
     fontSize: 14,
     color: colors.textPrimary,
     marginBottom: spacing.sm,
@@ -848,13 +841,13 @@ const styles = StyleSheet.create({
   },
   checkLabel: {
     flex: 1,
-    fontFamily: fontFamilies.sansRegular,
+    fontFamily: fontFamilies.sans,
     fontSize: 13,
     lineHeight: 19,
     color: colors.textPrimary,
   },
   errorText: {
-    fontFamily: fontFamilies.sansRegular,
+    fontFamily: fontFamilies.sans,
     fontSize: 13,
     color: '#a85c5c',
     marginBottom: spacing.sm,

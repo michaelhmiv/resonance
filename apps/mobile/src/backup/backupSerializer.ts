@@ -668,8 +668,11 @@ export async function applyMergedStateToDatabase(params: {
         chunks: pb.ocr_passages.map((p) => ({
           chapter: p.chapter,
           chunkIndex: p.chunk_id,
-          division: p.division ?? undefined,
+          division: p.division ?? null,
           text: p.text,
+          kind: 'prose' as const,
+          words: p.text.split(/\s+/).filter(Boolean).length,
+          unitSeqs: [p.chunk_id],
         })),
       });
       personalBooksRestored += 1;
@@ -683,13 +686,10 @@ export async function applyMergedStateToDatabase(params: {
         const rawBytes = await new ExpoFile(restoredPath).bytes();
         const extracted = await extractDocumentFromBytesAsync(
           rawBytes,
-          pb.source_format as PersonalSourceFormat,
-          pb.source_filename
+          pb.source_filename,
+          pb.source_format as PersonalSourceFormat
         );
-        const processed = processPersonalDocument(extracted, {
-          filename: pb.source_filename,
-          format: pb.source_format as PersonalSourceFormat,
-        });
+        const processed = processPersonalDocument(extracted);
         await savePersonalWork({
           bookId: pb.book_id,
           title: pb.title,
@@ -730,7 +730,7 @@ export async function applyMergedStateToDatabase(params: {
   const orState = useOpenRouterStore.getState();
   const isCloudEmbeddingActive =
     orState.fundingSource !== 'none' && orState.hasKey && orState.features.embeddings;
-  const offlineReady = useOfflineEngineStore.getState().engineReady;
+  const offlineReady = useOfflineEngineStore.getState().phase === 'ready';
 
   if (!isCloudEmbeddingActive && offlineReady) {
     void backfillUnembeddedHighlights();
