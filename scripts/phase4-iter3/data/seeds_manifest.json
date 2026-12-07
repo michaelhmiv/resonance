@@ -1,0 +1,337 @@
+{
+ "books": [
+  {
+   "gutenberg_id": 282,
+   "title": "Eothen; Or, Traces of Travel Brought Home from the East",
+   "authors": "Kinglake, Alexander William, 1809-1891",
+   "subjects": "Middle East -- Description and travel; Kinglake, Alexander William, 1809-1891 -- Travel -- Middle East",
+   "locc": "DS",
+   "url": "https://www.gutenberg.org/cache/epub/282/pg282.txt",
+   "passages": 620,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 4117,
+   "title": "Diary of Samuel Pepys \u2014 Volume 01: Preface and Life",
+   "authors": "Pepys, Samuel, 1633-1703; Braybrooke, Richard Griffin, Baron, 1783-1858 [Editor]; Wheatley, Henry B. (Henry Benjamin), 1838-1917 [Editor]; Bright, Mynors, 1818-1883 [Translator]",
+   "subjects": "Pepys, Samuel, 1633-1703 -- Diaries; Cabinet officers -- Great Britain -- Diaries; Diarists -- Great Britain -- Diaries; Great Britain -- Social life and customs -- 17th century -- Sources; Great Britain -- History -- Charles II, 1660-1685 -- Sources",
+   "locc": "DA",
+   "url": "https://www.gutenberg.org/cache/epub/4117/pg4117.txt",
+   "passages": 108,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 5113,
+   "title": "The Confessions of a Beachcomber",
+   "authors": "Banfield, E. J. (Edmund James), 1852-1923",
+   "subjects": "Dunk Island (Qld.); Natural history -- Australia -- Queensland",
+   "locc": "DU",
+   "url": "https://www.gutenberg.org/cache/epub/5113/pg5113.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 11256,
+   "title": "Social life at Rome in the Age of Cicero",
+   "authors": "Fowler, W. Warde (William Warde), 1847-1921",
+   "subjects": "Rome -- Social life and customs",
+   "locc": "DG",
+   "url": "https://www.gutenberg.org/cache/epub/11256/pg11256.txt",
+   "passages": 661,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 14517,
+   "title": "France and England in North America, Part VI : Montcalm and Wolfe",
+   "authors": "Parkman, Francis, 1823-1893",
+   "subjects": "Montcalm de Saint-V\u00e9ran, Louis-Joseph, marquis de, 1712-1759; Wolfe, James, 1727-1759; United States -- History -- French and Indian War, 1754-1763 -- Campaigns",
+   "locc": "E186",
+   "url": "https://www.gutenberg.org/cache/epub/14517/pg14517.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 36188,
+   "title": "The Judicial Murder of Mary E. Surratt",
+   "authors": "DeWitt, David Miller, 1837-1912",
+   "subjects": "Lincoln, Abraham, 1809-1865 -- Assassination; Surratt, Mary E. (Mary Eugenia), 1820-1865 -- Trials, litigation, etc.; Trials (Assassination) -- Washington (D.C.); Judicial error -- United States",
+   "locc": "E456; KF",
+   "url": "https://www.gutenberg.org/cache/epub/36188/pg36188.txt",
+   "passages": 431,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 12895,
+   "title": "Capt. W. F. Drannan, Chief of Scouts, As Pilot to Emigrant and Government Trains, Across the Plains of the Wild West of Fifty Years Ago",
+   "authors": "Drannan, William F., 1832-1913",
+   "subjects": "Frontier and pioneer life -- West (U.S.)",
+   "locc": "F590.3",
+   "url": "https://www.gutenberg.org/cache/epub/12895/pg12895.txt",
+   "passages": 695,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 30924,
+   "title": "Thirty-Seven Days of Peril\nfrom Scribner's Monthly Vol III Nov. 1871",
+   "authors": "Everts, Truman, 1816-1901",
+   "subjects": "Yellowstone National Park -- Description and travel; Everts, Truman, 1816-1901 -- Travel -- Yellowstone National Park; Search and rescue operations -- Yellowstone National Park -- History -- 19th century",
+   "locc": "F721",
+   "url": "https://www.gutenberg.org/cache/epub/30924/pg30924.txt",
+   "passages": 78,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 435,
+   "title": "Miracle Mongers and Their Methods\nA Complete Expos\u00e9 of the Modus Operandi of Fire Eaters, Heat Resisters, Poison Eaters, Venomous Reptile Defiers, Sword Swallowers, Human Ostriches, Strong Men, Etc.",
+   "authors": "Houdini, Harry, 1874-1926",
+   "subjects": "Magic tricks -- History; Magicians -- Biography",
+   "locc": "GV",
+   "url": "https://www.gutenberg.org/cache/epub/435/pg435.txt",
+   "passages": 263,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 9916,
+   "title": "Spalding's Baseball Guide and Official League Book for 1895",
+   "authors": "Chadwick, Henry, 1824-1908 [Editor]",
+   "subjects": "Baseball -- Periodicals",
+   "locc": "GV",
+   "url": "https://www.gutenberg.org/cache/epub/9916/pg9916.txt",
+   "passages": 361,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 16327,
+   "title": "At Home and Abroad; Or, Things and Thoughts in America and Europe",
+   "authors": "Fuller, Margaret, 1810-1850; Fuller, Arthur B. (Arthur Buckminster), 1822-1862 [Editor]",
+   "subjects": "Europe -- Description and travel; Great Lakes (North America); Rome (Italy) -- History -- Revolution of 1848-1849; Italy -- History -- 1849-1870",
+   "locc": "G",
+   "url": "https://www.gutenberg.org/cache/epub/16327/pg16327.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 97,
+   "title": "Flatland: A Romance of Many Dimensions",
+   "authors": "Abbott, Edwin Abbott, 1838-1926",
+   "subjects": "Fourth dimension",
+   "locc": "QA",
+   "url": "https://www.gutenberg.org/cache/epub/97/pg97.txt",
+   "passages": 237,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 12506,
+   "title": "Critiques and Addresses",
+   "authors": "Huxley, Thomas Henry, 1825-1895",
+   "subjects": "Science",
+   "locc": "Q",
+   "url": "https://www.gutenberg.org/cache/epub/12506/pg12506.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 19080,
+   "title": "Little Journeys to the Homes of the Great - Volume 12\nLittle Journeys to the Homes of Great Scientists",
+   "authors": "Hubbard, Elbert, 1856-1915",
+   "subjects": "Scientists -- Biography",
+   "locc": "Q",
+   "url": "https://www.gutenberg.org/cache/epub/19080/pg19080.txt",
+   "passages": 564,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 32800,
+   "title": "The romance of natural history, second series",
+   "authors": "Gosse, Philip Henry, 1810-1888",
+   "subjects": "Natural history",
+   "locc": "QH",
+   "url": "https://www.gutenberg.org/cache/epub/32800/pg32800.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 36520,
+   "title": "The Descent of Man and Selection in Relation to Sex, Vol. II (1st Edition)",
+   "authors": "Darwin, Charles, 1809-1882",
+   "subjects": "Evolution (Biology); Human beings -- Origin; Sexual selection in animals; Sexual dimorphism (Animals); Sex differences",
+   "locc": "QH",
+   "url": "https://www.gutenberg.org/cache/epub/36520/pg36520.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 61,
+   "title": "The Communist Manifesto",
+   "authors": "Marx, Karl, 1818-1883; Engels, Friedrich, 1820-1895",
+   "subjects": "Socialism; Communism",
+   "locc": "HX",
+   "url": "https://www.gutenberg.org/cache/epub/61/pg61.txt",
+   "passages": 76,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 6167,
+   "title": "Business Hints for Men and Women",
+   "authors": "Calhoun, A. R. (Alfred Rochefort), 1844-1912",
+   "subjects": "Business; Commercial law -- United States",
+   "locc": "HF",
+   "url": "https://www.gutenberg.org/cache/epub/6167/pg6167.txt",
+   "passages": 230,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 18136,
+   "title": "The Mysteries of Free Masonry\nContaining All the Degrees of the Order Conferred in a Master's Lodge",
+   "authors": "Morgan, William, 1774-1826?",
+   "subjects": "Freemasonry -- United States -- Rituals",
+   "locc": "HS",
+   "url": "https://www.gutenberg.org/cache/epub/18136/pg18136.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 59,
+   "title": "Discourse on the Method of Rightly Conducting One's Reason and of Seeking Truth in the Sciences",
+   "authors": "Descartes, Ren\u00e9, 1596-1650; Veitch, John, 1829-1894 [Translator]",
+   "subjects": "Science -- Methodology; Methodology",
+   "locc": "B",
+   "url": "https://www.gutenberg.org/cache/epub/59/pg59.txt",
+   "passages": 154,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 8654,
+   "title": "The Fallen Star, or, the History of a False Religion by E.L. Bulwer; And, A Dissertation on the Origin of Evil by Lord Brougham",
+   "authors": "Lytton, Edward Bulwer Lytton, Baron, 1803-1873; Brougham and Vaux, Henry Brougham, Baron, 1778-1868",
+   "subjects": "Religion; Free thought; Good and evil",
+   "locc": "BL",
+   "url": "https://www.gutenberg.org/cache/epub/8654/pg8654.txt",
+   "passages": 206,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 16242,
+   "title": "The Purpose of the Papacy",
+   "authors": "Vaughan, John S. (John Stephen), 1853-1925",
+   "subjects": "Catholic Church -- Apologetic works; Church of England -- Controversial literature; Continuity of the church -- Anglican Communion; Papacy; Popes -- Infallibility",
+   "locc": "BX",
+   "url": "https://www.gutenberg.org/cache/epub/16242/pg16242.txt",
+   "passages": 185,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 167,
+   "title": "American Hand Book of the Daguerreotype",
+   "authors": "Humphrey, S. D. (Samuel Dwight), 1823-1883",
+   "subjects": "Photography; Daguerreotype",
+   "locc": "TR",
+   "url": "https://www.gutenberg.org/cache/epub/167/pg167.txt",
+   "passages": 289,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 20064,
+   "title": "Captains of Industry; or, Men of Business Who Did Something Besides Making Money",
+   "authors": "Parton, James, 1822-1891",
+   "subjects": "Industrial arts -- Biography",
+   "locc": "T",
+   "url": "https://www.gutenberg.org/cache/epub/20064/pg20064.txt",
+   "passages": 605,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 683,
+   "title": "The Compleat Angler",
+   "authors": "Walton, Izaak, 1593-1683",
+   "subjects": "Fishing -- Early works to 1800",
+   "locc": "SH",
+   "url": "https://www.gutenberg.org/cache/epub/683/pg683.txt",
+   "passages": 443,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 20917,
+   "title": "The Cultivation of The Native Grape, and Manufacture of American Wines",
+   "authors": "Husmann, George, 1827-1902",
+   "subjects": "Viticulture -- United States; Wine and wine making -- United States",
+   "locc": "SB; TP",
+   "url": "https://www.gutenberg.org/cache/epub/20917/pg20917.txt",
+   "passages": 284,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 747,
+   "title": "Anomalies and Curiosities of Medicine",
+   "authors": "Gould, George M. (George Milbrey), 1848-1922; Pyle, Walter L. (Walter Lytle), 1871-1921",
+   "subjects": "Medicine -- Anecdotes; Abnormalities, Human",
+   "locc": "R",
+   "url": "https://www.gutenberg.org/cache/epub/747/pg747.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 13549,
+   "title": "The Art of War",
+   "authors": "Jomini, Antoine Henri, baron de, 1779-1869; Craighill, Wm. P. (William Price), 1833-1909 [Translator]; Mendell, George H. (George Henry), 1831-1902 [Translator]",
+   "subjects": "Military art and science",
+   "locc": "U",
+   "url": "https://www.gutenberg.org/cache/epub/13549/pg13549.txt",
+   "passages": 700,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 10694,
+   "title": "Sea-Power and Other Studies",
+   "authors": "Bridge, Cyprian, Sir, 1839-1924",
+   "subjects": "Sea-power; Naval art and science; Great Britain. Royal Navy -- History",
+   "locc": "V",
+   "url": "https://www.gutenberg.org/cache/epub/10694/pg10694.txt",
+   "passages": 523,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 608,
+   "title": "Areopagitica\nA Speech for the Liberty of Unlicensed Printing to the Parliament of England",
+   "authors": "Milton, John, 1608-1674",
+   "subjects": "Freedom of the press -- Early works to 1800",
+   "locc": "K; Z",
+   "url": "https://www.gutenberg.org/cache/epub/608/pg608.txt",
+   "passages": 122,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 988,
+   "title": "The Education of the Child",
+   "authors": "Key, Ellen, 1849-1926",
+   "subjects": "Education",
+   "locc": "LB",
+   "url": "https://www.gutenberg.org/cache/epub/988/pg988.txt",
+   "passages": 123,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 26131,
+   "title": "James Watt",
+   "authors": "Carnegie, Andrew, 1835-1919",
+   "subjects": "Biography; Watt, James, 1736-1819",
+   "locc": "CT; TA",
+   "url": "https://www.gutenberg.org/cache/epub/26131/pg26131.txt",
+   "passages": 375,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  },
+  {
+   "gutenberg_id": 2176,
+   "title": "Seven Discourses on Art",
+   "authors": "Reynolds, Joshua, Sir, 1723-1792; Morley, Henry, 1822-1894 [Editor]",
+   "subjects": "Art",
+   "locc": "N",
+   "url": "https://www.gutenberg.org/cache/epub/2176/pg2176.txt",
+   "passages": 271,
+   "license": "Public domain (Project Gutenberg; all listed authors died <= 1928; header carries no copyright claim)"
+  }
+ ],
+ "total_passages": 14204,
+ "total_books": 33,
+ "selection": "pg_catalog feed; LoCC nonfiction classes; subject fiction/poetry/drama/juvenile exclusion; all-authors death year <= 1928; header copyright scan; per-book cap 700 passages"
+}

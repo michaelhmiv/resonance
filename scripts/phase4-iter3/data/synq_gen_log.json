@@ -1,0 +1,7 @@
+{
+ "model": "Qwen/Qwen3-4B-Instruct-2507",
+ "sampled_passages": 10500,
+ "rows_written": 9127,
+ "seed": 2024,
+ "seed_source": "Project Gutenberg public-domain nonfiction (fetch_seeds.py / seeds_manifest.json)"
+}
