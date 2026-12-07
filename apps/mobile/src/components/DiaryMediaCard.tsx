@@ -41,6 +41,9 @@ interface Props {
   item: DiaryMediaItem;
   onSelectPerson?: (person: DiaryPerson) => void;
   onTriggerEchoes?: (queryText: string) => void;
+  onLongPress?: () => void;
+  selectionMode?: boolean;
+  onToggleSelect?: () => void;
 }
 
 function formatDurationSec(ms: number | null): string {
@@ -173,6 +176,9 @@ export function DiaryMediaCard({
   item,
   onSelectPerson,
   onTriggerEchoes,
+  onLongPress,
+  selectionMode = false,
+  onToggleSelect,
 }: Props): ReactNode {
   const updateMediaFields = useDiaryMediaStore((s) => s.updateMediaFields);
   const addPersonToMedia = useDiaryMediaStore((s) => s.addPersonToMedia);
@@ -261,7 +267,12 @@ export function DiaryMediaCard({
   });
 
   return (
-    <View style={styles.card}>
+    <Pressable
+      onPress={selectionMode ? onToggleSelect : undefined}
+      onLongPress={!selectionMode ? onLongPress : undefined}
+      delayLongPress={240}
+      style={styles.card}
+    >
       {/* Top quiet meta bar */}
       <View style={styles.headerRow}>
         <View style={styles.kindRow}>
@@ -596,7 +607,7 @@ export function DiaryMediaCard({
           </Pressable>
         </Pressable>
       </Modal>
-    </View>
+    </Pressable>
   );
 }
 

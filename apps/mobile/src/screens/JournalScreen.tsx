@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 import {
@@ -56,7 +57,7 @@ import {
   isTextSegment,
   isMediaSegment,
 } from '@resonance/core';
-import { useJournalStore } from '../journal/journalStore';
+import { useJournalStore, type MoveUndoSnapshot } from '../journal/journalStore';
 import { useFocusStore } from '../journal/focusManager';
 import { useReadingTextStyle } from '../settings/settingsStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
@@ -73,6 +74,7 @@ import { DiaryCaptureBar } from '../components/DiaryCaptureBar';
 import { DiaryMediaCard } from '../components/DiaryMediaCard';
 import { JournalSwitcherSheet } from '../components/JournalSwitcherSheet';
 import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
+import { MoveToJournalSheet } from '../components/MoveToJournalSheet';
 import type { TabParamList } from '../navigation/RootNavigator';
 
 // ── Item types for the FlashList ─────────────────────────────────────────────
@@ -100,6 +102,8 @@ export function JournalScreen(): ReactNode {
     archiveJournal,
     unarchiveJournal,
     deleteJournal,
+    moveSegments,
+    restoreMoveUndo,
     insertSegment,
   } = useJournalStore();
   const {
@@ -141,6 +145,16 @@ export function JournalScreen(): ReactNode {
   const [filterPerson, setFilterPerson] = useState<DiaryPerson | null>(null);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
+
+  // Selection Mode & Move-to-Journal state (Req 6)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const selectionMode = selectedIds.size > 0;
+  const [moveSheetOpen, setMoveSheetOpen] = useState(false);
+  const [undoToast, setUndoToast] = useState<{
+    message: string;
+    snapshot: MoveUndoSnapshot;
+  } | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [memoriesSheetOpen, setMemoriesSheetOpen] = useState(false);
   const [memoriesInitialTab, setMemoriesInitialTab] = useState<'people' | 'gallery'>('gallery');
@@ -221,10 +235,96 @@ export function JournalScreen(): ReactNode {
   const handleSelectJournal = useCallback(
     (journalId: string) => {
       blur();
+      setSelectedIds(new Set());
       setActiveJournal(journalId);
     },
     [blur, setActiveJournal]
   );
+
+  const enterSelectionMode = useCallback(
+    (segmentId: string) => {
+      // Mid-edit safety (Req 6): blur active TextInput before entering selection mode
+      blur();
+      setSelectedIds(new Set([segmentId]));
+    },
+    [blur]
+  );
+
+  const toggleSelectSegment = useCallback((segmentId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(segmentId)) {
+        next.delete(segmentId);
+      } else {
+        next.add(segmentId);
+      }
+      return next;
+    });
+  }, []);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectedIds(new Set());
+    setMoveSheetOpen(false);
+  }, []);
+
+  const showMoveUndoToast = useCallback(
+    (count: number, targetName: string, snapshot: MoveUndoSnapshot) => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+      const label = count === 1 ? '1 entry' : `${count} entries`;
+      setUndoToast({
+        message: `Moved ${label} to ${targetName}`,
+        snapshot,
+      });
+      undoTimerRef.current = setTimeout(() => {
+        setUndoToast(null);
+        undoTimerRef.current = null;
+      }, 4000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    };
+  }, []);
+
+  const handleMoveToJournal = useCallback(
+    (targetJournalId: string) => {
+      blur();
+      const ids = Array.from(selectedIds);
+      const snapshot = moveSegments(ids, targetJournalId);
+      setSelectedIds(new Set());
+      setMoveSheetOpen(false);
+      if (snapshot) {
+        const target = journals.find((j) => j.id === targetJournalId);
+        const targetName =
+          !target || target.is_main || target.id === MAIN_JOURNAL_ID
+            ? 'Main Journal'
+            : target.name;
+        showMoveUndoToast(snapshot.movedIds.length, targetName, snapshot);
+      }
+    },
+    [blur, selectedIds, moveSegments, journals, showMoveUndoToast]
+  );
+
+  const handleCreateAndMove = useCallback(
+    async (name: string) => {
+      const created = await createJournal(name);
+      handleMoveToJournal(created.id);
+    },
+    [createJournal, handleMoveToJournal]
+  );
+
+  const handleUndoMove = useCallback(() => {
+    if (!undoToast) return;
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    restoreMoveUndo(undoToast.snapshot);
+    setUndoToast(null);
+  }, [undoToast, restoreMoveUndo]);
 
   // ── Wire header title switcher, settings gear, Memories & People, and search ─
   useEffect(() => {
@@ -232,6 +332,42 @@ export function JournalScreen(): ReactNode {
     const pct =
       totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
     const headerTitleLabel = isMainJournal ? 'Resonance' : (activeJournal?.name ?? 'Resonance');
+
+    if (selectionMode) {
+      navigation.setOptions({
+        headerTitle: () => (
+          <Text style={styles.selectionHeaderTitle}>
+            {selectedIds.size} selected
+          </Text>
+        ),
+        headerRight: () => (
+          <View style={styles.headerRight}>
+            <Pressable
+              onPress={() => {
+                const allIds = visibleSegments
+                  .filter((s) => isTextSegment(s) || isMediaSegment(s))
+                  .map((s) => s.id);
+                setSelectedIds(new Set(allIds));
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Select all entries"
+            >
+              <Text style={styles.headerActionText}>Select all</Text>
+            </Pressable>
+            <Pressable
+              onPress={exitSelectionMode}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel selection"
+            >
+              <Text style={styles.headerCancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        ),
+      });
+      return;
+    }
 
     navigation.setOptions({
       headerTitle: () => (
@@ -319,6 +455,9 @@ export function JournalScreen(): ReactNode {
     activeJournal?.name,
     hasSideJournals,
     blur,
+    selectionMode,
+    selectedIds.size,
+    exitSelectionMode,
   ]);
 
   // ── Segments belonging to the currently viewed journal ─────────────────
@@ -582,7 +721,7 @@ export function JournalScreen(): ReactNode {
         <FlashList
           ref={listRef}
           data={items}
-          extraData={{ activeSegmentId, mediaBySegmentId }}
+          extraData={{ activeSegmentId, mediaBySegmentId, selectedIds, selectionMode }}
           keyExtractor={(item, index) => {
             if (item.kind === 'segment') return `seg-${item.segment.id}`;
             if (item.kind === 'verse_day') return `vod-${item.parentDate}`;
@@ -598,12 +737,40 @@ export function JournalScreen(): ReactNode {
             }
 
             const seg = item.segment;
+            const isSelected = selectedIds.has(seg.id);
+
+            const wrapSelectable = (content: ReactElement): ReactElement => {
+              if (!selectionMode) return content;
+              return (
+                <View style={styles.selectableRow}>
+                  <Pressable
+                    onPress={() => toggleSelectSegment(seg.id)}
+                    hitSlop={10}
+                    style={styles.checkHit}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSelected }}
+                  >
+                    <View
+                      style={[
+                        styles.checkCircle,
+                        isSelected && styles.checkCircleSelected,
+                      ]}
+                    >
+                      {isSelected ? (
+                        <Feather name="check" size={12} color={colors.surface} />
+                      ) : null}
+                    </View>
+                  </Pressable>
+                  <View style={styles.selectableContent}>{content}</View>
+                </View>
+              );
+            };
 
             // Multimodal Life Diary cards (Voice, Photo, Video)
             if (isMediaSegment(seg)) {
               const mediaItem = mediaBySegmentId[seg.id];
               if (!mediaItem) return null;
-              return (
+              return wrapSelectable(
                 <DiaryMediaCard
                   item={mediaItem}
                   onSelectPerson={(p) => {
@@ -611,13 +778,16 @@ export function JournalScreen(): ReactNode {
                     setSearchVisible(true);
                   }}
                   onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
+                  onLongPress={() => enterSelectionMode(seg.id)}
+                  selectionMode={selectionMode}
+                  onToggleSelect={() => toggleSelectSegment(seg.id)}
                 />
               );
             }
 
             if (!isTextSegment(seg)) return null;
 
-            const isActive = !isActiveJournalArchived && seg.id === activeSegmentId;
+            const isActive = !selectionMode && !isActiveJournalArchived && seg.id === activeSegmentId;
             if (isActive) {
               return (
                 <ActiveSegmentInput
@@ -645,17 +815,18 @@ export function JournalScreen(): ReactNode {
               );
             }
 
-            return (
+            return wrapSelectable(
               <Pressable
                 onPress={() => {
+                  if (selectionMode) {
+                    toggleSelectSegment(seg.id);
+                    return;
+                  }
                   if (isActiveJournalArchived) return;
                   focusSegment(seg.id, (seg.text ?? '').length);
                 }}
-                onLongPress={() => {
-                  if (isActiveJournalArchived) return;
-                  focusSegment(seg.id, 0);
-                }}
-                delayLongPress={200}
+                onLongPress={() => enterSelectionMode(seg.id)}
+                delayLongPress={240}
               >
                 <StaticSegmentText text={seg.text ?? ''} />
               </Pressable>
@@ -691,8 +862,23 @@ export function JournalScreen(): ReactNode {
         )}
       </View>
 
-      {/* ── OpenRouter-gated Quiet Docked Bar (Voice · Photo · Video · Echoes) */}
-      {!isActiveJournalArchived ? (
+      {/* ── Selection Mode bottom bar OR OpenRouter-gated Capture Bar ── */}
+      {selectionMode ? (
+        <View style={styles.selectionBar}>
+          <Pressable
+            onPress={() => setMoveSheetOpen(true)}
+            style={({ pressed }) => [
+              styles.moveActionBtn,
+              pressed && { opacity: 0.8 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Move ${selectedIds.size} selected entries to another journal`}
+          >
+            <Feather name="corner-up-right" size={16} color={colors.surface} />
+            <Text style={styles.moveActionText}>Move to…</Text>
+          </Pressable>
+        </View>
+      ) : !isActiveJournalArchived ? (
         <DiaryCaptureBar
           activeEntryText={activeSegmentText}
           onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
@@ -703,6 +889,37 @@ export function JournalScreen(): ReactNode {
           }}
         />
       ) : null}
+
+      {/* ── 4-second Undo Toast after moving entries (Req 6) ──────── */}
+      {undoToast ? (
+        <View style={styles.undoToastWrap} pointerEvents="box-none">
+          <View style={styles.undoToast}>
+            <Text style={styles.undoToastText} numberOfLines={1}>
+              {undoToast.message}
+            </Text>
+            <Pressable
+              onPress={handleUndoMove}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Undo move"
+            >
+              <Text style={styles.undoToastAction}>Undo</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* ── Move-to-Journal Destination Sheet (Req 6) ─────────────── */}
+      <MoveToJournalSheet
+        visible={moveSheetOpen}
+        onClose={() => setMoveSheetOpen(false)}
+        selectedCount={selectedIds.size}
+        journals={journals}
+        segments={segments}
+        excludeJournalId={activeJournalId}
+        onPickDestination={handleMoveToJournal}
+        onCreateAndMove={handleCreateAndMove}
+      />
 
       {/* ── Journals Switcher Sheet (Option A) ────────────────────── */}
       <JournalSwitcherSheet
@@ -1022,6 +1239,100 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     marginRight: spacing.md,
+  },
+  selectionHeaderTitle: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 16,
+    color: colors.textPrimary,
+  },
+  headerActionText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 14,
+    color: colors.accent,
+  },
+  headerCancelText: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 14,
+    color: colors.textSecondary,
+  },
+  selectableRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  checkHit: {
+    paddingTop: 5,
+  },
+  checkCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: colors.accentMuted,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkCircleSelected: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accent,
+  },
+  selectableContent: {
+    flex: 1,
+  },
+  selectionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: layout.screenPaddingX,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  moveActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: colors.accent,
+  },
+  moveActionText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 14.5,
+    color: colors.surface,
+  },
+  undoToastWrap: {
+    position: 'absolute',
+    left: layout.screenPaddingX,
+    right: layout.screenPaddingX,
+    bottom: 72,
+    alignItems: 'center',
+  },
+  undoToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 11,
+    borderRadius: radii.md,
+    backgroundColor: colors.textPrimary,
+    width: '100%',
+    maxWidth: 420,
+  },
+  undoToastText: {
+    flex: 1,
+    fontFamily: fontFamilies.sans,
+    fontSize: 13.5,
+    color: colors.surface,
+  },
+  undoToastAction: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 13.5,
+    color: colors.resonance,
   },
   downloadPill: {
     paddingHorizontal: 9,
