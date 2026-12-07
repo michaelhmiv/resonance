@@ -38,6 +38,8 @@ import {
 import { useReembedStore } from './src/openrouter/reembedService';
 import { useDiaryMediaStore } from './src/diary/diaryMediaService';
 import { backfillUnembeddedHighlights } from './src/embedding/highlightEmbeddingService';
+import { registerOnJournalFlushed } from './src/journal/journalStore';
+import { useBackupStore } from './src/backup/backupStore';
 import { RootNavigator } from './src/navigation/RootNavigator';
 
 // Keep the native splash up until fonts + database are ready, then hide
@@ -70,6 +72,7 @@ function AppContent(): ReactNode {
           useSettingsStore.getState().load(),
           useOpenRouterStore.getState().load(),
           useDiaryMediaStore.getState().loadAll(),
+          useBackupStore.getState().load(),
         ]).finally(() => {
           void useOfflineEngineStore.getState().initialize();
           void usePersonalLibraryStore.getState().initialize();
@@ -95,18 +98,25 @@ function AppContent(): ReactNode {
     const unsubReady = useOfflineEngineStore.getState().registerOnReady(() => {
       void backfillUnembeddedHighlights();
     });
+    const unsubJournalFlush = registerOnJournalFlushed(() => {
+      useBackupStore.getState().markDirtyAndScheduleAutoBackup();
+    });
     const sub = AppState.addEventListener('change', (nextState) => {
       useOfflineEngineStore.getState().handleAppStateChange(nextState);
-      if (nextState === 'active') {
+      if (nextState === 'background' || nextState === 'inactive') {
+        void useBackupStore.getState().runAutoBackupIfDue();
+      } else if (nextState === 'active') {
         void usePersonalLibraryStore.getState().resumeBackgroundWork();
         void useReembedStore.getState().resumePendingReembed();
         void useDiaryMediaStore.getState().processPendingMediaQueue();
         void backfillUnembeddedHighlights();
         void syncCreditBalanceIfNeeded();
+        void useBackupStore.getState().runAutoBackupIfDue();
       }
     });
     return () => {
       unsubReady();
+      unsubJournalFlush();
       sub.remove();
     };
   }, [status]);

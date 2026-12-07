@@ -34,6 +34,7 @@ import {
 } from '../openrouter/openrouterStore';
 import { formatShortModelName } from '../openrouter/indexStatusService';
 import { useReembedStore } from '../openrouter/reembedService';
+import { useBackupStore } from '../backup/backupStore';
 
 interface BackgroundActivityBarProps {
   /** Bottom inset offset so the bar sits cleanly above the tab bar or screen bottom. */
@@ -179,6 +180,11 @@ export function BackgroundActivityBar({
   const reembedModelId = useReembedStore((s) => s.targetModelId);
   const pauseReembed = useReembedStore((s) => s.pauseReembed);
 
+  const backupStatus = useBackupStore((s) => s.status);
+  const backupProgress = useBackupStore((s) => s.progress);
+  const isBackupActive =
+    backupStatus === 'backing_up' || backupStatus === 'restoring';
+
   const openRouterEmbedReady = useOpenRouterStore(
     (s) =>
       s.hasKey &&
@@ -214,6 +220,7 @@ export function BackgroundActivityBar({
       batchError ||
       isEmbeddingActive ||
       reembedRunning ||
+      isBackupActive ||
       isEmbeddingError ||
       lastImportedWork
   );
@@ -606,6 +613,56 @@ export function BackgroundActivityBar({
             >
               <Feather name="x" size={16} color={colors.textSecondary} />
             </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  // ── 4.5. Cloud Backup / Restore Transfer (Q18) ─────────────────────────
+  if (isBackupActive) {
+    const cur = backupProgress?.current ?? 0;
+    const tot = Math.max(1, backupProgress?.total ?? 1);
+    const pct = Math.max(5, Math.min(100, Math.round((cur / tot) * 100)));
+    const label =
+      backupStatus === 'restoring'
+        ? 'Restoring from Google Drive'
+        : 'Backing up to Google Drive';
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          indeterminate={cur === 0}
+          tone="active"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`${label} (${pct}%). Tap to expand.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
+
+    return (
+      <View
+        style={[styles.container, { bottom: bottomOffset }]}
+        pointerEvents="box-none"
+      >
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <View style={styles.flexOne}>
+              <Text style={styles.title} numberOfLines={1}>
+                {label}
+              </Text>
+              <Text style={styles.sub} numberOfLines={1}>
+                {backupProgress?.stage ?? 'Syncing…'}
+                {tot > 1 ? ` · ${cur}/${tot}` : ''}
+              </Text>
+            </View>
+            {minimizeBtn}
+          </View>
+          <View style={styles.track}>
+            <View style={[styles.fill, { width: `${pct}%` }]} />
           </View>
         </View>
       </View>

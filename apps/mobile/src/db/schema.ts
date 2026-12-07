@@ -571,6 +571,31 @@ export const MIGRATIONS: Migration[] = [
         ON journal_segments (parent_date, position_index);
     `,
   },
+  {
+    version: 7,
+    description: 'sync tombstones and content-addressed backup blob tracking (Q5, Q7, Q16)',
+    sql: `
+      CREATE TABLE IF NOT EXISTS sync_tombstones (
+        entity_type TEXT NOT NULL,
+        entity_id   TEXT NOT NULL,
+        deleted_at  INTEGER NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_sync_tombstones_deleted
+        ON sync_tombstones (deleted_at);
+
+      CREATE TABLE IF NOT EXISTS backup_blob_state (
+        sha256         TEXT NOT NULL,
+        provider       TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        remote_file_id TEXT NOT NULL,
+        byte_size      INTEGER NOT NULL DEFAULT 0,
+        encrypted      INTEGER NOT NULL DEFAULT 0,
+        uploaded_at    INTEGER NOT NULL,
+        PRIMARY KEY (sha256, provider, encrypted)
+      );
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

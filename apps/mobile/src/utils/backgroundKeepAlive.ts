@@ -22,7 +22,8 @@ export type BackgroundTaskId =
   | 'personal_embed'
   | 'library_reembed'
   | 'engine_download'
-  | 'catalog_download';
+  | 'catalog_download'
+  | 'cloud_backup';
 
 export interface BackgroundTaskNotification {
   title: string;
@@ -48,6 +49,7 @@ const PRIORITY_ORDER: BackgroundTaskId[] = [
   'personal_import',
   'personal_embed',
   'library_reembed',
+  'cloud_backup',
   'engine_download',
   'catalog_download',
 ];
