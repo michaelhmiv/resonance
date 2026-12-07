@@ -23,6 +23,7 @@ import {
   type BackupDiaryPerson,
   type BackupDurableState,
   type BackupHighlight,
+  type BackupJournal,
   type BackupJournalSegment,
   type BackupJournalSegmentPerson,
   type BackupPersonalBook,
@@ -34,6 +35,7 @@ import {
   type RestoreOptions,
   type TombstoneEntityType,
 } from './backup-types';
+import { MAIN_JOURNAL_ID } from './types';
 
 export class UnsupportedBackupVersionError extends Error {
   readonly foundVersion: number;
@@ -144,6 +146,92 @@ function segmentTypeOrder(type: BackupJournalSegment['segment_type']): number {
   }
 }
 
+const DEFAULT_MAIN_JOURNAL: BackupJournal = {
+  id: MAIN_JOURNAL_ID,
+  name: 'Main Journal',
+  is_main: 1,
+  archived_at: null,
+  sort_order: 0,
+  created_at: 0,
+  updated_at: 0,
+};
+
+export interface JournalsMergeResult {
+  journals: BackupJournal[];
+  validJournalIds: Set<string>;
+}
+
+/**
+ * Deterministic merge of `journals` records (Backup Format v2):
+ *  - Guarantees `'main'` always exists (`is_main: 1`, never archived, never tombstoned).
+ *  - Merges user journals by `id` using LWW on `updated_at`.
+ *  - Honors `'journal'` tombstones when `honorTombstones` is true (deleted_at >= updated_at).
+ */
+export function mergeJournals(
+  local: BackupJournal[] = [],
+  remote: BackupJournal[] = [],
+  tombstones: BackupTombstone[] = [],
+  honorTombstones = false
+): JournalsMergeResult {
+  const tombMap = honorTombstones
+    ? buildTombstoneMap(tombstones, 'journal')
+    : new Map<string, number>();
+
+  const byId = new Map<string, BackupJournal>();
+  byId.set(MAIN_JOURNAL_ID, { ...DEFAULT_MAIN_JOURNAL });
+
+  for (const j of local) {
+    if (j.id === MAIN_JOURNAL_ID) {
+      byId.set(MAIN_JOURNAL_ID, {
+        ...DEFAULT_MAIN_JOURNAL,
+        name: j.name || DEFAULT_MAIN_JOURNAL.name,
+        created_at: j.created_at ?? 0,
+        updated_at: j.updated_at ?? 0,
+      });
+    } else {
+      byId.set(j.id, { ...j, is_main: 0 });
+    }
+  }
+
+  for (const r of remote) {
+    if (r.id === MAIN_JOURNAL_ID) {
+      const cur = byId.get(MAIN_JOURNAL_ID)!;
+      if ((r.updated_at ?? 0) > (cur.updated_at ?? 0)) {
+        byId.set(MAIN_JOURNAL_ID, {
+          ...DEFAULT_MAIN_JOURNAL,
+          name: r.name || DEFAULT_MAIN_JOURNAL.name,
+          created_at: cur.created_at ?? r.created_at ?? 0,
+          updated_at: r.updated_at ?? 0,
+        });
+      }
+      continue;
+    }
+    const cur = byId.get(r.id);
+    if (!cur || r.updated_at > cur.updated_at) {
+      byId.set(r.id, { ...r, is_main: 0 });
+    }
+  }
+
+  const journals = Array.from(byId.values())
+    .filter((j) => {
+      if (j.id === MAIN_JOURNAL_ID) return true;
+      const deletedAt = tombMap.get(j.id);
+      return deletedAt === undefined || j.updated_at > deletedAt;
+    })
+    .sort((a, b) => {
+      if (a.id === MAIN_JOURNAL_ID) return -1;
+      if (b.id === MAIN_JOURNAL_ID) return 1;
+      if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+      if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+      return a.id.localeCompare(b.id);
+    });
+
+  return {
+    journals,
+    validJournalIds: new Set(journals.map((j) => j.id)),
+  };
+}
+
 export interface JournalMergeResult {
   segments: BackupJournalSegment[];
   added: number;
@@ -152,15 +240,18 @@ export interface JournalMergeResult {
 }
 
 /**
- * Deterministic merge of `journal_segments` (Q6, Q7):
+ * Deterministic merge of `journal_segments` (Q6, Q7, Format v2):
  *  1. Merge by `id`.
  *  2. If both sides modified the same text segment with different non-empty text
  *     (and both changed since `lastSyncedAt`, or `lastSyncedAt` is unknown with
  *     different text on both sides), keep newer in place and preserve older text
  *     as an adjacent segment with a deterministic conflict ID (zero lost prose).
  *  3. Honor `journal_segment` tombstones when `honorTombstones` is true.
- *  4. Deduplicate `date_divider` and `verse_day` by `parent_date` (keep earliest).
- *  5. Sort chronologically and re-stamp contiguous `position_index` `0..n-1`.
+ *  4. Normalize `journal_id` to `'main'` if omitted or pointing to a deleted/missing
+ *     journal (`validJournalIds` orphan guard — Req 14).
+ *  5. Deduplicate `date_divider` and `verse_day` per `(journal_id, parent_date)`.
+ *  6. Sort chronologically within each journal and re-stamp contiguous
+ *     `position_index` `0..n-1` per `journal_id`.
  */
 export function mergeJournalSegments(
   local: BackupJournalSegment[],
@@ -169,6 +260,7 @@ export function mergeJournalSegments(
     tombstones?: BackupTombstone[];
     honorTombstones?: boolean;
     lastSyncedAt?: number | null;
+    validJournalIds?: ReadonlySet<string>;
   } = {}
 ): JournalMergeResult {
   const honorTombstones = options.honorTombstones ?? false;
@@ -176,9 +268,14 @@ export function mergeJournalSegments(
     ? buildTombstoneMap(options.tombstones ?? [], 'journal_segment')
     : new Map<string, number>();
 
+  const normalizeSeg = (seg: BackupJournalSegment): BackupJournalSegment => ({
+    ...seg,
+    journal_id: seg.journal_id || MAIN_JOURNAL_ID,
+  });
+
   const byId = new Map<string, BackupJournalSegment>();
   for (const seg of local) {
-    byId.set(seg.id, { ...seg });
+    byId.set(seg.id, normalizeSeg(seg));
   }
 
   let added = 0;
@@ -186,7 +283,8 @@ export function mergeJournalSegments(
   const conflicts: MergeConflict[] = [];
   const conflictCopies: BackupJournalSegment[] = [];
 
-  for (const r of remote) {
+  for (const rawR of remote) {
+    const r = normalizeSeg(rawR);
     const existing = byId.get(r.id);
     if (!existing) {
       byId.set(r.id, { ...r });
@@ -221,6 +319,7 @@ export function mergeJournalSegments(
         conflictCopies.push({
           ...loser,
           id: conflictId,
+          journal_id: winner.journal_id || MAIN_JOURNAL_ID,
           created_at: Math.max(winner.created_at, loser.created_at) + 1,
           updated_at: Math.max(winner.updated_at, loser.updated_at),
           parent_date: winner.parent_date ?? loser.parent_date,
@@ -254,11 +353,25 @@ export function mergeJournalSegments(
     });
   }
 
-  // Deduplicate structural singletons (`date_divider`, `verse_day`) per `parent_date`
-  const seenDateDividers = new Set<string>();
-  const seenVerseDays = new Set<string>();
-  // Pre-sort so earliest created_at (then deterministic id) wins deduplication
+  // Orphan guard (Req 14): reassign any segment whose journal was deleted/missing to 'main'
+  const validJournals = options.validJournalIds;
+  merged = merged.map((seg) => {
+    const jid = seg.journal_id || MAIN_JOURNAL_ID;
+    if (validJournals && !validJournals.has(jid)) {
+      return { ...seg, journal_id: MAIN_JOURNAL_ID };
+    }
+    return { ...seg, journal_id: jid };
+  });
+
+  // Sort by journal_id (main first), then chronologically within each journal
   merged.sort((a, b) => {
+    const jA = a.journal_id || MAIN_JOURNAL_ID;
+    const jB = b.journal_id || MAIN_JOURNAL_ID;
+    if (jA !== jB) {
+      if (jA === MAIN_JOURNAL_ID) return -1;
+      if (jB === MAIN_JOURNAL_ID) return 1;
+      return jA.localeCompare(jB);
+    }
     const dayA = deriveParentDate(a);
     const dayB = deriveParentDate(b);
     if (dayA !== dayB) return dayA.localeCompare(dayB);
@@ -270,24 +383,36 @@ export function mergeJournalSegments(
     return a.id.localeCompare(b.id);
   });
 
+  // Deduplicate structural singletons (`date_divider`, `verse_day`) per `(journal_id, parent_date)`
+  const seenDateDividers = new Set<string>();
+  const seenVerseDays = new Set<string>();
   const deduped: BackupJournalSegment[] = [];
   for (const seg of merged) {
+    const jid = seg.journal_id || MAIN_JOURNAL_ID;
     const day = deriveParentDate(seg);
+    const key = `${jid}::${day}`;
     if (seg.segment_type === 'date_divider') {
-      if (seenDateDividers.has(day)) continue;
-      seenDateDividers.add(day);
+      if (seenDateDividers.has(key)) continue;
+      seenDateDividers.add(key);
     } else if (seg.segment_type === 'verse_day') {
-      if (seenVerseDays.has(day)) continue;
-      seenVerseDays.add(day);
+      if (seenVerseDays.has(key)) continue;
+      seenVerseDays.add(key);
     }
     deduped.push(seg);
   }
 
-  // Re-stamp contiguous position_index 0..n-1
-  const reindexed = deduped.map((seg, idx) => ({
-    ...seg,
-    position_index: idx,
-  }));
+  // Re-stamp contiguous position_index 0..n-1 per journal_id
+  const perJournalIndex = new Map<string, number>();
+  const reindexed = deduped.map((seg) => {
+    const jid = seg.journal_id || MAIN_JOURNAL_ID;
+    const idx = perJournalIndex.get(jid) ?? 0;
+    perJournalIndex.set(jid, idx + 1);
+    return {
+      ...seg,
+      journal_id: jid,
+      position_index: idx,
+    };
+  });
 
   return { segments: reindexed, added, updated, conflicts };
 }
@@ -578,10 +703,17 @@ export function mergeDurableState(
   assertSupportedBackupFormat(remote.formatVersion);
 
   const tombstones = mergeTombstones(local.tombstones, remote.tombstones, now);
+  const journalsRes = mergeJournals(
+    local.journals ?? [],
+    remote.journals ?? [],
+    tombstones,
+    options.honorTombstones
+  );
   const journalRes = mergeJournalSegments(local.journalSegments, remote.journalSegments, {
     tombstones,
     honorTombstones: options.honorTombstones,
     lastSyncedAt: options.lastSyncedAt,
+    validJournalIds: journalsRes.validJournalIds,
   });
 
   const highlights = mergeHighlights(
@@ -650,10 +782,11 @@ export function mergeDurableState(
 
   return {
     merged: {
-      formatVersion: local.formatVersion,
+      formatVersion: Math.max(local.formatVersion, remote.formatVersion),
       schemaVersion: Math.max(local.schemaVersion, remote.schemaVersion),
       exportedAt: now,
       deviceId: local.deviceId,
+      journals: journalsRes.journals,
       journalSegments: journalRes.segments,
       highlights,
       annotations,

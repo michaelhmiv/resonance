@@ -10,11 +10,12 @@
  * (design spec §3.1, §5.2 — segment types & positioning)
  */
 
-import type { JournalSegment, SegmentType } from './types';
+import { MAIN_JOURNAL_ID, type Journal, type JournalSegment, type SegmentType } from './types';
 
 /** Raw SQLite row — `segment_type` is a plain string until narrowed. */
 export interface SegmentRow {
   id: string;
+  journal_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type: string;
@@ -27,6 +28,7 @@ export interface SegmentRow {
 export function rowToSegment(row: SegmentRow): JournalSegment {
   return {
     id: row.id,
+    journal_id: row.journal_id || MAIN_JOURNAL_ID,
     created_at: row.created_at,
     updated_at: row.updated_at,
     segment_type: row.segment_type as SegmentType,
@@ -34,6 +36,13 @@ export function rowToSegment(row: SegmentRow): JournalSegment {
     position_index: row.position_index,
     parent_date: row.parent_date,
   };
+}
+
+/** Normalize a segment's `journal_id`, defaulting to `MAIN_JOURNAL_ID`. */
+export function getSegmentJournalId(
+  s: Pick<JournalSegment, 'journal_id'>
+): string {
+  return s.journal_id || MAIN_JOURNAL_ID;
 }
 
 // ── Type guards / predicates ──────────────────────────────────────────────────
@@ -69,6 +78,123 @@ export function reindexPositions(segments: JournalSegment[]): JournalSegment[] {
   return segments.map((s, i) => ({ ...s, position_index: i }));
 }
 
+/**
+ * Re-stamp `position_index` so each journal's segments are contiguous `0..n-1`
+ * in their current relative order. Returns shallow copies; never mutates inputs.
+ */
+export function reindexPositionsByJournal(
+  segments: JournalSegment[]
+): JournalSegment[] {
+  const counters = new Map<string, number>();
+  return segments.map((s) => {
+    const jid = getSegmentJournalId(s);
+    const pos = counters.get(jid) ?? 0;
+    counters.set(jid, pos + 1);
+    return { ...s, journal_id: jid, position_index: pos };
+  });
+}
+
+function segmentChronoDate(s: JournalSegment): string {
+  if (s.parent_date && /^\d{4}-\d{2}-\d{2}$/.test(s.parent_date)) {
+    return s.parent_date;
+  }
+  return parentDateFromTimestamp(s.created_at || 0);
+}
+
+/**
+ * Merge `movedSegments` into `targetSegments` in strict chronological order
+ * `(parent_date ASC, created_at ASC, position_index ASC, id ASC)`, preserving
+ * original `parent_date` and `created_at` verbatim, stamping `journal_id` to
+ * `targetJournalId` and `updated_at` to `now` on moved segments, and reindexing
+ * `position_index` `0..n-1`.
+ */
+export function insertChronologically(
+  targetSegments: JournalSegment[],
+  movedSegments: JournalSegment[],
+  targetJournalId: string,
+  now = Date.now()
+): JournalSegment[] {
+  const movedIds = new Set(movedSegments.map((s) => s.id));
+  const kept = targetSegments.filter((s) => !movedIds.has(s.id));
+  const stampedMoved = movedSegments.map((s) => ({
+    ...s,
+    journal_id: targetJournalId,
+    updated_at: now,
+  }));
+
+  const combined = [...kept, ...stampedMoved].sort((a, b) => {
+    const dayA = segmentChronoDate(a);
+    const dayB = segmentChronoDate(b);
+    if (dayA !== dayB) return dayA.localeCompare(dayB);
+    if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+    if (a.position_index !== b.position_index) {
+      return a.position_index - b.position_index;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  return combined.map((s, idx) => ({
+    ...s,
+    journal_id: targetJournalId,
+    position_index: idx,
+  }));
+}
+
+/**
+ * True for segments that count as a real journal entry: non-empty text blocks
+ * and media items (voice, photo, video). Excludes structural markers and empty
+ * placeholder stubs.
+ */
+export function isCountableEntrySegment(s: JournalSegment): boolean {
+  if (isMediaSegment(s)) return true;
+  if (isTextSegment(s)) return (s.text ?? '').trim().length > 0;
+  return false;
+}
+
+/** Count real entries in a specific journal. */
+export function countJournalEntries(
+  segments: JournalSegment[],
+  journalId: string
+): number {
+  let count = 0;
+  for (const s of segments) {
+    if (getSegmentJournalId(s) === journalId && isCountableEntrySegment(s)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Sort active journals for the switcher sheet: Main Journal pinned first,
+ * followed by user journals ordered by most-recently-written descending
+ * (falling back to the journal's `created_at` when empty).
+ */
+export function sortJournalsForSwitcher(
+  journals: Journal[],
+  segments: JournalSegment[]
+): Journal[] {
+  const lastWritten = new Map<string, number>();
+  for (const s of segments) {
+    if (!isCountableEntrySegment(s)) continue;
+    const jid = getSegmentJournalId(s);
+    const ts = Math.max(s.updated_at || 0, s.created_at || 0);
+    const prev = lastWritten.get(jid) ?? 0;
+    if (ts > prev) lastWritten.set(jid, ts);
+  }
+
+  return [...journals].sort((a, b) => {
+    if (a.is_main !== b.is_main) return a.is_main ? -1 : 1;
+    if (a.id === MAIN_JOURNAL_ID && b.id !== MAIN_JOURNAL_ID) return -1;
+    if (b.id === MAIN_JOURNAL_ID && a.id !== MAIN_JOURNAL_ID) return 1;
+    const tsA = lastWritten.get(a.id) ?? a.created_at;
+    const tsB = lastWritten.get(b.id) ?? b.created_at;
+    if (tsA !== tsB) return tsB - tsA;
+    if (a.created_at !== b.created_at) return b.created_at - a.created_at;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 // ── Construction ──────────────────────────────────────────────────────────────
 
 /**
@@ -92,6 +218,7 @@ export function createSegment(
   const now = Date.now();
   return {
     id: overrides?.id ?? generateSegmentId(),
+    journal_id: overrides?.journal_id ?? MAIN_JOURNAL_ID,
     created_at: overrides?.created_at ?? now,
     updated_at: overrides?.updated_at ?? now,
     segment_type: type,

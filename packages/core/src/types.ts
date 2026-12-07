@@ -236,8 +236,22 @@ export type SegmentType =
   | 'photo'
   | 'video';
 
+export const MAIN_JOURNAL_ID = 'main';
+
+export interface Journal {
+  id: string;
+  name: string;
+  is_main: boolean;
+  archived_at: number | null;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface JournalSegment {
   id: string;
+  /** Journal this segment belongs to. Defaults to `MAIN_JOURNAL_ID` ('main'). */
+  journal_id?: string;
   created_at: number;
   updated_at: number;
   segment_type: SegmentType;

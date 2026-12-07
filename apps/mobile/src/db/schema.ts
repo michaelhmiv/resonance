@@ -596,6 +596,35 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 8,
+    description: 'multiple journals table and journal_id column on journal_segments',
+    sql: `
+      CREATE TABLE IF NOT EXISTS journals (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        is_main     INTEGER NOT NULL DEFAULT 0,
+        archived_at INTEGER,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+
+      INSERT OR IGNORE INTO journals
+        (id, name, is_main, archived_at, sort_order, created_at, updated_at)
+      VALUES
+        ('main', 'Main Journal', 1, NULL, 0, 0, 0);
+
+      ALTER TABLE journal_segments
+        ADD COLUMN journal_id TEXT NOT NULL DEFAULT 'main';
+
+      CREATE INDEX IF NOT EXISTS idx_journal_segments_journal_pos
+        ON journal_segments (journal_id, position_index);
+
+      CREATE INDEX IF NOT EXISTS idx_journal_segments_journal_date
+        ON journal_segments (journal_id, parent_date, position_index);
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

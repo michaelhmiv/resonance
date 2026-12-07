@@ -11,8 +11,8 @@
  *  - Versioned format with hard reject on formatVersion > SUPPORTED (Q19).
  */
 
-export const BACKUP_FORMAT_VERSION = 1;
-export const SUPPORTED_BACKUP_FORMAT_VERSION = 1;
+export const BACKUP_FORMAT_VERSION = 2;
+export const SUPPORTED_BACKUP_FORMAT_VERSION = 2;
 
 /** Retain tombstones for 90 days before pruning (Q7). */
 export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -77,10 +77,22 @@ export interface BackupCryptoHeader {
   recoverySlot: WrappedKeySlot;
 }
 
-// ── Durable table row shapes (mirroring SQLite schema v6/v7) ────────────────
+// ── Durable table row shapes (mirroring SQLite schema v6–v8) ────────────────
+
+export interface BackupJournal {
+  id: string;
+  name: string;
+  is_main: number;
+  archived_at: number | null;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
 
 export interface BackupJournalSegment {
   id: string;
+  /** Journal assignment (added in format v2; defaults to 'main' on v1 import). */
+  journal_id?: string;
   created_at: number;
   updated_at: number;
   segment_type:
@@ -239,6 +251,7 @@ export interface BackupPersonalBook {
 }
 
 export type TombstoneEntityType =
+  | 'journal'
   | 'journal_segment'
   | 'highlight'
   | 'annotation'
@@ -258,6 +271,8 @@ export interface BackupDurableState {
   schemaVersion: number;
   exportedAt: number;
   deviceId: string;
+  /** Journal records (added in format v2; omitted in v1 backups). */
+  journals?: BackupJournal[];
   journalSegments: BackupJournalSegment[];
   highlights: BackupHighlight[];
   annotations: BackupAnnotation[];
@@ -292,6 +307,7 @@ export interface BackupBlobDescriptor {
 }
 
 export interface BackupCounts {
+  journals?: number;
   journalSegments: number;
   highlights: number;
   annotations: number;
