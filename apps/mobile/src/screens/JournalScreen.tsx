@@ -139,6 +139,8 @@ export function JournalScreen(): ReactNode {
 
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<'current' | 'all'>('current');
+  const [includeArchivedInSearch, setIncludeArchivedInSearch] = useState(false);
   const [semanticMatchIds, setSemanticMatchIds] = useState<Set<string> | null>(null);
   const [semanticSearching, setSemanticSearching] = useState(false);
   const [activeFilter, setActiveFilter] = useState<DiaryFilter>('all');
@@ -191,7 +193,30 @@ export function JournalScreen(): ReactNode {
     return unsub;
   }, [initKeyboardListeners]);
 
-  // ── Debounced semantic diary search ────────────────────────────────────
+  const archivedJournalIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const j of journals) {
+      if (!j.is_main && j.id !== MAIN_JOURNAL_ID && j.archived_at != null) {
+        set.add(j.id);
+      }
+    }
+    return set;
+  }, [journals]);
+  const journalNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const j of journals) {
+      map.set(j.id, j.is_main || j.id === MAIN_JOURNAL_ID ? 'Main Journal' : j.name);
+    }
+    return map;
+  }, [journals]);
+  const hasSideJournals = useMemo(
+    () => journals.some((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID),
+    [journals]
+  );
+  const isCrossJournalSearch =
+    searchVisible && hasSideJournals && searchScope === 'all';
+
+  // ── Debounced semantic diary search (scoped by journal; Req 7) ─────────
   useEffect(() => {
     const q = searchQuery.trim();
     if (q.length < 3) {
@@ -202,7 +227,12 @@ export function JournalScreen(): ReactNode {
     let cancelled = false;
     setSemanticSearching(true);
     const timer = setTimeout(() => {
-      void searchDiarySemantic(q, 30)
+      const searchOpts = isCrossJournalSearch
+        ? !includeArchivedInSearch && archivedJournalIds.size > 0
+          ? { excludeJournalIds: Array.from(archivedJournalIds) }
+          : undefined
+        : { journalId: activeJournalId };
+      void searchDiarySemantic(q, 30, searchOpts)
         .then((hits) => {
           if (cancelled) return;
           setSemanticMatchIds(new Set(hits.map((h) => h.segmentId)));
@@ -219,7 +249,13 @@ export function JournalScreen(): ReactNode {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [
+    searchQuery,
+    isCrossJournalSearch,
+    activeJournalId,
+    includeArchivedInSearch,
+    archivedJournalIds,
+  ]);
 
   const activeJournal = useMemo(
     () => journals.find((j) => j.id === activeJournalId) ?? journals[0] ?? null,
@@ -227,10 +263,6 @@ export function JournalScreen(): ReactNode {
   );
   const isMainJournal = !activeJournal || activeJournal.is_main || activeJournal.id === MAIN_JOURNAL_ID;
   const isActiveJournalArchived = Boolean(activeJournal && !isMainJournal && activeJournal.archived_at != null);
-  const hasSideJournals = useMemo(
-    () => journals.some((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID),
-    [journals]
-  );
 
   const handleSelectJournal = useCallback(
     (journalId: string) => {
@@ -421,7 +453,15 @@ export function JournalScreen(): ReactNode {
             </Pressable>
           ) : null}
           <Pressable
-            onPress={() => setSearchVisible((v) => !v)}
+            onPress={() => {
+              setSearchVisible((v) => {
+                if (v) {
+                  setSearchScope('current');
+                  setIncludeArchivedInSearch(false);
+                }
+                return !v;
+              });
+            }}
             hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Search journal"
@@ -491,10 +531,26 @@ export function JournalScreen(): ReactNode {
     focusSegment,
   ]);
 
-  // ── Filter & Search segments ───────────────────────────────────────────
+  // ── Filter & Search segments (scoped per Req 7) ────────────────────────
   const visibleSegments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return activeJournalSegments.filter((seg) => {
+    const pool = isCrossJournalSearch
+      ? [...segments]
+          .filter(
+            (s) =>
+              includeArchivedInSearch ||
+              !archivedJournalIds.has(getSegmentJournalId(s))
+          )
+          .sort((a, b) => {
+            const dA = a.parent_date ?? '';
+            const dB = b.parent_date ?? '';
+            if (dA !== dB) return dA.localeCompare(dB);
+            if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+            return a.position_index - b.position_index;
+          })
+      : activeJournalSegments;
+
+    return pool.filter((seg) => {
       // Type filter
       if (activeFilter !== 'all' && seg.segment_type !== activeFilter) {
         return false;
@@ -522,11 +578,27 @@ export function JournalScreen(): ReactNode {
         const keywordHit = hay.includes(q);
         const semanticHit = semanticMatchIds?.has(seg.id) ?? false;
         if (!keywordHit && !semanticHit) return false;
+      } else if (isCrossJournalSearch) {
+        // In All Journals mode with empty query, hide empty placeholder stubs
+        if (isTextSegment(seg) && (seg.text ?? '').trim().length === 0) {
+          return false;
+        }
       }
 
       return true;
     });
-  }, [activeJournalSegments, activeFilter, filterPerson, searchQuery, mediaBySegmentId, semanticMatchIds]);
+  }, [
+    isCrossJournalSearch,
+    segments,
+    includeArchivedInSearch,
+    archivedJournalIds,
+    activeJournalSegments,
+    activeFilter,
+    filterPerson,
+    searchQuery,
+    mediaBySegmentId,
+    semanticMatchIds,
+  ]);
 
   const items: ListItem[] = useBuildItems(visibleSegments);
 
@@ -544,12 +616,40 @@ export function JournalScreen(): ReactNode {
 
   const [pendingScrollSegmentId, setPendingScrollSegmentId] = useState<string | null>(null);
 
-  const handleSelectMemory = useCallback((item: DiaryMediaItem) => {
-    setActiveFilter('all');
-    setFilterPerson(null);
-    setSearchQuery('');
-    setPendingScrollSegmentId(item.segmentId);
-  }, []);
+  const handleSelectMemory = useCallback(
+    (item: DiaryMediaItem) => {
+      const targetSeg = segments.find((s) => s.id === item.segmentId);
+      if (targetSeg) {
+        const targetJid = getSegmentJournalId(targetSeg);
+        if (targetJid !== activeJournalId) {
+          setActiveJournal(targetJid);
+        }
+      }
+      setActiveFilter('all');
+      setFilterPerson(null);
+      setSearchQuery('');
+      setSearchScope('current');
+      setIncludeArchivedInSearch(false);
+      setPendingScrollSegmentId(item.segmentId);
+    },
+    [segments, activeJournalId, setActiveJournal]
+  );
+
+  const handleJumpToSearchHit = useCallback(
+    (seg: JournalSegment) => {
+      const targetJid = getSegmentJournalId(seg);
+      blur();
+      setSearchVisible(false);
+      setSearchQuery('');
+      setSearchScope('current');
+      setIncludeArchivedInSearch(false);
+      if (targetJid !== activeJournalId) {
+        setActiveJournal(targetJid);
+      }
+      setPendingScrollSegmentId(seg.id);
+    },
+    [blur, activeJournalId, setActiveJournal]
+  );
 
   useEffect(() => {
     if (!pendingScrollSegmentId) return;
@@ -640,9 +740,11 @@ export function JournalScreen(): ReactNode {
                 value={searchQuery}
                 onChangeText={setSearchQuery}
                 placeholder={
-                  diaryMediaUnlocked
-                    ? 'Search writings, voice notes, photos, OCR…'
-                    : 'Search your journal…'
+                  isCrossJournalSearch
+                    ? 'Search all journals…'
+                    : diaryMediaUnlocked
+                      ? 'Search writings, voice notes, photos, OCR…'
+                      : 'Search your journal…'
                 }
                 placeholderTextColor={colors.textTertiary}
                 style={styles.searchInput}
@@ -653,6 +755,68 @@ export function JournalScreen(): ReactNode {
               ) : searchQuery.length > 0 ? (
                 <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
                   <Feather name="x" size={16} color={colors.textTertiary} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* ── Journal Scope Toggle (hidden at zero side journals; Req 7) ─ */}
+          {searchVisible && hasSideJournals ? (
+            <View style={styles.scopeRow}>
+              <Pressable
+                onPress={() => setSearchScope('current')}
+                style={[
+                  styles.filterPill,
+                  searchScope === 'current' && styles.filterPillActive,
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: searchScope === 'current' }}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    searchScope === 'current' && styles.filterPillTextActive,
+                  ]}
+                >
+                  This journal
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setSearchScope('all')}
+                style={[
+                  styles.filterPill,
+                  searchScope === 'all' && styles.filterPillActive,
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: searchScope === 'all' }}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    searchScope === 'all' && styles.filterPillTextActive,
+                  ]}
+                >
+                  All journals
+                </Text>
+              </Pressable>
+              {searchScope === 'all' && archivedJournalIds.size > 0 ? (
+                <Pressable
+                  onPress={() => setIncludeArchivedInSearch((v) => !v)}
+                  style={[
+                    styles.filterPill,
+                    includeArchivedInSearch && styles.filterPillActive,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: includeArchivedInSearch }}
+                >
+                  <Text
+                    style={[
+                      styles.filterPillText,
+                      includeArchivedInSearch && styles.filterPillTextActive,
+                    ]}
+                  >
+                    Include archived
+                  </Text>
                 </Pressable>
               ) : null}
             </View>
@@ -721,7 +885,14 @@ export function JournalScreen(): ReactNode {
         <FlashList
           ref={listRef}
           data={items}
-          extraData={{ activeSegmentId, mediaBySegmentId, selectedIds, selectionMode }}
+          extraData={{
+            activeSegmentId,
+            mediaBySegmentId,
+            selectedIds,
+            selectionMode,
+            isCrossJournalSearch,
+            journalNameById,
+          }}
           keyExtractor={(item, index) => {
             if (item.kind === 'segment') return `seg-${item.segment.id}`;
             if (item.kind === 'verse_day') return `vod-${item.parentDate}`;
@@ -738,9 +909,31 @@ export function JournalScreen(): ReactNode {
 
             const seg = item.segment;
             const isSelected = selectedIds.has(seg.id);
+            const segJournalId = getSegmentJournalId(seg);
+            const provenanceLabel = isCrossJournalSearch
+              ? journalNameById.get(segJournalId) ?? 'Main Journal'
+              : null;
+
+            const wrapProvenance = (content: ReactElement): ReactElement => {
+              if (!provenanceLabel) return content;
+              return (
+                <View style={styles.provenanceWrap}>
+                  <Pressable
+                    onPress={() => handleJumpToSearchHit(seg)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open in ${provenanceLabel}`}
+                  >
+                    <Text style={styles.provenanceText}>in {provenanceLabel}</Text>
+                  </Pressable>
+                  {content}
+                </View>
+              );
+            };
 
             const wrapSelectable = (content: ReactElement): ReactElement => {
-              if (!selectionMode) return content;
+              const withProv = wrapProvenance(content);
+              if (!selectionMode) return withProv;
               return (
                 <View style={styles.selectableRow}>
                   <Pressable
@@ -761,7 +954,7 @@ export function JournalScreen(): ReactNode {
                       ) : null}
                     </View>
                   </Pressable>
-                  <View style={styles.selectableContent}>{content}</View>
+                  <View style={styles.selectableContent}>{withProv}</View>
                 </View>
               );
             };
@@ -787,7 +980,11 @@ export function JournalScreen(): ReactNode {
 
             if (!isTextSegment(seg)) return null;
 
-            const isActive = !selectionMode && !isActiveJournalArchived && seg.id === activeSegmentId;
+            const isActive =
+              !selectionMode &&
+              !isCrossJournalSearch &&
+              !isActiveJournalArchived &&
+              seg.id === activeSegmentId;
             if (isActive) {
               return (
                 <ActiveSegmentInput
@@ -820,6 +1017,10 @@ export function JournalScreen(): ReactNode {
                 onPress={() => {
                   if (selectionMode) {
                     toggleSelectSegment(seg.id);
+                    return;
+                  }
+                  if (isCrossJournalSearch) {
+                    handleJumpToSearchHit(seg);
                     return;
                   }
                   if (isActiveJournalArchived) return;
@@ -916,7 +1117,7 @@ export function JournalScreen(): ReactNode {
         selectedCount={selectedIds.size}
         journals={journals}
         segments={segments}
-        excludeJournalId={activeJournalId}
+        excludeJournalId={isCrossJournalSearch ? null : activeJournalId}
         onPickDestination={handleMoveToJournal}
         onCreateAndMove={handleCreateAndMove}
       />
@@ -1378,6 +1579,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     paddingBottom: 2,
+  },
+  scopeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingVertical: 2,
+  },
+  provenanceWrap: {
+    gap: 2,
+  },
+  provenanceText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 11.5,
+    color: colors.textTertiary,
+    letterSpacing: 0.2,
   },
   filterPill: {
     paddingHorizontal: 11,

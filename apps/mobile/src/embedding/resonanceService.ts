@@ -2451,7 +2451,8 @@ async function findResonantPastEntries(
  */
 export async function searchDiarySemantic(
   query: string,
-  limit = 25
+  limit = 25,
+  options?: { journalId?: string | null; excludeJournalIds?: string[] }
 ): Promise<Array<{ segmentId: string; similarity: number }>> {
   const cleaned = query.trim();
   if (cleaned.length < 2 || !(await ensureEmbeddingReady('journal'))) {
@@ -2469,6 +2470,16 @@ export async function searchDiarySemantic(
   ): Promise<{ rowCount: number; hits: Array<{ segmentId: string; similarity: number }> }> => {
     const compatIds = getCompatibleModelIds(modelId);
     const placeholders = compatIds.map(() => '?').join(',');
+    const params: Array<string | number> = [...compatIds];
+    let journalFilterSql = '';
+    if (options?.journalId) {
+      journalFilterSql = ' AND js.journal_id = ?';
+      params.push(options.journalId);
+    } else if (options?.excludeJournalIds && options.excludeJournalIds.length > 0) {
+      const exPlaceholders = options.excludeJournalIds.map(() => '?').join(',');
+      journalFilterSql = ` AND js.journal_id NOT IN (${exPlaceholders})`;
+      params.push(...options.excludeJournalIds);
+    }
     const rows = await db.getAllAsync<{
       segment_id: string;
       dim: number | null;
@@ -2480,10 +2491,10 @@ export async function searchDiarySemantic(
        FROM journal_segment_vectors jsv
        JOIN journal_segments js ON js.id = jsv.segment_id
        WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
-         AND jsv.model_id IN (${placeholders})
+         AND jsv.model_id IN (${placeholders})${journalFilterSql}
        ORDER BY js.created_at DESC
        LIMIT 1000;`,
-      compatIds
+      params
     );
 
     const best = new Map<string, number>();
