@@ -24,7 +24,8 @@
       "softwareKeyboardLayoutMode": "resize"
     },
     "extra": {
-      "creditsApiUrl": ""
+      "creditsApiUrl": "",
+      "googleWebClientId": "196616053756-n85lqesldmpbi0d84n5po21b1i5gcsgc.apps.googleusercontent.com"
     },
     "plugins": [
       [
