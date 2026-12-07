@@ -1,0 +1,662 @@
+/**
+ * JournalSwitcherSheet — calm BottomSheetModal for switching between and
+ * managing Journals (Option A, locked spec §3).
+ *
+ * Layout & posture:
+ *  - Uses the app's real `BottomSheetModal` and `@resonance/theme` tokens only.
+ *  - `Main Journal` is pinned first, followed by active user journals ordered
+ *    by most-recently-written (`sortJournalsForSwitcher`).
+ *  - Each row shows a quiet muted entry count and an accent checkmark on the
+ *    active journal. No timestamps, previews, or unread badges.
+ *  - Inline `+ New journal` input (just a name — zero organization ceremony).
+ *  - Per-journal `···` actions for non-main journals: Rename, Archive, Delete
+ *    (non-destructive delete with `"Archive instead"` option when non-empty).
+ *  - Collapsible `Archived (N)` disclosure section at the bottom (rendered only
+ *    when ≥1 archived journal exists).
+ */
+
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import {
+  MAIN_JOURNAL_ID,
+  countJournalEntries,
+  sortJournalsForSwitcher,
+  type Journal,
+  type JournalSegment,
+} from '@resonance/core';
+import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import { BottomSheetModal } from './BottomSheetModal';
+
+export interface JournalSwitcherSheetProps {
+  visible: boolean;
+  onClose: () => void;
+  journals: Journal[];
+  segments: JournalSegment[];
+  activeJournalId: string;
+  onSelectJournal: (journalId: string) => void;
+  onCreateJournal: (name: string) => Promise<Journal>;
+  onRenameJournal: (journalId: string, name: string) => Promise<void>;
+  onArchiveJournal: (journalId: string) => Promise<void>;
+  onUnarchiveJournal: (journalId: string) => Promise<void>;
+  onDeleteJournal: (journalId: string) => Promise<void>;
+}
+
+export function JournalSwitcherSheet({
+  visible,
+  onClose,
+  journals,
+  segments,
+  activeJournalId,
+  onSelectJournal,
+  onCreateJournal,
+  onRenameJournal,
+  onArchiveJournal,
+  onUnarchiveJournal,
+  onDeleteJournal,
+}: JournalSwitcherSheetProps): ReactNode {
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+
+  const [menuJournalId, setMenuJournalId] = useState<string | null>(null);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
+
+  // Reset transient UI state whenever sheet opens/closes
+  useEffect(() => {
+    if (!visible) {
+      setCreating(false);
+      setNewName('');
+      setRenamingId(null);
+      setRenameText('');
+      setMenuJournalId(null);
+      setSubmitting(false);
+    }
+  }, [visible]);
+
+  const { activeJournals, archivedJournals, entryCounts } = useMemo(() => {
+    const active = sortJournalsForSwitcher(
+      journals.filter((j) => j.is_main || j.id === MAIN_JOURNAL_ID || j.archived_at == null),
+      segments
+    );
+    const archived = sortJournalsForSwitcher(
+      journals.filter((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID && j.archived_at != null),
+      segments
+    );
+    const counts = new Map<string, number>();
+    for (const j of journals) {
+      counts.set(j.id, countJournalEntries(segments, j.id));
+    }
+    return { activeJournals: active, archivedJournals: archived, entryCounts: counts };
+  }, [journals, segments]);
+
+  const handleCreate = useCallback(async () => {
+    const trimmed = newName.trim();
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    try {
+      const created = await onCreateJournal(trimmed);
+      setNewName('');
+      setCreating(false);
+      onSelectJournal(created.id);
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  }, [newName, submitting, onCreateJournal, onSelectJournal, onClose]);
+
+  const handleConfirmRename = useCallback(async () => {
+    if (!renamingId || submitting) return;
+    const trimmed = renameText.trim();
+    if (!trimmed) {
+      setRenamingId(null);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onRenameJournal(renamingId, trimmed);
+      setRenamingId(null);
+      setRenameText('');
+    } finally {
+      setSubmitting(false);
+    }
+  }, [renamingId, renameText, submitting, onRenameJournal]);
+
+  const handleRequestDelete = useCallback(
+    (journal: Journal) => {
+      setMenuJournalId(null);
+      const count = entryCounts.get(journal.id) ?? 0;
+      if (count === 0) {
+        Alert.alert(
+          `Delete "${journal.name}"?`,
+          'This journal has no entries.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: () => void onDeleteJournal(journal.id),
+            },
+          ]
+        );
+        return;
+      }
+
+      const entryWord = count === 1 ? 'entry' : 'entries';
+      const isAlreadyArchived = journal.archived_at != null;
+      const buttons = isAlreadyArchived
+        ? [
+            { text: 'Cancel', style: 'cancel' as const },
+            {
+              text: 'Delete & move entries',
+              style: 'destructive' as const,
+              onPress: () => void onDeleteJournal(journal.id),
+            },
+          ]
+        : [
+            { text: 'Cancel', style: 'cancel' as const },
+            {
+              text: 'Archive instead',
+              onPress: () => void onArchiveJournal(journal.id),
+            },
+            {
+              text: 'Delete & move entries',
+              style: 'destructive' as const,
+              onPress: () => void onDeleteJournal(journal.id),
+            },
+          ];
+
+      Alert.alert(
+        `Delete "${journal.name}"?`,
+        `Its ${count} ${entryWord} will move to your Main Journal. Nothing you wrote will be lost.`,
+        buttons
+      );
+    },
+    [entryCounts, onArchiveJournal, onDeleteJournal]
+  );
+
+  const renderJournalRow = (journal: Journal, isArchivedRow: boolean) => {
+    const isMain = journal.is_main || journal.id === MAIN_JOURNAL_ID;
+    const isActive = journal.id === activeJournalId;
+    const count = entryCounts.get(journal.id) ?? 0;
+    const isRenaming = renamingId === journal.id;
+    const menuOpen = menuJournalId === journal.id;
+    const displayName = isMain ? 'Main Journal' : journal.name;
+
+    if (isRenaming) {
+      return (
+        <View key={journal.id} style={styles.inlineFormRow}>
+          <TextInput
+            value={renameText}
+            onChangeText={setRenameText}
+            placeholder="Journal name"
+            placeholderTextColor={colors.placeholder}
+            style={styles.inlineInput}
+            autoFocus
+            maxLength={48}
+            returnKeyType="done"
+            onSubmitEditing={() => void handleConfirmRename()}
+          />
+          <Pressable
+            onPress={() => void handleConfirmRename()}
+            style={styles.inlineSaveBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Save journal name"
+          >
+            <Text style={styles.inlineSaveText}>Save</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setRenamingId(null)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel rename"
+          >
+            <Feather name="x" size={17} color={colors.textTertiary} />
+          </Pressable>
+        </View>
+      );
+    }
+
+    return (
+      <View key={journal.id} style={styles.rowContainer}>
+        <Pressable
+          onPress={() => {
+            setMenuJournalId(null);
+            onSelectJournal(journal.id);
+            onClose();
+          }}
+          style={({ pressed }) => [
+            styles.journalRow,
+            isActive && styles.journalRowActive,
+            pressed && styles.rowPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${displayName}, ${count} ${count === 1 ? 'entry' : 'entries'}`}
+          accessibilityState={{ selected: isActive }}
+        >
+          <View style={styles.rowLeft}>
+            <View style={styles.checkSlot}>
+              {isActive ? (
+                <Feather name="check" size={16} color={colors.accent} />
+              ) : null}
+            </View>
+            <Text
+              style={[
+                styles.journalName,
+                isActive && styles.journalNameActive,
+                isArchivedRow && styles.journalNameArchived,
+              ]}
+              numberOfLines={1}
+            >
+              {displayName}
+            </Text>
+          </View>
+
+          <View style={styles.rowRight}>
+            <Text style={styles.countText}>{count}</Text>
+            {!isMain ? (
+              <Pressable
+                onPress={() =>
+                  setMenuJournalId((cur) => (cur === journal.id ? null : journal.id))
+                }
+                hitSlop={10}
+                style={styles.moreBtn}
+                accessibilityRole="button"
+                accessibilityLabel={`Actions for ${displayName}`}
+              >
+                <Feather
+                  name="more-horizontal"
+                  size={17}
+                  color={menuOpen ? colors.accent : colors.textTertiary}
+                />
+              </Pressable>
+            ) : (
+              <View style={styles.moreBtnSpacer} />
+            )}
+          </View>
+        </Pressable>
+
+        {menuOpen && !isMain ? (
+          <View style={styles.actionTray}>
+            <Pressable
+              onPress={() => {
+                setMenuJournalId(null);
+                setRenamingId(journal.id);
+                setRenameText(journal.name);
+              }}
+              style={styles.trayBtn}
+              accessibilityRole="button"
+            >
+              <Feather name="edit-2" size={14} color={colors.textSecondary} />
+              <Text style={styles.trayBtnText}>Rename</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setMenuJournalId(null);
+                if (isArchivedRow) {
+                  void onUnarchiveJournal(journal.id);
+                } else {
+                  void onArchiveJournal(journal.id);
+                }
+              }}
+              style={styles.trayBtn}
+              accessibilityRole="button"
+            >
+              <Feather
+                name={isArchivedRow ? 'rotate-ccw' : 'archive'}
+                size={14}
+                color={colors.textSecondary}
+              />
+              <Text style={styles.trayBtnText}>
+                {isArchivedRow ? 'Unarchive' : 'Archive'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => handleRequestDelete(journal)}
+              style={styles.trayBtn}
+              accessibilityRole="button"
+            >
+              <Feather name="trash-2" size={14} color={colors.textSecondary} />
+              <Text style={styles.trayBtnText}>Delete</Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      height={undefined}
+      maxHeight="82%"
+      header={
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Journals</Text>
+          <Pressable
+            onPress={onClose}
+            hitSlop={12}
+            style={styles.closeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Close journals"
+          >
+            <Feather name="x" size={20} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+      }
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.scrollContent}
+      >
+        <View style={styles.listCard}>
+          {activeJournals.map((j, idx) => (
+            <View key={j.id}>
+              {idx > 0 ? <View style={styles.rowDivider} /> : null}
+              {renderJournalRow(j, false)}
+            </View>
+          ))}
+        </View>
+
+        {/* ── Inline + New journal ─────────────────────────────────────── */}
+        {creating ? (
+          <View style={styles.newJournalCard}>
+            <TextInput
+              value={newName}
+              onChangeText={setNewName}
+              placeholder="Journal name…"
+              placeholderTextColor={colors.placeholder}
+              style={styles.inlineInput}
+              autoFocus
+              maxLength={48}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleCreate()}
+            />
+            <Pressable
+              onPress={() => void handleCreate()}
+              disabled={!newName.trim() || submitting}
+              style={[
+                styles.inlineSaveBtn,
+                (!newName.trim() || submitting) && styles.inlineSaveBtnDisabled,
+              ]}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Create journal"
+            >
+              <Text style={styles.inlineSaveText}>Create</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setCreating(false);
+                setNewName('');
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel new journal"
+            >
+              <Feather name="x" size={17} color={colors.textTertiary} />
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={() => {
+              setMenuJournalId(null);
+              setCreating(true);
+            }}
+            style={({ pressed }) => [styles.newJournalBtn, pressed && styles.rowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="New journal"
+          >
+            <Feather name="plus" size={16} color={colors.accent} />
+            <Text style={styles.newJournalText}>New journal</Text>
+          </Pressable>
+        )}
+
+        {/* ── Collapsible Archived (N) section ─────────────────────────── */}
+        {archivedJournals.length > 0 ? (
+          <View style={styles.archivedSection}>
+            <Pressable
+              onPress={() => setArchivedExpanded((v) => !v)}
+              style={styles.archivedHeader}
+              accessibilityRole="button"
+              accessibilityLabel={`Archived journals, ${archivedJournals.length}`}
+            >
+              <Feather
+                name={archivedExpanded ? 'chevron-down' : 'chevron-right'}
+                size={15}
+                color={colors.textTertiary}
+              />
+              <Text style={styles.archivedHeaderText}>
+                Archived ({archivedJournals.length})
+              </Text>
+            </Pressable>
+
+            {archivedExpanded ? (
+              <View style={styles.listCard}>
+                {archivedJournals.map((j, idx) => (
+                  <View key={j.id}>
+                    {idx > 0 ? <View style={styles.rowDivider} /> : null}
+                    {renderJournalRow(j, true)}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  headerTitle: {
+    fontFamily: fontFamilies.serifSemibold,
+    fontSize: 22,
+    color: colors.textPrimary,
+    letterSpacing: 0.3,
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scrollContent: {
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    gap: spacing.md,
+  },
+  listCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  rowContainer: {
+    backgroundColor: colors.surface,
+  },
+  rowDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
+    marginLeft: spacing.lg,
+  },
+  journalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 13,
+    paddingHorizontal: spacing.md,
+  },
+  journalRowActive: {
+    backgroundColor: colors.background,
+  },
+  rowPressed: {
+    opacity: 0.72,
+  },
+  rowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: spacing.sm,
+    paddingRight: spacing.sm,
+  },
+  checkSlot: {
+    width: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  journalName: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 15.5,
+    color: colors.textPrimary,
+    flexShrink: 1,
+  },
+  journalNameActive: {
+    fontFamily: fontFamilies.sansMedium,
+    color: colors.accent,
+  },
+  journalNameArchived: {
+    color: colors.textSecondary,
+  },
+  rowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  countText: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 13,
+    color: colors.textTertiary,
+    minWidth: 20,
+    textAlign: 'right',
+  },
+  moreBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreBtnSpacer: {
+    width: 28,
+  },
+  actionTray: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.background,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  trayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  trayBtnText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  newJournalBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 12,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  newJournalText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 14.5,
+    color: colors.accent,
+  },
+  newJournalCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 8,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.accentMuted,
+    backgroundColor: colors.surface,
+  },
+  inlineFormRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 8,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.background,
+  },
+  inlineInput: {
+    flex: 1,
+    fontFamily: fontFamilies.sans,
+    fontSize: 15,
+    color: colors.textPrimary,
+    paddingVertical: 4,
+    paddingHorizontal: 0,
+  },
+  inlineSaveBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radii.sm,
+    backgroundColor: colors.accent,
+  },
+  inlineSaveBtnDisabled: {
+    opacity: 0.45,
+  },
+  inlineSaveText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    color: colors.surface,
+  },
+  archivedSection: {
+    gap: spacing.xs,
+    marginTop: spacing.xs,
+  },
+  archivedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: 2,
+  },
+  archivedHeaderText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    color: colors.textTertiary,
+  },
+});

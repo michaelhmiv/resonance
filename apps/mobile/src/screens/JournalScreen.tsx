@@ -44,11 +44,13 @@ import {
 } from '@resonance/theme';
 import { useDbStore } from '../db/dbStore';
 import {
+  MAIN_JOURNAL_ID,
   type DiaryMediaItem,
   type DiaryPerson,
   type JournalSegment,
   type ResonanceResult,
   createSegment,
+  getSegmentJournalId,
   toParentDate,
   formatDateLong,
   isTextSegment,
@@ -69,6 +71,7 @@ import {
 } from '../embedding/resonanceService';
 import { DiaryCaptureBar } from '../components/DiaryCaptureBar';
 import { DiaryMediaCard } from '../components/DiaryMediaCard';
+import { JournalSwitcherSheet } from '../components/JournalSwitcherSheet';
 import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
 import type { TabParamList } from '../navigation/RootNavigator';
 
@@ -86,15 +89,24 @@ type DiaryFilter = 'all' | 'text' | 'voice' | 'photo' | 'video';
 export function JournalScreen(): ReactNode {
   const { connection: db, status } = useDbStore();
   const {
+    journals,
+    activeJournalId,
     segments,
     loading,
     load,
+    setActiveJournal,
+    createJournal,
+    renameJournal,
+    archiveJournal,
+    unarchiveJournal,
+    deleteJournal,
     insertSegment,
   } = useJournalStore();
   const {
     activeSegmentId,
     keyboardHeight,
     focusSegment,
+    blur,
     handleChangeText,
     handleBackspace,
     handleReturn,
@@ -127,6 +139,8 @@ export function JournalScreen(): ReactNode {
   const [semanticSearching, setSemanticSearching] = useState(false);
   const [activeFilter, setActiveFilter] = useState<DiaryFilter>('all');
   const [filterPerson, setFilterPerson] = useState<DiaryPerson | null>(null);
+
+  const [switcherOpen, setSwitcherOpen] = useState(false);
 
   const [memoriesSheetOpen, setMemoriesSheetOpen] = useState(false);
   const [memoriesInitialTab, setMemoriesInitialTab] = useState<'people' | 'gallery'>('gallery');
@@ -193,13 +207,55 @@ export function JournalScreen(): ReactNode {
     };
   }, [searchQuery]);
 
-  // ── Wire settings gear, Memories & People icon (gated), and search ─────
+  const activeJournal = useMemo(
+    () => journals.find((j) => j.id === activeJournalId) ?? journals[0] ?? null,
+    [journals, activeJournalId]
+  );
+  const isMainJournal = !activeJournal || activeJournal.is_main || activeJournal.id === MAIN_JOURNAL_ID;
+  const isActiveJournalArchived = Boolean(activeJournal && !isMainJournal && activeJournal.archived_at != null);
+  const hasSideJournals = useMemo(
+    () => journals.some((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID),
+    [journals]
+  );
+
+  const handleSelectJournal = useCallback(
+    (journalId: string) => {
+      blur();
+      setActiveJournal(journalId);
+    },
+    [blur, setActiveJournal]
+  );
+
+  // ── Wire header title switcher, settings gear, Memories & People, and search ─
   useEffect(() => {
     const showPill = enginePhase === 'downloading' || enginePhase === 'paused';
     const pct =
       totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+    const headerTitleLabel = isMainJournal ? 'Resonance' : (activeJournal?.name ?? 'Resonance');
 
     navigation.setOptions({
+      headerTitle: () => (
+        <Pressable
+          onPress={() => {
+            blur();
+            setSwitcherOpen(true);
+          }}
+          hitSlop={10}
+          style={({ pressed }) => [styles.headerTitleBtn, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Switch journal. Current journal: ${headerTitleLabel}`}
+        >
+          <Text style={styles.headerTitleText} numberOfLines={1}>
+            {headerTitleLabel}
+          </Text>
+          <Feather
+            name="chevron-down"
+            size={15}
+            color={colors.textTertiary}
+            style={hasSideJournals ? styles.headerChevron : styles.headerChevronSubtle}
+          />
+        </Pressable>
+      ),
       headerRight: () => (
         <View style={styles.headerRight}>
           {showPill ? (
@@ -259,22 +315,47 @@ export function JournalScreen(): ReactNode {
     setEngineSheetVisible,
     diaryMediaUnlocked,
     searchVisible,
+    isMainJournal,
+    activeJournal?.name,
+    hasSideJournals,
+    blur,
   ]);
 
-  // ── Initialize: create first text segment if document is empty ─────────
+  // ── Segments belonging to the currently viewed journal ─────────────────
+  const activeJournalSegments = useMemo(
+    () => segments.filter((s) => getSegmentJournalId(s) === activeJournalId),
+    [segments, activeJournalId]
+  );
+
+  // ── Initialize: create first text segment if active non-archived journal is empty ─
   useEffect(() => {
-    if (hasLoadedFromDb && !loading && segments.length === 0) {
+    if (
+      hasLoadedFromDb &&
+      !loading &&
+      !isActiveJournalArchived &&
+      activeJournalSegments.length === 0
+    ) {
       const parentDate = toParentDate();
-      const seg = createSegment('text', '', 0, parentDate);
+      const seg = createSegment('text', '', 0, parentDate, {
+        journal_id: activeJournalId,
+      });
       insertSegment(seg);
       setTimeout(() => focusSegment(seg.id, 0), 100);
     }
-  }, [hasLoadedFromDb, loading, segments.length, insertSegment, focusSegment]);
+  }, [
+    hasLoadedFromDb,
+    loading,
+    isActiveJournalArchived,
+    activeJournalId,
+    activeJournalSegments.length,
+    insertSegment,
+    focusSegment,
+  ]);
 
   // ── Filter & Search segments ───────────────────────────────────────────
   const visibleSegments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return segments.filter((seg) => {
+    return activeJournalSegments.filter((seg) => {
       // Type filter
       if (activeFilter !== 'all' && seg.segment_type !== activeFilter) {
         return false;
@@ -306,7 +387,7 @@ export function JournalScreen(): ReactNode {
 
       return true;
     });
-  }, [segments, activeFilter, filterPerson, searchQuery, mediaBySegmentId, semanticMatchIds]);
+  }, [activeJournalSegments, activeFilter, filterPerson, searchQuery, mediaBySegmentId, semanticMatchIds]);
 
   const items: ListItem[] = useBuildItems(visibleSegments);
 
@@ -349,11 +430,20 @@ export function JournalScreen(): ReactNode {
   }, [pendingScrollSegmentId, items]);
 
   const handleContinueWriting = useCallback(() => {
+    if (isActiveJournalArchived) return;
     const parentDate = toParentDate();
-    const seg = createSegment('text', '', segments.length, parentDate);
+    const seg = createSegment('text', '', activeJournalSegments.length, parentDate, {
+      journal_id: activeJournalId,
+    });
     insertSegment(seg);
     setTimeout(() => focusSegment(seg.id, 0), 80);
-  }, [segments.length, insertSegment, focusSegment]);
+  }, [
+    isActiveJournalArchived,
+    activeJournalSegments.length,
+    activeJournalId,
+    insertSegment,
+    focusSegment,
+  ]);
 
   const activeSegmentText = useMemo(() => {
     if (!activeSegmentId) return null;
@@ -383,6 +473,24 @@ export function JournalScreen(): ReactNode {
         { paddingBottom: Platform.OS === 'ios' && keyboardHeight > 0 ? keyboardHeight : 0 },
       ]}
     >
+      {/* ── Archived read-only banner (Req 8) ─────────────────────── */}
+      {isActiveJournalArchived && activeJournal ? (
+        <View style={styles.archivedBanner}>
+          <View style={styles.archivedBannerLeft}>
+            <Feather name="archive" size={14} color={colors.textSecondary} />
+            <Text style={styles.archivedBannerText}>Archived</Text>
+          </View>
+          <Pressable
+            onPress={() => void unarchiveJournal(activeJournal.id)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Unarchive journal"
+          >
+            <Text style={styles.archivedBannerAction}>Unarchive</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {/* ── Pull-down Search & Life Diary Filter Bar ──────────────── */}
       {searchVisible || filterPerson ? (
         <View style={styles.searchBarWrap}>
@@ -509,7 +617,7 @@ export function JournalScreen(): ReactNode {
 
             if (!isTextSegment(seg)) return null;
 
-            const isActive = seg.id === activeSegmentId;
+            const isActive = !isActiveJournalArchived && seg.id === activeSegmentId;
             if (isActive) {
               return (
                 <ActiveSegmentInput
@@ -539,8 +647,14 @@ export function JournalScreen(): ReactNode {
 
             return (
               <Pressable
-                onPress={() => focusSegment(seg.id, (seg.text ?? '').length)}
-                onLongPress={() => focusSegment(seg.id, 0)}
+                onPress={() => {
+                  if (isActiveJournalArchived) return;
+                  focusSegment(seg.id, (seg.text ?? '').length);
+                }}
+                onLongPress={() => {
+                  if (isActiveJournalArchived) return;
+                  focusSegment(seg.id, 0);
+                }}
                 delayLongPress={200}
               >
                 <StaticSegmentText text={seg.text ?? ''} />
@@ -549,7 +663,7 @@ export function JournalScreen(): ReactNode {
           }}
           ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
           ListFooterComponent={
-            lastVisibleIsMedia ? (
+            lastVisibleIsMedia && !isActiveJournalArchived ? (
               <Pressable
                 onPress={handleContinueWriting}
                 style={styles.continueWritingBtn}
@@ -565,22 +679,44 @@ export function JournalScreen(): ReactNode {
         />
 
         {/* ── Empty state placeholder ────────────────────────────────── */}
-        {segments.length === 0 && (
+        {(activeJournalSegments.length === 0 ||
+          (activeJournalSegments.length === 1 &&
+            isTextSegment(activeJournalSegments[0]) &&
+            (activeJournalSegments[0].text ?? '').length === 0)) && (
           <View style={styles.emptyOverlay} pointerEvents="none">
-            <Text style={styles.emptyText}>Whatever is real.</Text>
+            <Text style={styles.emptyText}>
+              {isActiveJournalArchived ? 'No entries in this archived journal.' : 'Whatever is real.'}
+            </Text>
           </View>
         )}
       </View>
 
       {/* ── OpenRouter-gated Quiet Docked Bar (Voice · Photo · Video · Echoes) */}
-      <DiaryCaptureBar
-        activeEntryText={activeSegmentText}
-        onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
-        onMediaAdded={() => {
-          setTimeout(() => {
-            listRef.current?.scrollToEnd({ animated: true });
-          }, 180);
-        }}
+      {!isActiveJournalArchived ? (
+        <DiaryCaptureBar
+          activeEntryText={activeSegmentText}
+          onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
+          onMediaAdded={() => {
+            setTimeout(() => {
+              listRef.current?.scrollToEnd({ animated: true });
+            }, 180);
+          }}
+        />
+      ) : null}
+
+      {/* ── Journals Switcher Sheet (Option A) ────────────────────── */}
+      <JournalSwitcherSheet
+        visible={switcherOpen}
+        onClose={() => setSwitcherOpen(false)}
+        journals={journals}
+        segments={segments}
+        activeJournalId={activeJournalId}
+        onSelectJournal={handleSelectJournal}
+        onCreateJournal={createJournal}
+        onRenameJournal={renameJournal}
+        onArchiveJournal={archiveJournal}
+        onUnarchiveJournal={unarchiveJournal}
+        onDeleteJournal={deleteJournal}
       />
 
       {/* ── Memories & People Hub Sheet ───────────────────────────── */}
@@ -834,6 +970,52 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     fontSize: 17,
     color: colors.placeholder,
+  },
+  headerTitleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    maxWidth: 210,
+  },
+  headerTitleText: {
+    fontFamily: fontFamilies.serifSemibold,
+    fontSize: 22,
+    letterSpacing: 0.4,
+    color: colors.textPrimary,
+    flexShrink: 1,
+  },
+  headerChevron: {
+    marginTop: 2,
+    opacity: 0.85,
+  },
+  headerChevronSubtle: {
+    marginTop: 2,
+    opacity: 0.55,
+  },
+  archivedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: layout.screenPaddingX,
+    paddingVertical: 10,
+    backgroundColor: colors.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  archivedBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  archivedBannerText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  archivedBannerAction: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    color: colors.accent,
   },
   headerRight: {
     flexDirection: 'row',
