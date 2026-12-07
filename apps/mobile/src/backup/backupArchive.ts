@@ -105,6 +105,7 @@ export async function writeBackupArchiveFile(params: {
     stateEntry: stateEntryName,
     stateSha256,
     counts: {
+      journals: params.state.journals?.length ?? 1,
       journalSegments: params.state.journalSegments.length,
       highlights: params.state.highlights.length,
       annotations: params.state.annotations.length,

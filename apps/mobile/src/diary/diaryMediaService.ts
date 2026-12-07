@@ -12,8 +12,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import {
+  MAIN_JOURNAL_ID,
   OPENROUTER_DIRECT_VIDEO_MAX_BYTES,
   createSegment,
+  getSegmentJournalId,
   modelSupportsDirectVideoInput,
   toParentDate,
   type DiaryMediaItem,
@@ -343,6 +345,7 @@ export async function getDiaryStorageStats(): Promise<DiaryStorageStats> {
 
 async function persistSegmentRowImmediately(seg: {
   id: string;
+  journal_id?: string;
   created_at: number;
   updated_at: number;
   segment_type: string;
@@ -354,9 +357,10 @@ async function persistSegmentRowImmediately(seg: {
   if (!db) return;
   await db.runAsync(
     `INSERT INTO journal_segments
-       (id, created_at, updated_at, segment_type, text, position_index, parent_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+       (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
+       journal_id = excluded.journal_id,
        updated_at = excluded.updated_at,
        segment_type = excluded.segment_type,
        text = excluded.text,
@@ -364,6 +368,7 @@ async function persistSegmentRowImmediately(seg: {
        parent_date = excluded.parent_date;`,
     [
       seg.id,
+      seg.journal_id || MAIN_JOURNAL_ID,
       seg.created_at,
       seg.updated_at,
       seg.segment_type,
@@ -372,6 +377,14 @@ async function persistSegmentRowImmediately(seg: {
       seg.parent_date,
     ]
   );
+}
+
+/** Resolve the currently active writable journal (falls back to Main if archived). */
+function getActiveCaptureJournalId(): string {
+  const state = useJournalStore.getState();
+  const active = state.journals.find((j) => j.id === state.activeJournalId);
+  if (!active || active.archived_at != null) return MAIN_JOURNAL_ID;
+  return active.id;
 }
 
 export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
@@ -406,8 +419,13 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     const now = Date.now();
     const dateStr = parentDate ?? toParentDate(new Date(now));
     const journalState = useJournalStore.getState();
-    const nextPos = journalState.segments.length;
-    const seg = createSegment('voice', '', nextPos, dateStr);
+    const targetJournalId = getActiveCaptureJournalId();
+    const nextPos = journalState.segments.filter(
+      (s) => getSegmentJournalId(s) === targetJournalId
+    ).length;
+    const seg = createSegment('voice', '', nextPos, dateStr, {
+      journal_id: targetJournalId,
+    });
     journalState.insertSegment(seg);
     // Flush segment row immediately so diary_media FK constraint succeeds under PRAGMA foreign_keys = ON
     await persistSegmentRowImmediately(seg);
@@ -446,7 +464,13 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       const now = Date.now();
       const dateStr = parentDate ?? toParentDate(new Date(now));
       const journalState = useJournalStore.getState();
-      const seg = createSegment('photo', '', journalState.segments.length, dateStr);
+      const targetJournalId = getActiveCaptureJournalId();
+      const nextPos = journalState.segments.filter(
+        (s) => getSegmentJournalId(s) === targetJournalId
+      ).length;
+      const seg = createSegment('photo', '', nextPos, dateStr, {
+        journal_id: targetJournalId,
+      });
       journalState.insertSegment(seg);
       await persistSegmentRowImmediately(seg);
 
@@ -518,7 +542,13 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     const now = Date.now();
     const dateStr = parentDate ?? toParentDate(new Date(now));
     const journalState = useJournalStore.getState();
-    const seg = createSegment('video', '', journalState.segments.length, dateStr);
+    const targetJournalId = getActiveCaptureJournalId();
+    const nextPos = journalState.segments.filter(
+      (s) => getSegmentJournalId(s) === targetJournalId
+    ).length;
+    const seg = createSegment('video', '', nextPos, dateStr, {
+      journal_id: targetJournalId,
+    });
     journalState.insertSegment(seg);
     await persistSegmentRowImmediately(seg);
 

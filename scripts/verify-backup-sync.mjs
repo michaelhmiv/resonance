@@ -311,7 +311,141 @@ try {
   assert.equal(fullMerged.merged.portableSettings.reading_font_size, 'large');
   assert.equal(fullMerged.merged.portableSettings.cross_references, undefined);
 
-  // ── 4. Forward-compatibility version gate (Q19) ────────────────────────────
+  // ── 4. Multiple journals v1->v2 import, v2 round-trip & offline-delete conflict
+  assert.equal(types.BACKUP_FORMAT_VERSION, 2, 'BACKUP_FORMAT_VERSION must be 2');
+  assert.equal(types.SUPPORTED_BACKUP_FORMAT_VERSION, 2, 'SUPPORTED_BACKUP_FORMAT_VERSION must be 2');
+
+  // 4a. Legacy v1 backup (no `journals`, no `journal_id`) imports cleanly into v2
+  const v1Remote = {
+    ...emptyState('dev_v1'),
+    formatVersion: 1,
+    schemaVersion: 7,
+    journalSegments: [
+      {
+        id: 'seg_v1_legacy',
+        created_at: NOW - 100_000,
+        updated_at: NOW - 100_000,
+        segment_type: 'text',
+        text: 'Written on v1 app before multiple journals existed.',
+        position_index: 0,
+        parent_date: '2026-12-01',
+      },
+    ],
+  };
+  const v2LocalEmpty = {
+    ...emptyState('dev_v2'),
+    formatVersion: 2,
+    schemaVersion: 8,
+    journals: [
+      {
+        id: 'main',
+        name: 'Main Journal',
+        is_main: 1,
+        archived_at: null,
+        sort_order: 0,
+        created_at: 0,
+        updated_at: 0,
+      },
+    ],
+  };
+  const v1ToV2 = merge.mergeDurableState(
+    v2LocalEmpty,
+    v1Remote,
+    { applySettings: false, honorTombstones: false },
+    NOW
+  );
+  assert.equal(v1ToV2.merged.journals?.length, 1);
+  assert.equal(v1ToV2.merged.journals?.[0].id, 'main');
+  assert.equal(v1ToV2.merged.journalSegments[0].journal_id, 'main');
+
+  // 4b. v2 round-trip with multiple active + archived journals & per-journal position_index
+  const v2Local = {
+    ...emptyState('dev_a'),
+    formatVersion: 2,
+    schemaVersion: 8,
+    journals: [
+      { id: 'main', name: 'Main Journal', is_main: 1, archived_at: null, sort_order: 0, created_at: 0, updated_at: 0 },
+      { id: 'jrn_sermons', name: 'Sermons', is_main: 0, archived_at: null, sort_order: 1, created_at: NOW - 90_000, updated_at: NOW - 90_000 },
+      { id: 'jrn_archive', name: 'Lent 2026', is_main: 0, archived_at: NOW - 10_000, sort_order: 2, created_at: NOW - 80_000, updated_at: NOW - 10_000 },
+    ],
+    journalSegments: [
+      { id: 'm_div', journal_id: 'main', created_at: NOW - 60_000, updated_at: NOW - 60_000, segment_type: 'date_divider', text: null, position_index: 0, parent_date: '2026-12-05' },
+      { id: 'm_1', journal_id: 'main', created_at: NOW - 59_000, updated_at: NOW - 59_000, segment_type: 'text', text: 'Main entry', position_index: 1, parent_date: '2026-12-05' },
+      { id: 's_div', journal_id: 'jrn_sermons', created_at: NOW - 58_000, updated_at: NOW - 58_000, segment_type: 'date_divider', text: null, position_index: 0, parent_date: '2026-12-05' },
+      { id: 's_1', journal_id: 'jrn_sermons', created_at: NOW - 57_000, updated_at: NOW - 57_000, segment_type: 'text', text: 'Sermon notes', position_index: 1, parent_date: '2026-12-05' },
+    ],
+    // Device A deleted jrn_deleted and recorded a tombstone
+    tombstones: [
+      { entity_type: 'journal', entity_id: 'jrn_deleted', deleted_at: NOW - 5_000 },
+    ],
+  };
+
+  const v2Remote = {
+    ...emptyState('dev_b'),
+    formatVersion: 2,
+    schemaVersion: 8,
+    journals: [
+      { id: 'main', name: 'Main Journal', is_main: 1, archived_at: null, sort_order: 0, created_at: 0, updated_at: 0 },
+      { id: 'jrn_sermons', name: 'Sunday Sermons', is_main: 0, archived_at: null, sort_order: 1, created_at: NOW - 90_000, updated_at: NOW - 3_000 },
+      // Device B still has jrn_deleted offline and wrote a new entry inside it
+      { id: 'jrn_deleted', name: 'Temporary Notes', is_main: 0, archived_at: null, sort_order: 3, created_at: NOW - 70_000, updated_at: NOW - 70_000 },
+    ],
+    journalSegments: [
+      { id: 's_2', journal_id: 'jrn_sermons', created_at: NOW - 40_000, updated_at: NOW - 40_000, segment_type: 'text', text: 'Second sermon note', position_index: 0, parent_date: '2026-12-06' },
+      { id: 'orphan_offline', journal_id: 'jrn_deleted', created_at: NOW - 2_000, updated_at: NOW - 2_000, segment_type: 'text', text: 'Offline entry in deleted journal must survive in Main.', position_index: 0, parent_date: '2026-12-06' },
+    ],
+    tombstones: [],
+  };
+
+  const v2Synced = merge.mergeDurableState(
+    v2Local,
+    v2Remote,
+    { applySettings: false, honorTombstones: true, lastSyncedAt: NOW - 50_000 },
+    NOW
+  );
+
+  // jrn_deleted stays deleted; jrn_sermons LWW rename wins; jrn_archive preserved
+  const syncedJournalIds = v2Synced.merged.journals?.map((j) => j.id) ?? [];
+  assert.ok(syncedJournalIds.includes('main'));
+  assert.ok(syncedJournalIds.includes('jrn_sermons'));
+  assert.ok(syncedJournalIds.includes('jrn_archive'));
+  assert.ok(!syncedJournalIds.includes('jrn_deleted'), 'journal tombstone must win in two-way sync');
+  assert.equal(
+    v2Synced.merged.journals?.find((j) => j.id === 'jrn_sermons')?.name,
+    'Sunday Sermons',
+    'LWW journal rename must win'
+  );
+  assert.equal(
+    v2Synced.merged.journals?.find((j) => j.id === 'jrn_archive')?.archived_at,
+    NOW - 10_000,
+    'archived_at must round-trip'
+  );
+
+  // Offline entry in tombstoned journal reassigned to 'main' (Req 14)
+  const rescued = v2Synced.merged.journalSegments.find((s) => s.id === 'orphan_offline');
+  assert.ok(rescued, 'offline entry from deleted journal must never be lost');
+  assert.equal(rescued.journal_id, 'main', 'orphaned entry must be reassigned to main');
+
+  // Both main and jrn_sermons keep their own date_divider for 2026-12-05
+  assert.equal(
+    v2Synced.merged.journalSegments.filter((s) => s.segment_type === 'date_divider').length,
+    2,
+    'date_divider deduplication must be scoped per (journal_id, parent_date)'
+  );
+
+  // Per-journal contiguous position_index 0..n-1
+  for (const jid of ['main', 'jrn_sermons']) {
+    const jSegs = v2Synced.merged.journalSegments.filter((s) => s.journal_id === jid);
+    jSegs.forEach((s, idx) => {
+      assert.equal(s.position_index, idx, `per-journal position_index contiguous for ${jid} (${idx})`);
+    });
+  }
+
+  // ── 5. Forward-compatibility version gate (Q19) ────────────────────────────
+  assert.throws(
+    () => merge.assertSupportedBackupFormat(3),
+    /newer than this version of Resonance supports/
+  );
   assert.throws(
     () => merge.assertSupportedBackupFormat(types.SUPPORTED_BACKUP_FORMAT_VERSION + 1),
     /newer than this version of Resonance supports/
@@ -355,11 +489,11 @@ try {
 
   // ── 6. `.resbackup` ZIP archive round-trip ─────────────────────────────────
   const zipBytes = cryptoMod.createZipArchive([
-    { name: 'manifest.json', data: new TextEncoder().encode(JSON.stringify({ formatVersion: 1 })) },
+    { name: 'manifest.json', data: new TextEncoder().encode(JSON.stringify({ formatVersion: 2 })) },
     { name: 'state.json.enc', data: encrypted },
   ]);
   const openedZip = parsers.openZipArchive(zipBytes);
-  assert.equal(JSON.parse(openedZip.readText('manifest.json')).formatVersion, 1);
+  assert.equal(JSON.parse(openedZip.readText('manifest.json')).formatVersion, 2);
   const extractedState = openedZip.readEntry('state.json.enc');
   assert.deepEqual(extractedState, encrypted);
 

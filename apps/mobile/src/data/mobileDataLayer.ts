@@ -1,5 +1,6 @@
-import type {
-  DataLayer,
+import {
+  MAIN_JOURNAL_ID,
+  type DataLayer,
   SaveHighlightInput,
   UpdateHighlightPatch,
   Highlight,
@@ -25,6 +26,7 @@ import type {
 } from '@resonance/core';
 import { reconstructBookDocument, searchBlocksKeyword } from '@resonance/core';
 import { getDatabase } from '../db/database';
+import { useJournalStore } from '../journal/journalStore';
 import { getBooks, getChapters, getVerses, searchPassages } from '../db/queries/bibleQueries';
 import {
   getLibraryPackages,
@@ -321,9 +323,9 @@ export class MobileDataLayer implements DataLayer {
     if (!db) return [];
     try {
       return await db.getAllAsync<JournalSegment>(
-        `SELECT id, created_at, updated_at, segment_type, text, position_index, parent_date
+        `SELECT id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date
          FROM journal_segments
-         ORDER BY position_index ASC;`,
+         ORDER BY journal_id ASC, position_index ASC;`,
       );
     } catch {
       return [];
@@ -335,11 +337,19 @@ export class MobileDataLayer implements DataLayer {
     if (!db) return;
     try {
       await db.runAsync(
-        `INSERT OR REPLACE INTO journal_segments
-           (id, created_at, updated_at, segment_type, text, position_index, parent_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT INTO journal_segments
+           (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           journal_id = excluded.journal_id,
+           updated_at = excluded.updated_at,
+           segment_type = excluded.segment_type,
+           text = excluded.text,
+           position_index = excluded.position_index,
+           parent_date = excluded.parent_date;`,
         [
           segment.id,
+          segment.journal_id || MAIN_JOURNAL_ID,
           segment.created_at,
           segment.updated_at,
           segment.segment_type,
@@ -500,6 +510,7 @@ export class MobileDataLayer implements DataLayer {
     const id = `seg-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     await this.saveSegment({
       id,
+      journal_id: MAIN_JOURNAL_ID,
       created_at: now,
       updated_at: now,
       segment_type: 'text',
@@ -507,6 +518,10 @@ export class MobileDataLayer implements DataLayer {
       position_index: Math.floor(now / 1000),
       parent_date: date,
     });
+    const db = getDatabase();
+    if (db) {
+      void useJournalStore.getState().load(db).catch(() => {});
+    }
     void storeSegmentVector(id, text);
   }
 

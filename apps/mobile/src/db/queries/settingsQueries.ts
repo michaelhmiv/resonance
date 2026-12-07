@@ -11,7 +11,9 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
 import { getDatabase, DATABASE_NAME } from '../database';
-import { EMBEDDING_DIM } from '@resonance/core';
+import { recordTombstone } from './tombstoneQueries';
+import { EMBEDDING_DIM, MAIN_JOURNAL_ID } from '@resonance/core';
+import { useJournalStore } from '../../journal/journalStore';
 
 // ── Storage accounting ────────────────────────────────────────────────────
 
@@ -196,33 +198,75 @@ export interface JournalExport {
 }
 
 interface ExportSegRow {
+  journal_id: string | null;
   created_at: number;
   segment_type: string;
   text: string | null;
   parent_date: string | null;
 }
 
+interface ExportJournalRow {
+  id: string;
+  name: string;
+  is_main: number;
+  archived_at: number | null;
+}
+
 /**
  * Export the journal as a plain-text document written to the app's document
- * directory. The file is timestamped and returned so the user can find it.
+ * directory. When >1 journal exists, entries are grouped under journal headings;
+ * when only Main exists, the output format stays identical to before (Req 15).
  */
 export async function exportJournalToFile(): Promise<JournalExport> {
   const db = getDatabase();
   if (!db) return { path: null, segmentCount: 0 };
 
   try {
-    const rows = await db.getAllAsync<ExportSegRow>(
-      `SELECT created_at, segment_type, text, parent_date
-       FROM journal_segments
-       ORDER BY COALESCE(parent_date, ''), position_index;`
-    );
+    const [journals, rows] = await Promise.all([
+      db.getAllAsync<ExportJournalRow>(
+        `SELECT id, name, is_main, archived_at
+         FROM journals
+         ORDER BY is_main DESC, sort_order ASC, created_at ASC;`
+      ),
+      db.getAllAsync<ExportSegRow>(
+        `SELECT journal_id, created_at, segment_type, text, parent_date
+         FROM journal_segments
+         ORDER BY COALESCE(parent_date, ''), position_index;`
+      ),
+    ]);
 
     const lines: string[] = ['Resonance — Journal Export', ''];
-    for (const r of rows) {
-      if (r.segment_type === 'date_divider' && r.parent_date) {
-        lines.push('', `── ${r.parent_date} ──`, '');
-      } else if (r.segment_type === 'text' && r.text) {
-        lines.push(r.text, '');
+    const multiJournal = journals.length > 1;
+
+    if (!multiJournal) {
+      for (const r of rows) {
+        if (r.segment_type === 'date_divider' && r.parent_date) {
+          lines.push('', `── ${r.parent_date} ──`, '');
+        } else if (r.segment_type === 'text' && r.text) {
+          lines.push(r.text, '');
+        }
+      }
+    } else {
+      for (const j of journals) {
+        const jRows = rows.filter(
+          (r) => (r.journal_id || MAIN_JOURNAL_ID) === j.id
+        );
+        const label = j.is_main === 1 || j.id === MAIN_JOURNAL_ID
+          ? 'Main Journal'
+          : j.archived_at != null
+            ? `${j.name} (Archived)`
+            : j.name;
+        lines.push('', `══ ${label} ══`, '');
+        let lastDate: string | null = null;
+        for (const r of jRows) {
+          if (r.segment_type === 'text' && r.text) {
+            if (r.parent_date && r.parent_date !== lastDate) {
+              lines.push('', `── ${r.parent_date} ──`, '');
+              lastDate = r.parent_date;
+            }
+            lines.push(r.text, '');
+          }
+        }
       }
     }
 
@@ -242,14 +286,29 @@ export async function exportJournalToFile(): Promise<JournalExport> {
 
 // ── Destructive actions ───────────────────────────────────────────────────
 
-/** Delete every journal segment (and, via CASCADE, its vectors). */
+/**
+ * Delete every journal text segment (and, via CASCADE, its vectors) and remove
+ * user-created journals, resetting cleanly to Main Journal (Req 15).
+ */
 export async function clearAllJournalData(): Promise<number> {
   const db = getDatabase();
   if (!db) return 0;
   try {
+    const userJournals = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM journals WHERE is_main = 0 AND id != ?;`,
+      [MAIN_JOURNAL_ID]
+    );
     const result = await db.runAsync(
       `DELETE FROM journal_segments WHERE segment_type = 'text';`
     );
+    await db.runAsync(
+      `DELETE FROM journals WHERE is_main = 0 AND id != ?;`,
+      [MAIN_JOURNAL_ID]
+    );
+    for (const j of userJournals) {
+      await recordTombstone('journal', j.id, db);
+    }
+    await useJournalStore.getState().load(db).catch(() => {});
     return result.changes;
   } catch {
     return 0;

@@ -43,8 +43,8 @@ function loadRealMigrations() {
   while ((m = regex.exec(src)) !== null) {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
-  assert.ok(migrations.length >= 7, `Expected >= 7 migrations, found ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 7, 'Latest schema version must be 7');
+  assert.ok(migrations.length >= 8, `Expected >= 8 migrations, found ${migrations.length}`);
+  assert.equal(migrations[migrations.length - 1].version, 8, 'Latest schema version must be 8');
   return migrations;
 }
 
@@ -72,7 +72,7 @@ function applyMigrations(db, fromExclusive, toInclusive) {
   }
 }
 
-function openFreshDb(maxVersion = 7) {
+function openFreshDb(maxVersion = 8) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
   applyMigrations(db, 0, maxVersion);
@@ -91,8 +91,8 @@ console.log('\n=== OpenRouter BYOK & Multimodal Life Diary — Real E2E Test Sui
 
 // ── 1. Real SQLite Schema Migrations ────────────────────────────────────────
 
-await test('SQLite fresh migration v1 -> v7 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
-  const db = openFreshDb(7);
+await test('SQLite fresh migration v1 -> v8 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
+  const db = openFreshDb(8);
   const tables = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;`)
     .all()
@@ -103,6 +103,7 @@ await test('SQLite fresh migration v1 -> v7 with PRAGMA foreign_keys = ON & fore
     'passages',
     'personal_books',
     'passage_vectors',
+    'journals',
     'journal_segments',
     'journal_segment_vectors',
     'highlights',
@@ -117,12 +118,26 @@ await test('SQLite fresh migration v1 -> v7 with PRAGMA foreign_keys = ON & fore
   ]) {
     assert.ok(tables.includes(expected), `Missing table ${expected}`);
   }
+
+  // Verify v8 journals table seed and journal_segments.journal_id column
+  const mainJournal = db
+    .prepare(`SELECT id, name, is_main, archived_at FROM journals WHERE id = 'main';`)
+    .get();
+  assert.ok(mainJournal, 'Missing seeded main journal row in journals table');
+  assert.equal(mainJournal.is_main, 1, 'Seeded main journal must have is_main = 1');
+  assert.equal(mainJournal.archived_at, null, 'Seeded main journal must not be archived');
+
+  const segCols = db.prepare(`PRAGMA table_info(journal_segments);`).all();
+  const journalIdCol = segCols.find((c) => c.name === 'journal_id');
+  assert.ok(journalIdCol, 'Missing journal_id column on journal_segments');
+  assert.equal(journalIdCol.notnull, 1, 'journal_segments.journal_id must be NOT NULL');
+
   const fkErrors = db.prepare('PRAGMA foreign_key_check;').all();
   assert.deepEqual(fkErrors, [], `Foreign key violations found: ${JSON.stringify(fkErrors)}`);
   db.close();
 });
 
-await test('SQLite upgrade v4 -> v7 preserves existing passages, vectors, journal, highlights & FK targets', () => {
+await test('SQLite upgrade v4 -> v8 preserves existing passages, vectors, journal, highlights & FK targets', () => {
   const db = openFreshDb(4);
   const now = Date.now();
 
@@ -168,11 +183,16 @@ await test('SQLite upgrade v4 -> v7 preserves existing passages, vectors, journa
      VALUES ('hl_v4_1:highlight', 'hl_v4_1', 'highlight', 'voyage-4-nano', 512, 0.01, ?, 'Psalm 23:1', ?);`
   ).run(makeInt8Vec(512, 9), now);
 
-  // Now run Migrations v5 -> v7!
-  applyMigrations(db, 4, 7);
+  // Now run Migrations v5 -> v8!
+  applyMigrations(db, 4, 8);
 
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM passage_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segments').get().c, 1);
+  assert.equal(
+    db.prepare(`SELECT journal_id FROM journal_segments WHERE id = 'seg_v4_1'`).get().journal_id,
+    'main',
+    'Pre-existing v4 segment must default to main journal after v8 migration'
+  );
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segment_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM highlight_vectors').get().c, 1);
 
@@ -218,7 +238,7 @@ await test('SQLite upgrade v5 -> v6 (from PR #71 build) preserves rows and unloc
 // ── 2. Diary Media FK Persistence, ON CONFLICT Safety & Cascade ─────────────
 
 await test('Diary capture (voice/photo/video) + ON CONFLICT auto-save preserves media, people & vectors', () => {
-  const db = openFreshDb(7);
+  const db = openFreshDb(8);
   const now = Date.now();
 
   for (const [idx, kind] of ['voice', 'photo', 'video'].entries()) {
@@ -322,7 +342,7 @@ await test('Diary capture (voice/photo/video) + ON CONFLICT auto-save preserves 
 // ── 3. Multi-Model Vector Isolation & Production SQL Queries ────────────────
 
 await test('Multi-model vectors coexist non-destructively across passage/journal/highlight tables', () => {
-  const db = openFreshDb(7);
+  const db = openFreshDb(8);
   const now = Date.now();
 
   // Bible passage + Church passage + Personal passage
@@ -524,7 +544,7 @@ await test('Multi-model vectors coexist non-destructively across passage/journal
 });
 
 await test('Dual-space Gemini Embedding 2 (1024d) + Voyage-4-Nano (512d) offline redundancy & multimodal photo re-embed SQL', () => {
-  const db = openFreshDb(7);
+  const db = openFreshDb(8);
   const now = Date.now();
 
   db.prepare(`INSERT INTO books (id, title, author, type, source) VALUES ('augustine_conf', 'Confessions', 'Augustine', 'voice', 'classic');`).run();
