@@ -24,6 +24,7 @@ import { PatternsScreen } from '../screens/PatternsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { OfflineEngineSheet } from '../components/OfflineEngineSheet';
 import { BackgroundActivityBar } from '../components/BackgroundActivityBar';
+import { useBackupStore } from '../backup/backupStore';
 
 export type TabParamList = {
   Journal: { filterPersonId?: string; focusSegmentId?: string } | undefined;
@@ -111,9 +112,26 @@ function SettingsButton() {
  * screens statically, we use a shared component that reads the global nav.
  */
 function SettingsGear({ onPress }: { onPress: () => void }) {
+  const showBackupDot = useBackupStore((s) => s.shouldShowErrorBadge());
   return (
     <Pressable onPress={onPress} hitSlop={12} style={{ marginRight: 16 }}>
-      <Feather name="settings" size={20} color={colors.textSecondary} />
+      <View>
+        <Feather name="settings" size={20} color={colors.textSecondary} />
+        {showBackupDot ? (
+          <View
+            accessibilityLabel="Backup attention needed"
+            style={{
+              position: 'absolute',
+              top: -2,
+              right: -2,
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: '#a85c5c',
+            }}
+          />
+        ) : null}
+      </View>
     </Pressable>
   );
 }

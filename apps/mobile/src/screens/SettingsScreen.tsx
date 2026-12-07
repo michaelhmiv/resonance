@@ -37,6 +37,7 @@ import { PersonalLibraryImportModal } from '../components/PersonalLibraryImportM
 import { LibraryCatalogModal } from '../components/LibraryCatalogModal';
 import { EmbeddingProgressCard } from '../components/EmbeddingProgressCard';
 import { OpenRouterSettingsSection } from '../components/OpenRouterSettingsSection';
+import { BackupSettingsSection } from '../components/BackupSettingsSection';
 import { ResonanceEngineOverviewCard } from '../components/ResonanceEngineOverviewCard';
 import {
   getActiveEmbeddingModelId,
@@ -103,6 +104,7 @@ export function SettingsScreen(): ReactNode {
       <OfflineEngineSection />
       <PersonalLibrarySection />
       <ReadingPreferencesSection />
+      <BackupSettingsSection />
       <PrivacyDataSection />
       <StorageSection />
       <AccessibilitySection />
@@ -652,7 +654,7 @@ function PrivacyDataSection(): ReactNode {
       title="Privacy & Data"
       description="What you write never leaves this device. Export, erase, or lock your data."
     >
-      <ActionRow label="Export journal to a file" onPress={handleExport} />
+      <ActionRow label="Export readable journal (.txt)" onPress={handleExport} />
       <RowDivider />
       <ActionRow
         label="Clear all journal data"
