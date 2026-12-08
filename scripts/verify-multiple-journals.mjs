@@ -16,6 +16,10 @@
  *      user journals by most-recently-written.
  *   5. SQLite Migration v8 creates `journals`, seeds `'main'`, and adds
  *      `journal_id TEXT NOT NULL DEFAULT 'main'` on `journal_segments`.
+ *   6. JournalScreen tap-to-type wiring: the FlashList declares `getItemType`
+ *      (active TextInput never recycles into a static row), the active input
+ *      retries focus until `onFocus` confirms it, and the empty area below the
+ *      last segment is a tap target that starts writing.
  */
 
 import assert from 'node:assert/strict';
@@ -241,6 +245,36 @@ try {
   assert.ok(mig8, 'Migration v8 must exist');
   assert.ok(mig8.sql.includes('CREATE TABLE IF NOT EXISTS journals'), 'Migration v8 creates journals table');
   assert.ok(mig8.sql.includes("ADD COLUMN journal_id TEXT NOT NULL DEFAULT 'main'"), 'Migration v8 adds journal_id column');
+
+  // ── 6. JournalScreen tap-to-type wiring (FlashList types + focus retry) ────
+  const journalScreenSrc = fs.readFileSync(
+    'apps/mobile/src/screens/JournalScreen.tsx',
+    'utf8'
+  );
+  assert.ok(
+    journalScreenSrc.includes('getItemType'),
+    'JournalScreen FlashList must declare getItemType so recycled cells stay homogeneous'
+  );
+  assert.ok(
+    journalScreenSrc.includes("'date_divider'") &&
+      journalScreenSrc.includes("'verse_day'") &&
+      journalScreenSrc.includes("return 'media'") &&
+      journalScreenSrc.includes("'text_active'") &&
+      journalScreenSrc.includes("'text_static'"),
+    'getItemType must distinguish date_divider, verse_day, media, static text and the active text segment'
+  );
+  assert.ok(
+    journalScreenSrc.includes('requestAnimationFrame(tryFocus)'),
+    'ActiveSegmentInput must retry focus on an animation frame (a single mount-only focus() is dropped when the recycled Android view is not ready)'
+  );
+  assert.ok(
+    journalScreenSrc.includes('hasFocusedRef'),
+    'ActiveSegmentInput focus retries must stop once onFocus confirms the input took focus'
+  );
+  assert.ok(
+    journalScreenSrc.includes('handleEmptyAreaPress'),
+    'JournalScreen must wire the empty-area tap target below the last segment (handleEmptyAreaPress)'
+  );
 
   console.log('✓ All Resonance Multiple Journals contract checks passed (§8.1).');
 } finally {
