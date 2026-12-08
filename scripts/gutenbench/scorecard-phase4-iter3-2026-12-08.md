@@ -160,7 +160,7 @@ All artifacts are on this VM under
 `~/workspace/resonance-weights/iter3-clean/`, sha256-verified
 against session-side files:
 
-- `student_int4/` — the packed INT4 artifact, 184,814,525 B total
+- `student_int4/` — the packed INT4 artifact, 184,814,526 B total
   (weights_int4.safetensors 76,965,832 B, sha256 cabc61f3…;
   weights_embed_int4.safetensors 75,497,776 B, sha256 5eab6923…;
   weights_rest.safetensors 176,936 B, sha256 910f538b…;

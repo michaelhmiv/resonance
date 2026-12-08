@@ -401,6 +401,6 @@
    "colab_balance_before": 347.67,
    "colab_balance_after": 321.95
   },
-  "artifacts_preserved_locally": "~/workspace/resonance-weights/iter3-clean/ (student_int4/ packed INT4 artifact 184,814,525 B total; student_int4_pt/ dequantized scoring checkpoint; student_fp/ selected FP checkpoint, model sha256 9772eea87f571252dd4247656c953acc43c36fd86be0892d91a7d75cf8b70971; segment checkpoints ckpt_seg_s{60..720}; qstate/ GPTQ resumable state, 437 files; scores/ rankings + raw scorecard) \u2014 all sha256-verified against session-side hashes before the scoring session ends"
+  "artifacts_preserved_locally": "~/workspace/resonance-weights/iter3-clean/ (student_int4/ packed INT4 artifact 184,814,526 B total; student_int4_pt/ dequantized scoring checkpoint; student_fp/ selected FP checkpoint, model sha256 9772eea87f571252dd4247656c953acc43c36fd86be0892d91a7d75cf8b70971; segment checkpoints ckpt_seg_s{60..720}; qstate/ GPTQ resumable state, 437 files; scores/ rankings + raw scorecard) \u2014 all sha256-verified against session-side hashes before the scoring session ends"
  }
 }
