@@ -1,0 +1,25 @@
+{
+ "train_rows": 39422,
+ "train_by_source": {
+  "tsk": 8700,
+  "natq": 9482,
+  "synreplay": 7700,
+  "nave": 10474,
+  "spurgeon": 607,
+  "synthetic": 2459
+ },
+ "train_graded": 13994,
+ "dev_rows": 1500,
+ "dev_by_source": {
+  "spurgeon": 100,
+  "nave": 300,
+  "tsk": 300,
+  "synthetic": 100,
+  "natq": 400,
+  "synreplay": 300
+ },
+ "passages_total": 42077,
+ "seed_passages_referenced": 13830,
+ "dev_seed": 777,
+ "replay_component": "synthetic (gen_synq + prep_synq), 8,000-row cap, zero MS MARCO lineage"
+}
