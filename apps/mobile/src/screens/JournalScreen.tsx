@@ -684,6 +684,26 @@ export function JournalScreen(): ReactNode {
     focusSegment,
   ]);
 
+  // Tapping the empty page area below the last entry starts writing there:
+  // focus the journal's last text segment at its end, or fall back to
+  // continue-writing (creates a fresh segment) when the last entry isn't text.
+  const handleEmptyAreaPress = useCallback(() => {
+    if (selectionMode || isCrossJournalSearch || isActiveJournalArchived) return;
+    const last = activeJournalSegments[activeJournalSegments.length - 1];
+    if (last && isTextSegment(last)) {
+      focusSegment(last.id, (last.text ?? '').length);
+    } else {
+      handleContinueWriting();
+    }
+  }, [
+    selectionMode,
+    isCrossJournalSearch,
+    isActiveJournalArchived,
+    activeJournalSegments,
+    focusSegment,
+    handleContinueWriting,
+  ]);
+
   const activeSegmentText = useMemo(() => {
     if (!activeSegmentId) return null;
     const found = segments.find((s) => s.id === activeSegmentId);
@@ -898,6 +918,21 @@ export function JournalScreen(): ReactNode {
             if (item.kind === 'verse_day') return `vod-${item.parentDate}`;
             return `dd-${item.parentDate}-${index}`;
           }}
+          getItemType={(item) => {
+            // Keep recycled cells homogeneous: the active TextInput must never
+            // be recycled into (or out of) a static/card row — on Android that
+            // recycling race drops the focus() call and the tap goes nowhere.
+            if (item.kind === 'date_divider') return 'date_divider';
+            if (item.kind === 'verse_day') return 'verse_day';
+            const seg = item.segment;
+            if (isMediaSegment(seg)) return 'media';
+            const isActiveSeg =
+              !selectionMode &&
+              !isCrossJournalSearch &&
+              !isActiveJournalArchived &&
+              seg.id === activeSegmentId;
+            return isActiveSeg ? 'text_active' : 'text_static';
+          }}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => {
             if (item.kind === 'date_divider') {
@@ -1035,18 +1070,16 @@ export function JournalScreen(): ReactNode {
           }}
           ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
           ListFooterComponent={
-            lastVisibleIsMedia && !isActiveJournalArchived ? (
-              <Pressable
-                onPress={handleContinueWriting}
-                style={styles.continueWritingBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Continue writing below memory"
-              >
+            <Pressable
+              onPress={handleEmptyAreaPress}
+              style={styles.footerTapArea}
+              accessibilityRole="button"
+              accessibilityLabel="Tap to write below the last entry"
+            >
+              {lastVisibleIsMedia && !isActiveJournalArchived ? (
                 <Text style={styles.continueWritingText}>Continue writing…</Text>
-              </Pressable>
-            ) : (
-              <View style={{ height: spacing.xl }} />
-            )
+              ) : null}
+            </Pressable>
           }
         />
 
@@ -1280,10 +1313,25 @@ function ActiveSegmentInput({
   onFocus,
 }: ActiveSegmentInputProps): ReactNode {
   const inputRef = useRef<TextInput>(null);
+  const hasFocusedRef = useRef(false);
   const readingStyle = useReadingTextStyle();
 
+  // Focus must be reliable on Android: a freshly mounted (or FlashList-recycled)
+  // TextInput silently drops a focus() call that lands before its native view
+  // is ready. Retry on mount (immediate + animation frame + short timeout) and
+  // on layout, stopping as soon as onFocus confirms the input took focus.
   useEffect(() => {
-    inputRef.current?.focus();
+    hasFocusedRef.current = false;
+    const tryFocus = () => {
+      if (!hasFocusedRef.current) inputRef.current?.focus();
+    };
+    tryFocus();
+    const raf = requestAnimationFrame(tryFocus);
+    const timer = setTimeout(tryFocus, 150);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
   }, []);
 
   return (
@@ -1296,7 +1344,13 @@ function ActiveSegmentInput({
       value={segment.text ?? ''}
       onChangeText={onChangeText}
       onKeyPress={onKeyPress as never}
-      onFocus={onFocus}
+      onFocus={() => {
+        hasFocusedRef.current = true;
+        onFocus();
+      }}
+      onLayout={() => {
+        if (!hasFocusedRef.current) inputRef.current?.focus();
+      }}
       multiline
       placeholder="…"
       placeholderTextColor={colors.placeholder}
@@ -1374,11 +1428,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   listContent: {
+    flexGrow: 1,
     paddingHorizontal: layout.screenPaddingX,
     paddingTop: spacing.lg,
     paddingBottom: 78,
   },
-  continueWritingBtn: {
+  footerTapArea: {
+    flex: 1,
+    minHeight: spacing.xl,
     paddingVertical: spacing.md,
     paddingHorizontal: 2,
     marginTop: spacing.xs,

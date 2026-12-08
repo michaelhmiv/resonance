@@ -1,3 +1,5 @@
+Resonance Android Preview — Journal tap-to-type fix:
+• Fixed Journal typing on Android: tapping an entry — or the empty space below your writing — now reliably brings up the keyboard so you can start writing right away.
 Resonance Android Preview — Settings toggle fix:
 • Settings switches now show their state correctly: the knob slides to the right when a setting is on (accent track) and rests on the left when it's off.
 Resonance Android Preview — Multiple Journals:
