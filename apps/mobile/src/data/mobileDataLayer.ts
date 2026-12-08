@@ -21,7 +21,6 @@ import {
   PatternDayDetail,
   BookBridgeResult,
   PatternFeedbackInput,
-  ReflectionPrompt,
   EmbeddingModelId,
 } from '@resonance/core';
 import { reconstructBookDocument, searchBlocksKeyword } from '@resonance/core';
@@ -77,7 +76,6 @@ import {
   recordOfflinePatternFeedback,
 } from '../embedding/offlinePatternsStore';
 import {
-  generateReflectionPrompt,
   generateClusterLabel,
   generateShiftNarrative,
 } from '../embedding/reflectionService';
@@ -564,10 +562,6 @@ export class MobileDataLayer implements DataLayer {
 
   async recordPatternFeedback(input: PatternFeedbackInput): Promise<{ ok: boolean }> {
     return recordOfflinePatternFeedback(input);
-  }
-
-  async generateReflectionPrompt(excerpts: string[]): Promise<ReflectionPrompt | null> {
-    return generateReflectionPrompt(excerpts) as Promise<ReflectionPrompt | null>;
   }
 
   async generateClusterLabel(excerpts: string[]): Promise<string | null> {

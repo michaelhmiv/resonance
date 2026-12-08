@@ -1475,28 +1475,6 @@ function buildRecentlyText(
   return `${windowPhrase}, your activity includes ${pieces.join(', ')}.`;
 }
 
-function buildQuietQuestion(
-  findingYou: FindingYouSignal[],
-  returned: ReturnedSignal[],
-  themes: PatternTheme[],
-  raw: ConcordanceRawInput,
-): string {
-  if (findingYou.length > 0) {
-    const top = findingYou[0];
-    return `${top.ref} surfaced near ${top.count} of your recent ${top.count === 1 ? 'traces' : 'traces'}. What part of that feels closest to what you are carrying?`;
-  }
-  if (returned.length > 0) {
-    return `You returned to ${returned[0].label}. What part of that has stayed with you?`;
-  }
-  if (themes.length > 0) {
-    return `Several traces touched ${themes[0].label}. What do you want to notice about that?`;
-  }
-  if (raw.journal.length > 0) {
-    return 'Looking back at these entries, what seems worth remembering?';
-  }
-  return 'What are you noticing these days?';
-}
-
 // ── Unified Connections & Item Index ─────────────────────────────────────────
 
 function nodeIdsFromEvidence(evidence: PatternEvidence[]): string[] {
@@ -1625,7 +1603,6 @@ export function buildConcordanceSummary(input: {
     returnedTo: returned,
     trails,
     bookshelf,
-    quietQuestion: buildQuietQuestion(findingYou, returned, themes, timeframeRaw),
     health: {
       journalEntryCount: timeframeRaw.journal.length,
       readingEventCount: timeframeRaw.reading.length,

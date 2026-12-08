@@ -1,13 +1,12 @@
 /**
- * POST /api/reflect — LLM-powered reflection prompts, cluster labels,
- * and "what shifted" narratives via OpenRouter.
+ * POST /api/reflect — LLM-powered cluster labels and "what shifted"
+ * narratives via OpenRouter.
  *
- * Strict system prompt: never writes prayers, never interprets Scripture,
- * never offers advice. Only generates gentle reflection questions.
+ * Strict rules: never writes prayers, never interprets Scripture,
+ * never offers advice.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { REFLECTION_SYSTEM_PROMPT } from '@resonance/core';
 import { rateLimit } from '../../../lib/ratelimit';
 
 const DEFAULT_MODEL = process.env.RESONANCE_LLM_MODEL || 'deepseek/deepseek-v4-pro';
@@ -22,7 +21,7 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const { action, excerpts, period1Excerpts, period2Excerpts } = body as {
-      action: 'reflection_prompt' | 'cluster_label' | 'shift_narrative';
+      action: 'cluster_label' | 'shift_narrative';
       excerpts?: string[];
       period1Excerpts?: string[];
       period2Excerpts?: string[];
@@ -37,14 +36,7 @@ export async function POST(req: NextRequest) {
     let systemContent = 'You are a concise assistant. Follow instructions exactly.';
     let maxTokens = 60;
 
-    if (action === 'reflection_prompt') {
-      const texts = (excerpts ?? []).filter((e) => e.trim().length >= 12).slice(0, 5).map((e) => e.slice(0, 200));
-      if (texts.length === 0) {
-        return NextResponse.json({ error: 'No sufficiently long excerpts provided' }, { status: 400 });
-      }
-      systemContent = REFLECTION_SYSTEM_PROMPT;
-      userPrompt = `Journal excerpts:\n${texts.join('\n---\n')}\n\nReflection question:`;
-    } else if (action === 'cluster_label') {
+    if (action === 'cluster_label') {
       const texts = (excerpts ?? []).filter((e) => e.trim().length >= 5).slice(0, 3).map((e) => e.slice(0, 150));
       if (texts.length === 0) {
         return NextResponse.json({ error: 'No excerpts provided' }, { status: 400 });
@@ -123,9 +115,5 @@ function fallbackReflectionText(
     const later = (period2Excerpts ?? []).filter(Boolean).length;
     return `Earlier entries and later entries are both present (${earlier} earlier, ${later} later). What do you notice changing between them?`;
   }
-  const text = (excerpts ?? []).join(' ').toLowerCase();
-  if (/tired|exhausted|weary|rest/.test(text)) return 'Where do you notice the need for rest most clearly?';
-  if (/worry|worried|anxious|tomorrow/.test(text)) return 'What does tomorrow seem to be carrying for you today?';
-  if (/alone|lonely|forsaken/.test(text)) return 'Where does loneliness feel most present right now?';
-  return 'What are you noticing beneath the surface today?';
+  return 'Recurring reflections';
 }

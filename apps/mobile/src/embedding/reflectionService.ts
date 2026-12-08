@@ -1,9 +1,8 @@
 /**
- * Reflection prompt service — optional LLM-generated prompts from the
- * user's journal patterns using Qwen 2.5 1.5B via llama.rn.
+ * LLM enhancement service — on-device Qwen 2.5 1.5B via llama.rn.
  *
- * This is entirely opt-in (separate from the embedding model). The LLM
- * generates gentle reflection questions from journal clusters — never
+ * This is entirely opt-in (separate from the embedding model). It powers
+ * cluster labels and "what shifted" narratives for Patterns — never
  * writes prayers, interprets Scripture, or offers advice.
  *
  * (design spec §7.3 — LLM enhancement layer: opt-in, separate from
@@ -11,11 +10,6 @@
  */
 
 import { Platform } from 'react-native';
-
-export interface ReflectionPrompt {
-  prompt: string;
-  generatedAt: number;
-}
 
 // ── LLM session (llama.rn) ──────────────────────────────────────────────────
 
@@ -77,63 +71,6 @@ export async function initLlm(modelId: LlmModelId): Promise<boolean> {
 
 export function isLlmReady(): boolean {
   return llmLoaded;
-}
-
-// ── Reflection prompt generation ─────────────────────────────────────────────
-
-/**
- * System prompt template for the LLM. Strictly forbids:
- * - Writing prayers
- * - Interpreting Scripture
- * - Offering advice
- * - Generating devotional content
- *
- * Only generates a gentle reflection question.
- */
-const SYSTEM_PROMPT = `You are a reflective journal companion. Given excerpts from a personal journal, generate ONE gentle, open-ended reflection question. Rules:
-- Never write prayers
-- Never interpret Scripture or offer spiritual guidance
-- Never give advice
-- Never generate devotional content
-- Ask about patterns, feelings, or what the writer notices
-- Keep it under 25 words
-- Write in a warm, simple, non-religious tone
-Output only the question, nothing else.`;
-
-/**
- * Generate a single reflection prompt from journal excerpts. Returns null
- * if the LLM isn't loaded. Used for daily/weekly pre-computed prompts.
- */
-export async function generateReflectionPrompt(
-  journalExcerpts: string[]
-): Promise<ReflectionPrompt | null> {
-  if (!llmLoaded || !llmSession || journalExcerpts.length === 0) return null;
-
-  try {
-    const excerpts = journalExcerpts
-      .slice(0, 5)
-      .map((e) => e.slice(0, 200))
-      .join('\n---\n');
-
-    const prompt = `${SYSTEM_PROMPT}\n\nJournal excerpts:\n${excerpts}\n\nReflection question:`;
-
-    const completion = await (llmSession as {
-      completion: (args: { prompt: string; max_tokens: number }) => Promise<{ text: string }>;
-    }).completion({
-      prompt,
-      max_tokens: 60,
-    });
-
-    const text = completion.text.trim();
-    if (text.length === 0) return null;
-
-    return {
-      prompt: text,
-      generatedAt: Date.now(),
-    };
-  } catch {
-    return null;
-  }
 }
 
 // ── Cluster labeling ────────────────────────────────────────────────────────

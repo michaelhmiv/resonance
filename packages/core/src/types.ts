@@ -558,7 +558,6 @@ export interface PatternsSummary {
   returnedTo: ReturnedSignal[];
   trails: PatternTrail[];
   bookshelf?: BookshelfSummary;
-  quietQuestion: string;
   health: {
     journalEntryCount: number;
     readingEventCount: number;
@@ -623,7 +622,7 @@ export interface PatternDayDetail {
 
 export interface PatternFeedbackInput {
   action: 'opened' | 'saved' | 'dismissed' | 'not_useful' | 'show_less';
-  surface: 'echo' | 'theme' | 'trail' | 'returned_to' | 'quiet_question';
+  surface: 'echo' | 'theme' | 'trail' | 'returned_to';
   itemId: string;
   edgeId?: string;
   sourceNodeId?: string;
@@ -766,11 +765,6 @@ export interface LlmModelInfo {
   sizeMb: number;
   license: string;
   tier: EmbeddingModelTier;
-}
-
-export interface ReflectionPrompt {
-  prompt: string;
-  generatedAt: number;
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────
