@@ -1,3 +1,5 @@
+Resonance Android Preview — Settings toggle fix:
+• Settings switches now show their state correctly: the knob slides to the right when a setting is on (accent track) and rests on the left when it's off.
 Resonance Android Preview — Multiple Journals:
 • Side Journals (Calm, One-Level Organization): tap the Journal header title to open the Journals sheet — your existing writing stays in Main Journal, and you can create, rename, archive, or delete side journals without nested folders or clutter. Deleting a journal never destroys writing (all entries move safely back to Main Journal under their original dates).
 • Move Entries & Bulk Selection: long-press any text entry or media card to select one or many entries and move them to another journal in chronological order, with a 4-second Undo toast.
