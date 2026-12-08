@@ -14,7 +14,6 @@ import {
   StyleSheet,
   Text,
   View,
-  type TextStyle,
 } from 'react-native';
 
 import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
@@ -60,7 +59,7 @@ export function ToggleRow({
         <Text style={styles.rowLabelText}>{label}</Text>
         {hint ? <Text style={styles.rowHint}>{hint}</Text> : null}
       </View>
-      <Switch knob={styles.switchKnob} value={value} onValueChange={onToggle} />
+      <Switch value={value} onValueChange={onToggle} />
     </View>
   );
 }
@@ -223,10 +222,9 @@ export function QuietNote({ children }: { children: ReactNode }): ReactNode {
 interface SwitchProps {
   value: boolean;
   onValueChange: (next: boolean) => void;
-  knob?: TextStyle;
 }
 
-function Switch({ value, onValueChange, knob }: SwitchProps): ReactNode {
+function Switch({ value, onValueChange }: SwitchProps): ReactNode {
   return (
     <Pressable
       onPress={() => onValueChange(!value)}
@@ -235,7 +233,7 @@ function Switch({ value, onValueChange, knob }: SwitchProps): ReactNode {
       hitSlop={8}
       style={[styles.switchTrack, value && styles.switchTrackActive]}
     >
-      <View style={[styles.switchKnob, value && styles.switchKnobActive, knob]} />
+      <View style={[styles.switchKnob, value && styles.switchKnobActive]} />
     </Pressable>
   );
 }
