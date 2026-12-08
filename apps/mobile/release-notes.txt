@@ -1,3 +1,5 @@
+Resonance Android Preview — Sharper boot logo:
+• The logo on the boot/splash screen now comes from the full-resolution app artwork, so it renders crisp instead of blurry on high-density displays.
 Resonance Android Preview — Journal tap-to-type fix:
 • Fixed Journal typing on Android: tapping an entry — or the empty space below your writing — now reliably brings up the keyboard so you can start writing right away.
 Resonance Android Preview — Settings toggle fix:
