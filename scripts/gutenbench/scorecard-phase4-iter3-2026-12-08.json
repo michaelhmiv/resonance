@@ -1,0 +1,406 @@
+{
+ "student3-fp-512d-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.6071,
+   "recall@10": 0.7009,
+   "hit@10": 0.8484
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.7065,
+   "recall@10": 0.8232,
+   "hit@10": 0.8907
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.4401,
+   "recall@10": 0.593,
+   "hit@10": 0.6757
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.4032,
+   "recall@10": 0.3392,
+   "hit@10": 0.8738
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2969,
+   "recall@10": 0.1631,
+   "hit@10": 0.8835
+  }
+ },
+ "student3-fp-256d-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.5759,
+   "recall@10": 0.6746,
+   "hit@10": 0.8203
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.6771,
+   "recall@10": 0.7993,
+   "hit@10": 0.8651
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.3993,
+   "recall@10": 0.5487,
+   "hit@10": 0.6241
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.3714,
+   "recall@10": 0.3245,
+   "hit@10": 0.8598
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2786,
+   "recall@10": 0.1484,
+   "hit@10": 0.8835
+  }
+ },
+ "student3-int4-512d-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.598,
+   "recall@10": 0.6948,
+   "hit@10": 0.8424
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.6995,
+   "recall@10": 0.8205,
+   "hit@10": 0.888
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.4257,
+   "recall@10": 0.5775,
+   "hit@10": 0.6585
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.3847,
+   "recall@10": 0.3244,
+   "hit@10": 0.8645
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2969,
+   "recall@10": 0.1639,
+   "hit@10": 0.8835
+  }
+ },
+ "student3-int4-384d-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.5895,
+   "recall@10": 0.6853,
+   "hit@10": 0.829
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.6914,
+   "recall@10": 0.8113,
+   "hit@10": 0.8762
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.4135,
+   "recall@10": 0.5624,
+   "hit@10": 0.6388
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.3795,
+   "recall@10": 0.3221,
+   "hit@10": 0.8645
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2905,
+   "recall@10": 0.1572,
+   "hit@10": 0.8447
+  }
+ },
+ "student3-int4-256d-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.5708,
+   "recall@10": 0.6746,
+   "hit@10": 0.8184
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.6761,
+   "recall@10": 0.8039,
+   "hit@10": 0.8686
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.3842,
+   "recall@10": 0.5407,
+   "hit@10": 0.6143
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.3568,
+   "recall@10": 0.3089,
+   "hit@10": 0.8505
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2741,
+   "recall@10": 0.1483,
+   "hit@10": 0.8544
+  }
+ },
+ "student3-int4-512d-minilm-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.6399,
+   "recall@10": 0.7267,
+   "hit@10": 0.871
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.7538,
+   "recall@10": 0.8547,
+   "hit@10": 0.9212
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.4394,
+   "recall@10": 0.6114,
+   "hit@10": 0.6855
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.4215,
+   "recall@10": 0.3553,
+   "hit@10": 0.8832
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2857,
+   "recall@10": 0.1579,
+   "hit@10": 0.8738
+  }
+ },
+ "student3-int4-384d-minilm-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.6386,
+   "recall@10": 0.7275,
+   "hit@10": 0.8733
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.7536,
+   "recall@10": 0.8565,
+   "hit@10": 0.9232
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.4384,
+   "recall@10": 0.6124,
+   "hit@10": 0.6904
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.4175,
+   "recall@10": 0.3512,
+   "hit@10": 0.8925
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2745,
+   "recall@10": 0.1525,
+   "hit@10": 0.8544
+  }
+ },
+ "student3-int4-256d-minilm-final": {
+  "overall": {
+   "topics": 2170,
+   "ndcg_topics": 2170,
+   "ndcg@10": 0.6342,
+   "recall@10": 0.7193,
+   "hit@10": 0.8645
+  },
+  "L1": {
+   "topics": 1446,
+   "ndcg_topics": 1446,
+   "ndcg@10": 0.7485,
+   "recall@10": 0.8479,
+   "hit@10": 0.9156
+  },
+  "L2": {
+   "topics": 407,
+   "ndcg_topics": 407,
+   "ndcg@10": 0.4353,
+   "recall@10": 0.6014,
+   "hit@10": 0.6781
+  },
+  "L3": {
+   "topics": 214,
+   "ndcg_topics": 214,
+   "ndcg@10": 0.4163,
+   "recall@10": 0.3501,
+   "hit@10": 0.8785
+  },
+  "L4": {
+   "topics": 103,
+   "ndcg_topics": 103,
+   "ndcg@10": 0.2679,
+   "recall@10": 0.1473,
+   "hit@10": 0.8544
+  }
+ },
+ "iter3-meta": {
+  "benchmark": "GutenBench rev 332bace214a48e58578c2acbfa9b756f2cd96e80",
+  "acceptance_bar": "beat shipped-voyage-int8 0.6325 nDCG@10 at <=250 MB total engine",
+  "acceptance_framing_note": "Size bar relaxed by Michael's ruling of 2026-12-07 (~14:09 ET): the 250 MB bar is a goal, not a hard gate \u2014 a config modestly over 250 MB (e.g. INT4 + MiniLM @512d at ~261.6 MB) counts as an acceptable ship candidate if it beats 0.6325; the 384d arm at 248.2 MB remains the preferred landing if it clears quality. This scorecard reports the verdict under both the original bar and the relaxed framing.",
+  "purpose": "Iteration 3: reproduce the iteration-2/regen student result on a fully clean training mix \u2014 synthetic replay over public-domain seed passages replaces all MS MARCO v2.1 rows (7,700 train + 300 dev), whose non-commercial-research terms made the iter2-lineage weights unpublishable. Data v3: PR #133 (DATA_CARD.md in scripts/phase4-iter3/). Mix is 100% public-domain / CC BY 4.0 / synthetic, zero MS MARCO lineage. Recipe unchanged (one epoch, lr 1e-5, dev-set checkpoint selection, committed GPTQ INT4 path).",
+  "verdict": {
+   "student3-int4-384d-minilm": "0.6386 beats baseline by +0.0061 at 248.2 MB (inside the original 250 MB bar by 1.8 MB) \u2014 BOTH BARS CLEARED under the original framing, on a fully publishable clean mix",
+   "student3-int4-512d-minilm": "0.6399 at 261.6 MB \u2014 best quality; over the original bar by 11.6 MB but an acceptable ship candidate under Michael's 2026-12-07 relaxed framing",
+   "student3-int4-256d-minilm": "0.6342 at 234.8 MB \u2014 also clears quality inside the bar",
+   "bar_met": true,
+   "bar_met_original_framing": true,
+   "preferred_landing": "INT4 + MiniLM-L6 @384d (0.6386, 248.2 MB) \u2014 clears quality with the smallest size, per the ruling's preference"
+  },
+  "dev_checkpoint_selection": {
+   "results": {
+    "student_fp": {
+     "256": 0.7265,
+     "512": 0.7327
+    },
+    "ckpt_seg": {
+     "256": 0.7261,
+     "512": 0.7329
+    }
+   },
+   "winner": "student_fp (final, step 757 of 757)",
+   "metric": "dev candidate-list nDCG@10, positives rel=1, mean over dims 256/512",
+   "note": "The iter2-pattern quarter checkpoints ckpt_25 (step 189) and ckpt_50 (step 378) were saved during training but lost with reaped Colab sessions before they could be mirrored (ckpt_75, step 568, was likewise lost twice). Dev selection therefore ran over the checkpoints preserved under the mirror-every-segment discipline: the final checkpoint (student_fp, step 757) vs the step-720 segment checkpoint (ckpt_seg). student_fp won by +0.0001 mean dev nDCG (0.7296 vs 0.7295) \u2014 a tie for practical purposes; the committed rule (best mean) selects student_fp, and all arms below are measured on it. Preserved segment checkpoints at steps 240/300/360/420/480/540/600/660 remain on the VM un-evaluated; the two evaluated candidates bracket the end of training where the iter2/regen dev curves plateaued."
+  },
+  "quantize_log": {
+   "method": "GPTQ group-wise INT4, block 64, asymmetric, sequential Hessians, 512-passage in-domain calib",
+   "linear_layers": 218,
+   "mean_rel_weight_err": 0.1141,
+   "sizes_bytes": {
+    "weights_rest.safetensors": 176936,
+    "tokenizer.json": 32170665,
+    "tokenizer_config.json": 1735,
+    "quantize_log.json": 421,
+    "weights_embed_int4.safetensors": 75497776,
+    "chat_template.jinja": 1016,
+    "weights_int4.safetensors": 76965832
+   },
+   "total_mb": 184.8,
+   "block_size": 64,
+   "calib_texts": 512,
+   "embedding": "group-wise RTN INT4, block 64, asymmetric; rel err 0.0913"
+  },
+  "engine_sizes_mb": {
+   "embedder_int4": 184.8,
+   "index_512d_int8": 53.6,
+   "index_384d_int8": 40.2,
+   "index_256d_int8": 26.8,
+   "minilm_l6_reranker_int8_onnx": 23.2,
+   "total_int4_512d": 238.4,
+   "total_int4_384d": 225.0,
+   "total_int4_256d": 211.6,
+   "total_int4_512d_minilm": 261.6,
+   "total_int4_384d_minilm": 248.2,
+   "total_int4_256d_minilm": 234.8
+  },
+  "comparison_vs_regen_cleanliness_matched_arms": {
+   "note": "Regen (MS MARCO-tainted mix, ckpt_100) vs iter3 (clean mix, final ckpt), same harness and settings",
+   "fp_512d": {
+    "regen": 0.5917,
+    "iter3": 0.6071
+   },
+   "fp_256d": {
+    "regen": 0.5661,
+    "iter3": 0.5759
+   },
+   "int4_512d": {
+    "regen": 0.5842,
+    "iter3": 0.598
+   },
+   "int4_384d": {
+    "regen": 0.5733,
+    "iter3": 0.5895
+   },
+   "int4_256d": {
+    "regen": 0.5594,
+    "iter3": 0.5708
+   },
+   "int4_512d_minilm": {
+    "regen": 0.6373,
+    "iter3": 0.6399
+   },
+   "int4_384d_minilm": {
+    "regen": 0.6366,
+    "iter3": 0.6386
+   },
+   "int4_256d_minilm": {
+    "regen": 0.6335,
+    "iter3": 0.6342
+   }
+  },
+  "training_record": {
+   "data": "data v3 (PR #133): 39,422 train rows / 1,500 dev rows / 42,077 passages; synthetic replay 7,700 train + 300 dev rows generated locally (Qwen3-4B-Instruct-2507 on T4, $0 OpenRouter) over 14,204 public-domain Gutenberg seed passages, CE-filtered per the natq pattern (146,032 mined -> 5,527 dropped -> 72,628 kept)",
+   "recipe": "exact iter2 recipe: one epoch, 757 optimizer steps under the committed token-budget packing (v3's longer synthetic-replay passages yield more steps than v2's 524; packing/recipe unchanged), lr 1e-5, AdamW8bit, seed 42",
+   "execution_approval": "Michael's explicit go-ahead, 2026-12-07 06:52 ET: 'Go ahead \u2014 run the repo scripts' (covers executing the repo's committed pipeline scripts for this task)",
+   "infrastructure": "Colab T4 sessions were reaped aggressively throughout 2026-12-07/08 (lifetimes ~35-60 min; 11 sessions used for training + quantization + scoring). Training ran as 60-step exactly-resumable segments (P4_STEP_BUDGET/P4_RESUME + train_state.pt); every segment checkpoint was mirrored off-session and sha256-verified before the next segment relied on it. Quantization ran through the committed resumable wrapper (quantize_resumable.py) with qstate mirrored incrementally; it completed on the second quantization session. One session (iter3m) had a dead contents API (HTTP 500 on every upload) and was abandoned unused."
+  },
+  "spend": {
+   "openrouter_usd": 0.0,
+   "colab_cu": 25.72,
+   "colab_balance_before": 347.67,
+   "colab_balance_after": 321.95
+  },
+  "artifacts_preserved_locally": "~/workspace/resonance-weights/iter3-clean/ (student_int4/ packed INT4 artifact 184,814,525 B total; student_int4_pt/ dequantized scoring checkpoint; student_fp/ selected FP checkpoint, model sha256 9772eea87f571252dd4247656c953acc43c36fd86be0892d91a7d75cf8b70971; segment checkpoints ckpt_seg_s{60..720}; qstate/ GPTQ resumable state, 437 files; scores/ rankings + raw scorecard) \u2014 all sha256-verified against session-side hashes before the scoring session ends"
+ }
+}
