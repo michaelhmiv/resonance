@@ -6,7 +6,7 @@ const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const DEV_USER_ID = '00000000-0000-0000-0000-000000000000';
 
 type PatternFeedbackAction = 'opened' | 'saved' | 'dismissed' | 'not_useful' | 'show_less';
-type PatternFeedbackSurface = 'echo' | 'theme' | 'trail' | 'returned_to' | 'quiet_question';
+type PatternFeedbackSurface = 'echo' | 'theme' | 'trail' | 'returned_to';
 
 interface PatternFeedbackRequest {
   action?: PatternFeedbackAction;
@@ -45,7 +45,7 @@ function isAction(value: unknown): value is PatternFeedbackAction {
 }
 
 function isSurface(value: unknown): value is PatternFeedbackSurface {
-  return value === 'echo' || value === 'theme' || value === 'trail' || value === 'returned_to' || value === 'quiet_question';
+  return value === 'echo' || value === 'theme' || value === 'trail' || value === 'returned_to';
 }
 
 function eventTypeFor(surface: PatternFeedbackSurface, action: PatternFeedbackAction): string {

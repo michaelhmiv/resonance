@@ -5,16 +5,13 @@
  *      with "not opened yet" cue, expandable evidence, Open in Word jump,
  *      and Keep / Not quite feedback)
  *   3. "Trails Across Days" multi-hop timelines
- *   4. "A Quiet Question" with inline Journal reply
  */
 
 import { useState, useCallback, type ReactNode } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import {
@@ -28,10 +25,6 @@ import {
 interface ThreadsLensProps {
   summary: PatternsSummary | null;
   error: string | null;
-  reflection: string | null;
-  reflecting: boolean;
-  onReflect: () => void;
-  onSaveQuietReply: (text: string) => Promise<boolean>;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
 }
@@ -49,10 +42,6 @@ const STEP_COLORS: Record<string, string> = {
 export function ThreadsLens({
   summary,
   error,
-  reflection,
-  reflecting,
-  onReflect,
-  onSaveQuietReply,
   onFeedback,
   onNavigateToBook,
 }: ThreadsLensProps): ReactNode {
@@ -260,13 +249,6 @@ export function ThreadsLens({
         </View>
       ) : null}
 
-      {/* Quiet Question with inline Journal reply */}
-      <QuietQuestionCard
-        promptText={reflection ?? summary?.quietQuestion ?? 'What are you noticing these days?'}
-        reflecting={reflecting}
-        onRefreshPrompt={onReflect}
-        onSaveReply={onSaveQuietReply}
-      />
     </View>
   );
 }
@@ -316,91 +298,6 @@ function TrailCard({
       ) : (
         <Text style={styles.hint}>{trail.summary}</Text>
       )}
-    </View>
-  );
-}
-
-export function QuietQuestionCard({
-  promptText,
-  reflecting,
-  onRefreshPrompt,
-  onSaveReply,
-}: {
-  promptText: string;
-  reflecting: boolean;
-  onRefreshPrompt: () => void;
-  onSaveReply: (text: string) => Promise<boolean>;
-}): ReactNode {
-  const [replyOpen, setReplyOpen] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [savedExcerpt, setSavedExcerpt] = useState<string | null>(null);
-
-  const handleSave = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    setSaving(true);
-    try {
-      const ok = await onSaveReply(trimmed);
-      if (ok) {
-        setSavedExcerpt(trimmed);
-        setDraft('');
-        setReplyOpen(false);
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionLabel}>A Quiet Question</Text>
-        <Pressable onPress={onRefreshPrompt} disabled={reflecting} hitSlop={8}>
-          {reflecting ? (
-            <ActivityIndicator size="small" color="#8b7355" />
-          ) : (
-            <Text style={styles.sectionSub}>Reflect</Text>
-          )}
-        </Pressable>
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.questionText}>{promptText}</Text>
-
-        {savedExcerpt ? (
-          <View style={styles.savedBox}>
-            <Text style={styles.savedLabel}>Saved to Journal</Text>
-            <Text style={styles.savedText}>“{savedExcerpt}”</Text>
-          </View>
-        ) : replyOpen ? (
-          <View style={styles.replyWrap}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              multiline
-              placeholder="Write a few lines… saved directly to your Journal"
-              placeholderTextColor="#b8b0a4"
-              style={styles.replyInput}
-            />
-            <View style={styles.replyActions}>
-              <Pressable onPress={() => setReplyOpen(false)} hitSlop={8}>
-                <Text style={styles.dismissText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleSave}
-                disabled={saving || draft.trim().length === 0}
-                style={[styles.saveBtn, (saving || draft.trim().length === 0) && styles.saveBtnDisabled]}
-              >
-                <Text style={styles.saveBtnText}>{saving ? 'Saving…' : 'Save to Journal'}</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : (
-          <Pressable onPress={() => setReplyOpen(true)} hitSlop={6}>
-            <Text style={styles.openLink}>Write a response in Journal →</Text>
-          </Pressable>
-        )}
-      </View>
     </View>
   );
 }
@@ -667,68 +564,5 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter, sans-serif',
     fontSize: 12,
     color: '#3a3530',
-  },
-  questionText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 17,
-    lineHeight: 25,
-    color: '#3a3530',
-  },
-  savedBox: {
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#faf9f6',
-    borderWidth: 1,
-    borderColor: '#e8e5e0',
-    gap: 2,
-  },
-  savedLabel: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    color: '#8b7355',
-  },
-  savedText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 15,
-    color: '#3a3530',
-  },
-  replyWrap: {
-    gap: 8,
-  },
-  replyInput: {
-    minHeight: 68,
-    borderWidth: 1,
-    borderColor: '#e8e5e0',
-    borderRadius: 8,
-    backgroundColor: '#faf9f6',
-    padding: 10,
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 15.5,
-    color: '#3a3530',
-    textAlignVertical: 'top',
-  },
-  replyActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 12,
-  },
-  saveBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#8b7355',
-  },
-  saveBtnDisabled: {
-    opacity: 0.45,
-  },
-  saveBtnText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11.5,
-    fontWeight: '500',
-    color: '#faf9f6',
   },
 });

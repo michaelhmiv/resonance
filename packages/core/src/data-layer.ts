@@ -34,7 +34,6 @@ import type {
   PatternDayDetail,
   BookBridgeResult,
   PatternFeedbackInput,
-  ReflectionPrompt,
   EmbeddingModelId,
   ReadingProgress,
   InBookSearchHit,
@@ -183,8 +182,7 @@ export interface DataLayer {
   ): Promise<BookBridgeResult>;
   recordPatternFeedback?(input: PatternFeedbackInput): Promise<{ ok: boolean }>;
 
-  // ── LLM (reflection) ───────────────────────────────────────────────────
-  generateReflectionPrompt(excerpts: string[]): Promise<ReflectionPrompt | null>;
+  // ── LLM ────────────────────────────────────────────────────────────────
   generateClusterLabel(excerpts: string[]): Promise<string | null>;
   generateShiftNarrative(p1Excerpts: string[], p2Excerpts: string[]): Promise<string | null>;
 

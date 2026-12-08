@@ -75,7 +75,6 @@ Response shape:
   returnedTo: ReturnedSignal[];
   trails: PatternTrail[];
   bookshelf: BookshelfSummary;
-  quietQuestion: string;
   health: {
     journalEntryCount: number;
     readingEventCount: number;
@@ -169,7 +168,7 @@ Target behavior:
 ```ts
 {
   action: 'opened' | 'saved' | 'dismissed' | 'not_useful' | 'show_less';
-  surface: 'echo' | 'theme' | 'trail' | 'returned_to' | 'quiet_question';
+  surface: 'echo' | 'theme' | 'trail' | 'returned_to';
   itemId: string;
   sourceNodeId?: string;
   targetNodeId?: string;

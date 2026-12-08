@@ -25,7 +25,6 @@ import {
   type PatternDayDetail,
   type BookBridgeResult,
   type PatternFeedbackInput,
-  type ReflectionPrompt,
   type EmbeddingModelId,
   cacheGetEntry,
   cacheSet,
@@ -625,11 +624,6 @@ export class WebDataLayer implements DataLayer {
       method: 'POST',
       body: JSON.stringify(input),
     });
-  }
-
-  async generateReflectionPrompt(excerpts: string[]): Promise<ReflectionPrompt | null> {
-    const data = await api<{ text?: string }>('/api/reflect', { method: 'POST', body: JSON.stringify({ action: 'reflection_prompt', excerpts }) });
-    return data.text ? { prompt: data.text, generatedAt: Date.now() } : null;
   }
 
   async generateClusterLabel(excerpts: string[]): Promise<string | null> {

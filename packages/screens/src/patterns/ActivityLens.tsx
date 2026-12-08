@@ -1,6 +1,6 @@
 /**
  * ActivityLens — calm monthly calendar + inline day detail with cross-day
- * connections attached directly to each trace, plus A Quiet Question.
+ * connections attached directly to each trace.
  */
 
 import { useState, type ReactNode } from 'react';
@@ -23,7 +23,6 @@ import {
   type PatternFeedbackInput,
   type PatternsSummary,
 } from '@resonance/core';
-import { QuietQuestionCard } from './ThreadsLens';
 
 interface ActivityLensProps {
   currentMonth: Date;
@@ -34,10 +33,6 @@ interface ActivityLensProps {
   dayDetail: PatternDayDetail | null;
   loadingDay: boolean;
   onSelectDay: (day: PatternDaySummary) => void;
-  reflection: string | null;
-  reflecting: boolean;
-  onReflect: () => void;
-  onSaveQuietReply: (text: string) => Promise<boolean>;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
 }
@@ -83,10 +78,6 @@ export function ActivityLens({
   dayDetail,
   loadingDay,
   onSelectDay,
-  reflection,
-  reflecting,
-  onReflect,
-  onSaveQuietReply,
   onFeedback,
   onNavigateToBook,
 }: ActivityLensProps): ReactNode {
@@ -122,13 +113,6 @@ export function ActivityLens({
           <Text style={styles.selectHint}>Tap any day to inspect its traces & cross-day echoes.</Text>
         )}
       </View>
-
-      <QuietQuestionCard
-        promptText={reflection ?? summary?.quietQuestion ?? 'What are you noticing these days?'}
-        reflecting={reflecting}
-        onRefreshPrompt={onReflect}
-        onSaveReply={onSaveQuietReply}
-      />
     </View>
   );
 }

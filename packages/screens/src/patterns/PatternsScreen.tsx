@@ -1,8 +1,7 @@
 /**
  * PatternsScreen — calm, offline-capable living concordance across three lenses:
  *
- *   - Threads:  "What Kept Finding You", multi-hop Trails Across Days, and
- *               A Quiet Question with inline Journal reply.
+ *   - Threads:  "What Kept Finding You" and multi-hop Trails Across Days.
  *   - Explore:  Study Bookshelf (66 Bible books + installed Christian literature)
  *               with uniform cloth-bound spines, a gentle Group toggle, and a
  *               live Book Bridge panel below for both visited and unread books.
@@ -30,7 +29,6 @@ import {
   SCRIPTURE_SHELF_GROUPS,
   emptyActivityCounts,
   eachDateInRange,
-  getCachedSync,
   type BookBridgeResult,
   type BookshelfVolume,
   type JournalSegment,
@@ -67,25 +65,18 @@ const LENSES: readonly { id: PatternsLens; label: string }[] = [
 
 export function PatternsScreen({
   onNavigateToBook,
-  onNavigateToJournal,
 }: PatternsScreenProps = {}): ReactNode {
   const dataLayer = useDataLayer();
   const [lens, setLens] = useState<PatternsLens>('explore');
   const [timeframe, setTimeframe] = useState<PatternTimeframe>('30d');
   const [spineKeyOpen, setSpineKeyOpen] = useState(false);
 
-  const [segments, setSegments] = useState<JournalSegment[]>(() => {
-    const cached = getCachedSync<{ entries: JournalSegment[] }>('/api/journal/entries');
-    return cached?.entries ?? [];
-  });
   const [summary, setSummary] = useState<PatternsSummary | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dayDetail, setDayDetail] = useState<PatternDayDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingDay, setLoadingDay] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reflection, setReflection] = useState<string | null>(null);
-  const [reflecting, setReflecting] = useState(false);
   const [currentMonth, setCurrentMonth] = useState(new Date());
 
   const loadSummary = useCallback(async () => {
@@ -105,7 +96,6 @@ export function PatternsScreen({
         next = (await res.json()) as PatternsSummary;
       }
       setSummary(next);
-      void dataLayer.loadSegments().then(setSegments).catch(() => null);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Patterns unavailable';
       setError(message);
@@ -192,56 +182,6 @@ export function PatternsScreen({
     [dataLayer],
   );
 
-  const handleReflect = useCallback(async () => {
-    setReflecting(true);
-    try {
-      if (segments.length > 0) {
-        const excerpts = segments
-          .filter((s) => s.text)
-          .slice(0, 5)
-          .map((s) => s.text!);
-        const result = await dataLayer.generateReflectionPrompt(excerpts);
-        if (result?.prompt) {
-          setReflection(result.prompt);
-          return;
-        }
-      }
-      setReflection(summary?.quietQuestion ?? 'What are you noticing these days?');
-    } catch {
-      setReflection(summary?.quietQuestion ?? 'What are you noticing these days?');
-    } finally {
-      setReflecting(false);
-    }
-  }, [segments, dataLayer, summary]);
-
-  const handleSaveQuietReply = useCallback(
-    async (text: string): Promise<boolean> => {
-      try {
-        const now = Date.now();
-        const today = new Date(now).toISOString().slice(0, 10);
-        await dataLayer.saveSegment({
-          id: `quiet-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-          created_at: now,
-          updated_at: now,
-          segment_type: 'text',
-          text,
-          position_index: Math.floor(now / 1000),
-          parent_date: today,
-        });
-        void handleFeedback({
-          action: 'saved',
-          surface: 'quiet_question',
-          itemId: today,
-        });
-        void onNavigateToJournal;
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [dataLayer, handleFeedback, onNavigateToJournal],
-  );
-
   if (loading && !summary) {
     return (
       <View style={styles.centered}>
@@ -318,10 +258,6 @@ export function PatternsScreen({
           <ThreadsLens
             summary={summary}
             error={error}
-            reflection={reflection}
-            reflecting={reflecting}
-            onReflect={handleReflect}
-            onSaveQuietReply={handleSaveQuietReply}
             onFeedback={handleFeedback}
             onNavigateToBook={onNavigateToBook}
           />
@@ -343,10 +279,6 @@ export function PatternsScreen({
             dayDetail={dayDetail}
             loadingDay={loadingDay}
             onSelectDay={handleSelectDay}
-            reflection={reflection}
-            reflecting={reflecting}
-            onReflect={handleReflect}
-            onSaveQuietReply={handleSaveQuietReply}
             onFeedback={handleFeedback}
             onNavigateToBook={onNavigateToBook}
           />
@@ -445,7 +377,6 @@ async function buildFallbackSummary(
       scripture: scriptureVolumes,
       literature: [],
     },
-    quietQuestion: 'What are you noticing these days?',
     health: {
       journalEntryCount: entries.filter((s) => s.segment_type === 'text' && s.text).length,
       readingEventCount: 0,
