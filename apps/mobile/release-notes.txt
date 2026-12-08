@@ -1,3 +1,5 @@
+Resonance Android Preview — Settings toggle fix:
+• Settings switches now show their state correctly: the knob slides to the right when a setting is on (accent track) and rests on the left when it's off.
 Resonance Android Preview — Patterns: A Quiet Question removed:
 • The Patterns tab no longer prompts you with a generated "quiet question" — echoes, threads, themes, and trails are unchanged, and the insight stays yours.
 Resonance Android Preview — Multiple Journals:
