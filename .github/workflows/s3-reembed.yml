@@ -1,0 +1,124 @@
+name: S3 Re-embed (student-3 engine, 384d)
+
+# Slice S3 of the engine-adoption program, run on GitHub Actions at
+# Michael's direction (the local VM pass was CPU-starved: ~22% in ~9h).
+#
+# Embeds the canonical 104,692-chunk corpus with the packaged student-3
+# embedder (path-(b) dequant-in-graph ONNX, GPTQ INT4, 384d) using
+# Gate 2's corrected v2 method — every encoding stripped by its own
+# attention mask (the v1 padding bug), masked mean-pool -> slice 384 ->
+# L2-normalize, ORT_DISABLE_ALL. The graph + tokenizer are downloaded
+# from the internal `engine-student3-v1` release and hash-verified.
+#
+# Shard 0 first runs the Gate 2 section-7 sanity gate (mean cosine
+# >= 0.9999 vs PyTorch truth on 315 docs + 100 queries). The assemble
+# job verifies exact coverage (104,692 vectors, 384d, norms ~1.0) and
+# builds the production packs per scripts/corpus/build_packs.py,
+# uploaded as the `resonance-student3-packs` artifact. STAGING ONLY —
+# nothing here publishes a release.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  embed-shards:
+    name: Embed shard ${{ matrix.shard }}/8
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies (versions pinned to the validated local env)
+        run: pip install --no-cache-dir numpy==2.5.5 onnxruntime==1.32.0 tokenizers==0.23.3
+      - name: Build deterministic chunks_v3.jsonl from clean corpus
+        run: |
+          python3 scripts/corpus/build_units.py
+          python3 scripts/corpus/chunk_v3.py
+      - name: Verify canonical chunks build (sha256 gate)
+        run: python3 scripts/corpus/verify_chunks.py corpus/chunks_v3.jsonl
+      - name: Download packaged engine assets (release engine-student3-v1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p engine
+          gh release download engine-student3-v1 \
+            --repo "${{ github.repository }}" \
+            --pattern "embedder_dequant_graph.onnx" \
+            --pattern "embedder_tokenizer.json" \
+            --dir engine
+          ls -la engine
+      - name: Sanity gate — Gate 2 section-7 sample vs PyTorch truth (shard 0 only)
+        if: ${{ matrix.shard == 0 }}
+        run: |
+          python3 scripts/s3/s3_actions.py sanity \
+            --graph engine/embedder_dequant_graph.onnx \
+            --tokenizer engine/embedder_tokenizer.json \
+            --fixture scripts/s3/s3_sample_fixture.npz \
+            --threads 4
+      - name: Embed corpus shard ${{ matrix.shard }}
+        run: |
+          python3 scripts/s3/s3_actions.py embed-shard \
+            --chunks corpus/chunks_v3.jsonl \
+            --graph engine/embedder_dequant_graph.onnx \
+            --tokenizer engine/embedder_tokenizer.json \
+            --shard ${{ matrix.shard }} \
+            --num-shards 8 \
+            --batch-size 32 \
+            --threads 4 \
+            --out-dir out/shards
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s3-shard-${{ matrix.shard }}
+          path: out/shards/
+          retention-days: 7
+
+  assemble:
+    name: Assemble packs (verify coverage, build RVEC packs)
+    needs: embed-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: pip install --no-cache-dir numpy==2.5.5
+      - name: Build deterministic chunks_v3.jsonl from clean corpus
+        run: |
+          python3 scripts/corpus/build_units.py
+          python3 scripts/corpus/chunk_v3.py
+      - name: Verify canonical chunks build (sha256 gate)
+        run: python3 scripts/corpus/verify_chunks.py corpus/chunks_v3.jsonl
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: s3-shard-*
+          path: out/shards
+          merge-multiple: true
+      - name: Verify coverage + build production packs
+        run: |
+          ls -la out/shards
+          python3 scripts/s3/s3_actions.py assemble \
+            --chunks corpus/chunks_v3.jsonl \
+            --shards-dir out/shards \
+            --out-dir out/packs
+          echo "Pack files: $(ls out/packs | wc -l)"
+          ls -lh out/packs/packs-manifest.json out/packs/corpus-384d.vectors.rvec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resonance-student3-packs
+          path: out/packs/
+          retention-days: 30
