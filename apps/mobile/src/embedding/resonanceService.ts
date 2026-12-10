@@ -22,6 +22,7 @@ import {
   base64ToBytes,
   blobToVector,
   cosineSimilarity,
+  diversityWorkKey,
   dotProductFloat32Int8,
   extractBibleBookKey,
   getVectorSpaceId,
@@ -743,26 +744,26 @@ function buildCardsFromLibrarianSelection(
   const scripture: ResonanceCard[] = [];
   const voices: ResonanceCard[] = [];
   const workCounts = new Map<string, number>();
-  const bibleBookCounts = new Map<string, number>();
   const totalSelected = Math.max(1, selectedIds.length);
 
   for (let rank = 0; rank < selectedIds.length; rank++) {
     const hit = hitById.get(selectedIds[rank]);
     if (!hit) continue;
 
-    const wCount = workCounts.get(hit.workId) ?? 0;
+    // Addendum A (extension): each Bible book is its own work — Scripture
+    // counts per Bible book at perWorkCap, with no whole-Bible ceiling
+    // (all Scripture shares workId 'web', which used to cap the whole
+    // Bible at perWorkCap, on top of a ≤1-per-book cap). Non-Scripture
+    // counts per workId, unchanged. Same rule the fuse applies.
+    const workKey = diversityWorkKey(
+      hit.library,
+      hit.workId,
+      hit.library === 'scripture' ? extractBibleBookKey(hit.source) : null
+    );
+    const wCount = workCounts.get(workKey) ?? 0;
     if (wCount >= OFFLINE_ENGINE_MANIFEST.perWorkCap) continue;
 
-    if (hit.library === 'scripture') {
-      const bKey = extractBibleBookKey(hit.source);
-      if (bKey) {
-        const bCount = bibleBookCounts.get(bKey) ?? 0;
-        if (bCount >= 1) continue;
-        bibleBookCounts.set(bKey, bCount + 1);
-      }
-    }
-
-    workCounts.set(hit.workId, wCount + 1);
+    workCounts.set(workKey, wCount + 1);
 
     // Calibrated display score preserving rank order without fabricating precision
     const rankBoost = 0.88 - (rank / totalSelected) * 0.24;

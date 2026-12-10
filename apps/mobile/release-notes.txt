@@ -1,5 +1,6 @@
 Resonance Android Preview — Richer Scripture echoes:
 • An entry can now draw up to two passages from each of several Bible books, instead of only two from the whole Bible — so a single entry can be answered by Psalms and Matthew and Job together, each contributing its two strongest passages.
+• The same per-book rule now applies to librarian-selected echoes too, so curated picks are no longer held to two passages from the whole Bible either.
 Resonance Android Preview — Sharper boot logo:
 • The logo on the boot/splash screen now comes from the full-resolution app artwork, so it renders crisp instead of blurry on high-density displays.
 Resonance Android Preview — Journal tap-to-type fix:
