@@ -10,7 +10,9 @@
  *   2. `perLibraryZScoreFuse` — per-library z_dense, GLOBAL z_rerank, correct
  *      alpha direction (`alpha * zDense + (1 - alpha) * zRerank`), calibrated
  *      silence, and the per-work cap (2) — applied per Bible book for
- *      Scripture (Addendum A: each Bible book is its own work).
+ *      Scripture (Addendum A: each Bible book is its own work). The same
+ *      per-book cap for the ID-only librarian card builder is covered via
+ *      `diversityWorkKey` (Addendum A extension).
  *   3. `splitJournalQueryFacets` & `extractBibleBookKey` behavior.
  *   4. `quantizeVectorInt8(vec, vec.length)` preserves full 1024d dimensions
  *      (regression test for the `reembedService.ts` 512d truncation bug).
@@ -126,6 +128,74 @@ test('perLibraryZScoreFuse treats each Bible book as its own work — 2 per book
   assert.deepEqual(
     new Set(res.results.map((r) => r.id)),
     new Set(['p1', 'p2', 'm1', 'm2', 'a1', 'a2'])
+  );
+});
+
+test('diversityWorkKey counts Scripture per Bible book, everything else per work (Addendum A)', () => {
+  assert.equal(embMod.diversityWorkKey('scripture', 'web', 'psalms'), 'bible:psalms');
+  // Unidentified Bible book falls back to the shared workId — capped, never uncapped.
+  assert.equal(embMod.diversityWorkKey('scripture', 'web', null), 'web');
+  assert.equal(embMod.diversityWorkKey('witness', 'augustine', null), 'augustine');
+  assert.equal(embMod.diversityWorkKey('personal', 'my-journal-book', null), 'my-journal-book');
+});
+
+test('librarian card-builder cap: 2 per Bible book, no total Scripture ceiling (Addendum A extension)', () => {
+  // buildCardsFromLibrarianSelection lives in the React-Native service layer
+  // and cannot be imported into this Node harness, so this case exercises the
+  // exact capping logic it runs — diversityWorkKey over extractBibleBookKey
+  // (from each hit's source), counted against OFFLINE_ENGINE_MANIFEST.perWorkCap
+  // — and the wiring test below pins the function itself to that logic.
+  const perWorkCap = embMod.OFFLINE_ENGINE_MANIFEST.perWorkCap;
+  const mkHit = (library, workId, source) => ({ library, workId, source });
+  const hits = [
+    mkHit('scripture', 'web', 'Psalms 1:1 (WEB)'),
+    mkHit('scripture', 'web', 'Psalms 2:1 (WEB)'),
+    mkHit('scripture', 'web', 'Psalms 3:1 (WEB)'),
+    mkHit('scripture', 'web', 'Matthew 1:1 (WEB)'),
+    mkHit('scripture', 'web', 'Matthew 2:1 (WEB)'),
+    mkHit('scripture', 'web', 'Matthew 3:1 (WEB)'),
+    mkHit('witness', 'augustine', 'Augustine — Confessions'),
+    mkHit('witness', 'augustine', 'Augustine — Confessions'),
+    mkHit('witness', 'augustine', 'Augustine — Confessions'),
+  ];
+  const counts = new Map();
+  const selected = [];
+  for (const hit of hits) {
+    const key = embMod.diversityWorkKey(
+      hit.library,
+      hit.workId,
+      hit.library === 'scripture' ? embMod.extractBibleBookKey(hit.source) : null
+    );
+    const c = counts.get(key) ?? 0;
+    if (c >= perWorkCap) continue;
+    counts.set(key, c + 1);
+    selected.push(hit);
+  }
+  const scripture = selected.filter((h) => h.library === 'scripture');
+  // ≤2 per Bible book…
+  assert.equal(scripture.filter((h) => h.source.startsWith('Psalms')).length, 2);
+  assert.equal(scripture.filter((h) => h.source.startsWith('Matthew')).length, 2);
+  // …but Scripture CAN exceed 2 in total (no whole-Bible ceiling)…
+  assert.equal(scripture.length, 4);
+  // …and a single library work is still capped at 2.
+  assert.equal(selected.filter((h) => h.workId === 'augustine').length, 2);
+});
+
+test('buildCardsFromLibrarianSelection is wired to diversityWorkKey (Addendum A extension)', () => {
+  const src = fs.readFileSync(
+    path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
+    'utf8'
+  );
+  const start = src.indexOf('function buildCardsFromLibrarianSelection');
+  assert.ok(start >= 0, 'buildCardsFromLibrarianSelection not found in resonanceService.ts');
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  assert.ok(
+    body.includes('diversityWorkKey'),
+    'card builder must count Scripture per Bible book via diversityWorkKey'
+  );
+  assert.ok(
+    !body.includes('bibleBookCounts'),
+    'card builder must not keep the old ≤1-per-book bibleBookCounts cap'
   );
 });
 

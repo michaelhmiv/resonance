@@ -507,6 +507,23 @@ export function extractBibleBookKey(sourceOrBookId: string | null | undefined): 
 }
 
 /**
+ * Diversity-cap counting key (Addendum A): a Scripture item's diversity
+ * work is its Bible book (`bible:<book>`); every other item counts against
+ * its workId. Scripture whose book could not be identified falls back to
+ * its workId — capped, never uncapped. `perLibraryZScoreFuse` applies this
+ * same rule inline; selection paths that do not pass through the fuse
+ * (e.g. the ID-only librarian card builder in resonanceService) use this
+ * helper so both paths enforce the identical per-book cap.
+ */
+export function diversityWorkKey(
+  library: 'scripture' | 'witness' | 'personal',
+  workId: string,
+  bibleBook?: string | null
+): string {
+  return library === 'scripture' && bibleBook ? `bible:${bibleBook}` : workId;
+}
+
+/**
  * Local multi-facet sentence/window decomposition for journal & passage queries.
  *
  * Benchmark `S1_2a` (50 golden entries, 100% offline Voyage-4-Nano 512d):
