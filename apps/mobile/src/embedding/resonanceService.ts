@@ -1722,12 +1722,12 @@ export async function findResonance(
     };
   });
 
-  // Stage 3: Fixed Per-Library Z-Score Fusion (global zRerank, per-Bible-book cap = 1)
+  // Stage 3: Fixed Per-Library Z-Score Fusion (global zRerank; per-work cap
+  // applies per Bible book for Scripture — Addendum A)
   const fused = perLibraryZScoreFuse(candidates, {
     alpha: usedCloudReranker ? 0.40 : OFFLINE_ENGINE_MANIFEST.fusionAlpha,
     silenceThreshold: OFFLINE_ENGINE_MANIFEST.silenceThreshold,
     perWorkCap: OFFLINE_ENGINE_MANIFEST.perWorkCap,
-    perBibleBookCap: 1,
     topK: 6,
   });
 
@@ -2065,7 +2065,6 @@ export async function findPassageEchoes(
         alpha: usedCloud ? 0.40 : OFFLINE_ENGINE_MANIFEST.fusionAlpha,
         silenceThreshold: 0.03,
         perWorkCap: 2,
-        perBibleBookCap: 1,
         topK: 8,
       });
       if (!fused.silent && fused.results.length > 0) {

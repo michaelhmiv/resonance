@@ -9,7 +9,8 @@
  *      against a downloaded Hugging Face `tokenizer.json` + reference JSON.
  *   2. `perLibraryZScoreFuse` — per-library z_dense, GLOBAL z_rerank, correct
  *      alpha direction (`alpha * zDense + (1 - alpha) * zRerank`), calibrated
- *      silence, per-work cap (2), and per-Bible-book cap (1).
+ *      silence, and the per-work cap (2) — applied per Bible book for
+ *      Scripture (Addendum A: each Bible book is its own work).
  *   3. `splitJournalQueryFacets` & `extractBibleBookKey` behavior.
  *   4. `quantizeVectorInt8(vec, vec.length)` preserves full 1024d dimensions
  *      (regression test for the `reembedService.ts` 512d truncation bug).
@@ -71,7 +72,7 @@ test('extractBibleBookKey normalizes WEB/KJV refs and numbered books', () => {
   assert.equal(embMod.extractBibleBookKey('WEB_2_Corinthians'), '2 corinthians');
 });
 
-// ── 2. Fixed perLibraryZScoreFuse (global zRerank, alpha, per-Bible-book cap) ─
+// ── 2. Fixed perLibraryZScoreFuse (global zRerank, alpha, per-book cap) ────
 test('perLibraryZScoreFuse uses GLOBAL zRerank (weak library cannot beat strong library)', () => {
   // All Scripture candidates score poorly on reranker (P~0.02); Witnesses score strongly (P~0.80)
   const cands = [
@@ -89,14 +90,43 @@ test('perLibraryZScoreFuse uses GLOBAL zRerank (weak library cannot beat strong 
   assert.ok(res.results[0].zRerank > 0 && res.results[2].zRerank < 0);
 });
 
-test('perLibraryZScoreFuse enforces perBibleBookCap = 1 across same Bible book', () => {
+test('perLibraryZScoreFuse treats each Bible book as its own work — 2 per book, no total Scripture ceiling (Addendum A)', () => {
+  const mk = (id, workId, library, bibleBook, s) => ({
+    id,
+    workId,
+    library,
+    bibleBook,
+    denseScore: s,
+    rerankProb: s,
+    rerankLogit: Math.log(s / (1 - s)),
+  });
+  // 3+ passages from EACH of two Bible books (all sharing workId 'web'),
+  // plus 3 passages from a single library work.
   const cands = [
-    { id: 's1', workId: 'web', library: 'scripture', bibleBook: 'psalms', denseScore: 0.80, rerankProb: 0.80, rerankLogit: 1.38 },
-    { id: 's2', workId: 'web', library: 'scripture', bibleBook: 'psalms', denseScore: 0.78, rerankProb: 0.75, rerankLogit: 1.10 },
-    { id: 's3', workId: 'web', library: 'scripture', bibleBook: 'matthew', denseScore: 0.72, rerankProb: 0.70, rerankLogit: 0.85 },
+    mk('p1', 'web', 'scripture', 'psalms', 0.95),
+    mk('p2', 'web', 'scripture', 'psalms', 0.94),
+    mk('p3', 'web', 'scripture', 'psalms', 0.93),
+    mk('m1', 'web', 'scripture', 'matthew', 0.92),
+    mk('m2', 'web', 'scripture', 'matthew', 0.91),
+    mk('m3', 'web', 'scripture', 'matthew', 0.9),
+    mk('a1', 'augustine', 'witness', null, 0.89),
+    mk('a2', 'augustine', 'witness', null, 0.88),
+    mk('a3', 'augustine', 'witness', null, 0.87),
   ];
-  const res = embMod.perLibraryZScoreFuse(cands, { alpha: 0.60, perWorkCap: 2, perBibleBookCap: 1, topK: 3 });
-  assert.deepEqual(res.results.map((r) => r.id), ['s1', 's3']);
+  const res = embMod.perLibraryZScoreFuse(cands, { alpha: 0.6, topK: 10 });
+  assert.equal(res.silent, false);
+  const scripture = res.results.filter((r) => r.library === 'scripture');
+  // ≤2 per Bible book…
+  assert.equal(scripture.filter((r) => r.bibleBook === 'psalms').length, 2);
+  assert.equal(scripture.filter((r) => r.bibleBook === 'matthew').length, 2);
+  // …but Scripture CAN exceed 2 in total (no whole-Bible ceiling)…
+  assert.equal(scripture.length, 4);
+  // …and a single library work is still capped at 2.
+  assert.equal(res.results.filter((r) => r.workId === 'augustine').length, 2);
+  assert.deepEqual(
+    new Set(res.results.map((r) => r.id)),
+    new Set(['p1', 'p2', 'm1', 'm2', 'a1', 'a2'])
+  );
 });
 
 test('perLibraryZScoreFuse honors calibrated silence threshold', () => {

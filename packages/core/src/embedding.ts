@@ -452,7 +452,11 @@ export interface FusionCandidate {
   id: string;
   workId: string;
   library: 'scripture' | 'witness' | 'personal';
-  /** Optional Bible book key (e.g. "psalms", "matthew") for per-book diversity cap. */
+  /**
+   * Optional Bible book key (e.g. "psalms", "matthew"). For Scripture
+   * candidates this IS the diversity work: the per-work cap applies per
+   * Bible book (Addendum A — each Bible book is its own work).
+   */
   bibleBook?: string | null;
   /** Raw retriever cosine score. */
   denseScore: number;
@@ -473,10 +477,12 @@ export interface PerLibraryFusionOptions {
   alpha?: number;
   /** Calibrated silence threshold on max P(yes). Locked at 0.06. */
   silenceThreshold?: number;
-  /** Max passages surfaced from any single workId. Locked at 2. */
+  /**
+   * Max passages surfaced from any single work. Locked at 2. For Scripture,
+   * each Bible book counts as its own work (counted via `bibleBook`), so the
+   * cap is 2 per Bible book with no total-Scripture ceiling.
+   */
   perWorkCap?: number;
-  /** Max Scripture passages surfaced from the same Bible book (default 1). */
-  perBibleBookCap?: number;
   /** Max total passages returned. */
   topK?: number;
 }
@@ -571,7 +577,10 @@ function zScores(values: number[]): number[] {
  * its own z-scores), fuses via:
  *   `fused = α * z_lib(dense) + (1 - α) * z_global(rerank)`,
  * applies Calibrated Silence when `max(rerankProb) < silenceThreshold`, and
- * enforces both `perWorkCap` (default 2) and `perBibleBookCap` (default 1).
+ * enforces `perWorkCap` (default 2) per work — for Scripture, per Bible book
+ * (Addendum A, Michael 2026-12-10: each Bible book is its own work, so up to
+ * `perWorkCap` passages may surface from EACH book and there is no
+ * total-Scripture ceiling).
  */
 export function perLibraryZScoreFuse(
   candidates: FusionCandidate[],
@@ -581,7 +590,6 @@ export function perLibraryZScoreFuse(
   const silenceThreshold =
     options.silenceThreshold ?? OFFLINE_ENGINE_MANIFEST.silenceThreshold;
   const perWorkCap = options.perWorkCap ?? OFFLINE_ENGINE_MANIFEST.perWorkCap;
-  const perBibleBookCap = options.perBibleBookCap ?? 1;
   const topK = options.topK ?? 5;
 
   if (candidates.length === 0) {
@@ -645,22 +653,20 @@ export function perLibraryZScoreFuse(
 
   const selected: FusedCandidate[] = [];
   const workCounts = new Map<string, number>();
-  const bibleBookCounts = new Map<string, number>();
 
   for (const item of fusedAll) {
-    const count = workCounts.get(item.workId) ?? 0;
+    // Addendum A: a Scripture candidate's diversity work is its Bible book
+    // (all Scripture shares the single workId 'web', which used to cap the
+    // whole Bible at perWorkCap passages). Scripture whose book could not
+    // be identified falls back to counting against its workId.
+    const workKey =
+      item.library === 'scripture' && item.bibleBook
+        ? `bible:${item.bibleBook}`
+        : item.workId;
+    const count = workCounts.get(workKey) ?? 0;
     if (count >= perWorkCap) continue;
 
-    if (item.library === 'scripture' && perBibleBookCap > 0) {
-      const bKey = item.bibleBook ?? null;
-      if (bKey) {
-        const bCount = bibleBookCounts.get(bKey) ?? 0;
-        if (bCount >= perBibleBookCap) continue;
-        bibleBookCounts.set(bKey, bCount + 1);
-      }
-    }
-
-    workCounts.set(item.workId, count + 1);
+    workCounts.set(workKey, count + 1);
     selected.push(item);
     if (selected.length >= topK) break;
   }
