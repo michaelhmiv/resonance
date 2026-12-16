@@ -1,0 +1,48 @@
+name: Benchmark DeepSeek Flash Single-Model Stack
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  deepseek-single-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: pip install --quiet --no-cache-dir onnxruntime transformers numpy huggingface_hub
+      - name: Build canonical subset & download shipped corpus packs
+        run: |
+          python3 scripts/corpus/build_units.py
+          python3 scripts/corpus/chunk_v3.py
+          python3 scripts/bakeoff/make_subset.py
+          mkdir -p /tmp/packs
+          gh release download corpus-packs-latest --dir /tmp/packs
+      - name: Run DeepSeek Flash Single-Model Benchmark
+        run: |
+          set -o pipefail
+          python3 scripts/bakeoff/bench_deepseek_selector.py \
+            --packs-dir /tmp/packs \
+            --pool corpus/chunks_subset.jsonl \
+            --workers 8 \
+            --out-json deepseek-selector-scorecard.json \
+            --out-md deepseek-selector-scorecard.md 2>&1 | tee deepseek-selector.log
+          cat deepseek-selector-scorecard.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deepseek-selector-scorecard
+          path: |
+            deepseek-selector.log
+            deepseek-selector-scorecard.md
+            deepseek-selector-scorecard.json
