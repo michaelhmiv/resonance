@@ -3,7 +3,7 @@
  * connections attached directly to each trace.
  */
 
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -23,6 +23,12 @@ import {
   type PatternFeedbackInput,
   type PatternsSummary,
 } from '@resonance/core';
+import {
+  fontFamilies,
+  useThemeColors,
+  webFontWeight,
+  type ThemeColors,
+} from '@resonance/theme';
 
 interface ActivityLensProps {
   currentMonth: Date;
@@ -81,11 +87,15 @@ export function ActivityLens({
   onFeedback,
   onNavigateToBook,
 }: ActivityLensProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const calStyles = useMemo(() => createCalStyles(colors), [colors]);
+
   return (
     <View style={styles.root}>
       <View style={styles.sectionHeaderRow}>
         <Text style={styles.sectionLabel}>Activity</Text>
-        <Legend />
+        <Legend styles={styles} />
       </View>
 
       <View style={styles.card}>
@@ -96,6 +106,7 @@ export function ActivityLens({
           days={summary?.days ?? []}
           selectedDate={selectedDate}
           onSelectDay={onSelectDay}
+          calStyles={calStyles}
         />
 
         {selectedDate ? (
@@ -107,6 +118,8 @@ export function ActivityLens({
               loading={loadingDay}
               onFeedback={onFeedback}
               onNavigateToBook={onNavigateToBook}
+              styles={styles}
+              accentColor={colors.accent}
             />
           </>
         ) : (
@@ -117,7 +130,7 @@ export function ActivityLens({
   );
 }
 
-function Legend(): ReactNode {
+function Legend({ styles }: { styles: ReturnType<typeof createStyles> }): ReactNode {
   return (
     <View style={styles.legendRow}>
       {(['journal', 'reading', 'highlight', 'note', 'echo'] as PatternActivityType[]).map((type) => (
@@ -136,12 +149,16 @@ function DayDetailInline({
   loading,
   onFeedback,
   onNavigateToBook,
+  styles,
+  accentColor,
 }: {
   detail: PatternDayDetail | null;
   date: string;
   loading: boolean;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+  styles: ReturnType<typeof createStyles>;
+  accentColor: string;
 }): ReactNode {
   const displayDate = new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
     month: 'long',
@@ -152,7 +169,7 @@ function DayDetailInline({
     return (
       <View style={styles.dayDetailWrap}>
         <Text style={styles.dateStamp}>{displayDate}</Text>
-        <ActivityIndicator size="small" color="#8b7355" />
+        <ActivityIndicator size="small" color={accentColor} />
       </View>
     );
   }
@@ -163,7 +180,7 @@ function DayDetailInline({
     <View style={styles.dayDetailWrap}>
       <View style={styles.dayDetailHeader}>
         <Text style={styles.dateStamp}>{displayDate}</Text>
-        <CountLine counts={detail.counts} />
+        <CountLine counts={detail.counts} styles={styles} />
       </View>
 
       <DetailSection
@@ -171,6 +188,7 @@ function DayDetailInline({
         items={detail.journal}
         onFeedback={onFeedback}
         onNavigateToBook={onNavigateToBook}
+        styles={styles}
         renderBody={(item) => <Text style={styles.detailBody}>{item.excerpt}</Text>}
       />
       <DetailSection
@@ -178,6 +196,7 @@ function DayDetailInline({
         items={detail.reading}
         onFeedback={onFeedback}
         onNavigateToBook={onNavigateToBook}
+        styles={styles}
         renderBody={(item) => <Text style={styles.detailBody}>{item.label}</Text>}
       />
       <DetailSection
@@ -185,6 +204,7 @@ function DayDetailInline({
         items={detail.highlights}
         onFeedback={onFeedback}
         onNavigateToBook={onNavigateToBook}
+        styles={styles}
         renderBody={(item) => (
           <Text style={styles.detailBody}>
             {[item.verseRef, item.selectedText].filter(Boolean).join(' — ')}
@@ -196,6 +216,7 @@ function DayDetailInline({
         items={detail.notes}
         onFeedback={onFeedback}
         onNavigateToBook={onNavigateToBook}
+        styles={styles}
         renderBody={(item) => (
           <Text style={styles.detailBody}>
             {[item.verseRef, item.noteExcerpt].filter(Boolean).join(' — ')}
@@ -207,6 +228,7 @@ function DayDetailInline({
         items={detail.bookmarks}
         onFeedback={onFeedback}
         onNavigateToBook={onNavigateToBook}
+        styles={styles}
         renderBody={(item) => (
           <Text style={styles.detailBody}>
             {[item.verseRef, item.label].filter(Boolean).join(' — ')}
@@ -217,7 +239,13 @@ function DayDetailInline({
   );
 }
 
-function CountLine({ counts }: { counts: PatternActivityCounts }): ReactNode {
+function CountLine({
+  counts,
+  styles,
+}: {
+  counts: PatternActivityCounts;
+  styles: ReturnType<typeof createStyles>;
+}): ReactNode {
   const parts = (Object.keys(counts) as PatternActivityType[])
     .filter((type) => counts[type] > 0)
     .map((type) => `${counts[type]} ${ACTIVITY_LABELS[type]}`);
@@ -230,12 +258,14 @@ function DetailSection<T extends { id: string; connections: PatternConnection[] 
   renderBody,
   onFeedback,
   onNavigateToBook,
+  styles,
 }: {
   title: string;
   items: T[];
   renderBody: (item: T) => ReactNode;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+  styles: ReturnType<typeof createStyles>;
 }): ReactNode {
   if (items.length === 0) return null;
   return (
@@ -248,6 +278,7 @@ function DetailSection<T extends { id: string; connections: PatternConnection[] 
           renderBody={() => renderBody(item)}
           onFeedback={onFeedback}
           onNavigateToBook={onNavigateToBook}
+          styles={styles}
         />
       ))}
     </View>
@@ -259,11 +290,13 @@ function ActivityItemRow<T extends { id: string; connections: PatternConnection[
   renderBody,
   onFeedback,
   onNavigateToBook,
+  styles,
 }: {
   item: T;
   renderBody: () => ReactNode;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+  styles: ReturnType<typeof createStyles>;
 }): ReactNode {
   const [expanded, setExpanded] = useState(item.connections.length > 0);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -289,6 +322,10 @@ function ActivityItemRow<T extends { id: string; connections: PatternConnection[
       <Pressable
         onPress={() => visibleConnections.length > 0 && setExpanded((prev) => !prev)}
         disabled={visibleConnections.length === 0}
+        style={({ pressed }) =>
+          visibleConnections.length > 0 && pressed ? styles.pressed : undefined
+        }
+        accessibilityRole={visibleConnections.length > 0 ? 'button' : 'text'}
       >
         <View style={styles.activityItemHeader}>
           <View style={styles.activityItemBody}>{renderBody()}</View>
@@ -342,7 +379,12 @@ function ActivityItemRow<T extends { id: string; connections: PatternConnection[
                   ) : null}
                   <View style={styles.connActions}>
                     {canOpen ? (
-                      <Pressable onPress={() => handleJumpConnection(connection)} hitSlop={6}>
+                      <Pressable
+                        onPress={() => handleJumpConnection(connection)}
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.connActionBtn, pressed && styles.pressed]}
+                        accessibilityRole="button"
+                      >
                         <Text style={styles.connOpen}>Open →</Text>
                       </Pressable>
                     ) : null}
@@ -357,6 +399,8 @@ function ActivityItemRow<T extends { id: string; connections: PatternConnection[
                         });
                       }}
                       hitSlop={6}
+                      style={({ pressed }) => [styles.connActionBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
                       <Text style={styles.connDismiss}>Not quite</Text>
                     </Pressable>
@@ -378,6 +422,7 @@ function CalendarGrid({
   days,
   selectedDate,
   onSelectDay,
+  calStyles,
 }: {
   currentMonth: Date;
   onPrev: () => void;
@@ -385,6 +430,7 @@ function CalendarGrid({
   days: PatternDaySummary[];
   selectedDate: string | null;
   onSelectDay: (day: PatternDaySummary) => void;
+  calStyles: ReturnType<typeof createCalStyles>;
 }): ReactNode {
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
@@ -407,11 +453,23 @@ function CalendarGrid({
   return (
     <View style={calStyles.calendar}>
       <View style={calStyles.header}>
-        <Pressable onPress={onPrev} hitSlop={8}>
+        <Pressable
+          onPress={onPrev}
+          hitSlop={8}
+          style={({ pressed }) => [calStyles.arrowBtn, pressed && calStyles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Previous month"
+        >
           <Text style={calStyles.arrow}>{'‹'}</Text>
         </Pressable>
         <Text style={calStyles.monthLabel}>{monthName}</Text>
-        <Pressable onPress={onNext} hitSlop={8}>
+        <Pressable
+          onPress={onNext}
+          hitSlop={8}
+          style={({ pressed }) => [calStyles.arrowBtn, pressed && calStyles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Next month"
+        >
           <Text style={calStyles.arrow}>{'›'}</Text>
         </Pressable>
       </View>
@@ -428,8 +486,18 @@ function CalendarGrid({
           const isToday = isCurrentMonth && day === today.getDate();
           const isSelected = selectedDate === key;
           const hasActivity = summary.dotTypes.length > 0;
+          const activityDesc = hasActivity
+            ? `, ${summary.dotTypes.map((t) => ACTIVITY_LABELS[t]).join(', ')}`
+            : '';
           return (
-            <Pressable key={i} style={calStyles.cell} onPress={() => onSelectDay(summary)}>
+            <Pressable
+              key={i}
+              style={({ pressed }) => [calStyles.cell, pressed && calStyles.pressed]}
+              onPress={() => onSelectDay(summary)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
+              accessibilityLabel={`${monthName} ${day}${isToday ? ' (Today)' : ''}${activityDesc}`}
+            >
               <View style={[calStyles.day, isToday && calStyles.dayToday, isSelected && calStyles.daySelected]}>
                 <Text style={[calStyles.dayNum, hasActivity && calStyles.dayHasEntries]}>{day}</Text>
                 <View style={calStyles.dotRow}>
@@ -447,60 +515,147 @@ function CalendarGrid({
   );
 }
 
-const calStyles = StyleSheet.create({
-  calendar: { paddingVertical: 6 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 12 },
-  arrow: { fontFamily: 'Inter, sans-serif', fontSize: 18, color: '#8b7355', paddingHorizontal: 8 },
-  monthLabel: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 18, fontWeight: '600', color: '#3a3530' },
-  weekdayRow: { flexDirection: 'row', paddingBottom: 8 },
-  weekdayText: { flex: 1, textAlign: 'center', fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: '600', color: '#9a9388' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  cell: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', padding: 2 },
-  day: { width: 34, height: 34, borderRadius: 17, justifyContent: 'center', alignItems: 'center' },
-  dayToday: { borderWidth: 1.5, borderColor: '#8b7355' },
-  daySelected: { backgroundColor: '#f0ebe3' },
-  dayNum: { fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#7a7368' },
-  dayHasEntries: { fontWeight: '600', color: '#3a3530' },
-  dot: { width: 5, height: 5, borderRadius: 2.5 },
-  dotRow: { flexDirection: 'row', gap: 3, position: 'absolute', bottom: 2, alignItems: 'center' },
-  moreText: { fontFamily: 'Inter, sans-serif', fontSize: 8, color: '#7a7368', lineHeight: 8 },
-});
+const createCalStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: { opacity: 0.6 },
+    calendar: { paddingVertical: 6 },
+    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 12 },
+    arrowBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+    arrow: { fontFamily: fontFamilies.sansMedium, fontSize: 20, color: colors.accent },
+    monthLabel: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 19,
+      color: colors.textPrimary,
+    },
+    weekdayRow: { flexDirection: 'row', paddingBottom: 8 },
+    weekdayText: {
+      flex: 1,
+      textAlign: 'center',
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    grid: { flexDirection: 'row', flexWrap: 'wrap' },
+    cell: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', padding: 2 },
+    day: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
+    dayToday: { borderWidth: 1.5, borderColor: colors.accent },
+    daySelected: { backgroundColor: colors.accentSoft },
+    dayNum: { fontFamily: fontFamilies.sans, fontSize: 13, color: colors.textSecondary },
+    dayHasEntries: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      color: colors.textPrimary,
+    },
+    dot: { width: 5, height: 5, borderRadius: 2.5 },
+    dotRow: { flexDirection: 'row', gap: 3, position: 'absolute', bottom: 2, alignItems: 'center' },
+    moreText: { fontFamily: fontFamilies.sans, fontSize: 8, color: colors.textSecondary, lineHeight: 8 },
+  });
 
-const styles = StyleSheet.create({
-  root: { gap: 14 },
-  sectionHeaderRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
-  sectionLabel: { fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: '600', letterSpacing: 0.7, textTransform: 'uppercase', color: '#9a9388' },
-  card: { borderWidth: 1, borderColor: '#e8e5e0', backgroundColor: '#ffffff', borderRadius: 12, padding: 15, gap: 10 },
-  hint: { fontFamily: 'Inter, sans-serif', fontSize: 11.5, color: '#9a9388', lineHeight: 17 },
-  selectHint: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontStyle: 'italic', fontSize: 14.5, color: '#9a9388', textAlign: 'center', paddingTop: 4 },
-  legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  legendDot: { width: 6, height: 6, borderRadius: 3 },
-  legendText: { fontFamily: 'Inter, sans-serif', fontSize: 10, color: '#9a9388' },
-  dateLine: { height: 1, backgroundColor: '#e8e5e0', marginVertical: 4 },
-  dayDetailWrap: { gap: 10 },
-  dayDetailHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
-  dateStamp: { fontFamily: 'Inter, sans-serif', fontSize: 12, fontWeight: '500', color: '#9a9388', letterSpacing: 0.4 },
-  detailSection: { gap: 6 },
-  detailSectionTitle: { fontFamily: 'Inter, sans-serif', fontSize: 10.5, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase', color: '#9a9388' },
-  activityItem: { gap: 6, paddingVertical: 4 },
-  activityItemHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  activityItemBody: { flex: 1 },
-  detailBody: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 15.5, lineHeight: 22, color: '#3a3530' },
-  expandChip: { borderWidth: 1, borderColor: '#e8e5e0', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: '#faf9f6' },
-  expandChipText: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: '500', color: '#8b7355' },
-  connectionThread: { gap: 8, paddingTop: 4, paddingLeft: 10 },
-  connectionThreadItem: { flexDirection: 'row' },
-  threadLine: { width: 0, borderLeftWidth: 1.5, marginRight: 10 },
-  connectionThreadContent: { flex: 1, gap: 3 },
-  connectionThreadHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  threadKindDot: { width: 5, height: 5, borderRadius: 2.5 },
-  threadKindText: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: '600', letterSpacing: 0.4, textTransform: 'uppercase', color: '#9a9388' },
-  threadLabel: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 15.5, fontWeight: '600', color: '#3a3530' },
-  threadSummary: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 14, lineHeight: 20, color: '#7a7368' },
-  threadEvidenceList: { gap: 2, paddingTop: 2 },
-  threadEvidenceText: { fontFamily: 'Inter, sans-serif', fontSize: 11, color: '#9a9388', lineHeight: 16 },
-  connActions: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 3 },
-  connOpen: { fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: '600', color: '#8b7355' },
-  connDismiss: { fontFamily: 'Inter, sans-serif', fontSize: 11, color: '#9a9388' },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: { opacity: 0.6 },
+    root: { gap: 14 },
+    sectionHeaderRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+    sectionLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 11,
+      letterSpacing: 0.7,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    card: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      padding: 15,
+      gap: 10,
+    },
+    hint: { fontFamily: fontFamilies.sans, fontSize: 11.5, color: colors.textTertiary, lineHeight: 17 },
+    selectHint: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15,
+      color: colors.textTertiary,
+      textAlign: 'center',
+      paddingTop: 4,
+    },
+    legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    legendDot: { width: 6, height: 6, borderRadius: 3 },
+    legendText: { fontFamily: fontFamilies.sans, fontSize: 10, color: colors.textTertiary },
+    dateLine: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
+    dayDetailWrap: { gap: 10 },
+    dayDetailHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+    dateStamp: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 12,
+      color: colors.textTertiary,
+      letterSpacing: 0.4,
+    },
+    detailSection: { gap: 6 },
+    detailSectionTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 10.5,
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    activityItem: { gap: 6, paddingVertical: 4 },
+    activityItemHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+    activityItemBody: { flex: 1 },
+    detailBody: { fontFamily: fontFamilies.serif, fontSize: 16, lineHeight: 22, color: colors.textPrimary },
+    expandChip: {
+      minHeight: 28,
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      backgroundColor: colors.background,
+    },
+    expandChipText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 10.5,
+      color: colors.accent,
+    },
+    connectionThread: { gap: 8, paddingTop: 4, paddingLeft: 10 },
+    connectionThreadItem: { flexDirection: 'row' },
+    threadLine: { width: 0, borderLeftWidth: 1.5, marginRight: 10 },
+    connectionThreadContent: { flex: 1, gap: 3 },
+    connectionThreadHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    threadKindDot: { width: 5, height: 5, borderRadius: 2.5 },
+    threadKindText: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 10,
+      letterSpacing: 0.4,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    threadLabel: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    threadSummary: { fontFamily: fontFamilies.serif, fontSize: 14.5, lineHeight: 20, color: colors.textSecondary },
+    threadEvidenceList: { gap: 2, paddingTop: 2 },
+    threadEvidenceText: { fontFamily: fontFamilies.sans, fontSize: 11, color: colors.textTertiary, lineHeight: 16 },
+    connActions: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 2 },
+    connActionBtn: { minHeight: 32, justifyContent: 'center', paddingVertical: 4 },
+    connOpen: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    connDismiss: { fontFamily: fontFamilies.sans, fontSize: 11.5, color: colors.textTertiary },
+  });

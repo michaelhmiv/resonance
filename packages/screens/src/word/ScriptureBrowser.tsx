@@ -26,14 +26,14 @@ import {
 } from 'react-native';
 
 import {
-  cardSurface,
-  colors,
   fontFamilies,
   layout,
   listContentContainer,
   radii,
   serifText,
   spacing,
+  useThemeColors,
+  type ThemeColors,
 } from '@resonance/theme';
 import {
   bibleBookId,
@@ -67,8 +67,6 @@ interface CachedWebBooksResponse {
 
 type TestamentFilter = 'ALL' | 'OT' | 'NT';
 
-const BookSeparator = () => <View style={styles.separator} />;
-
 function readCachedBooks(translation: Translation): BookSummary[] | null {
   const raw = getCachedSync<CachedWebBooksResponse | BookSummary[]>(
     `/api/bible/books?translation=${translation.toLowerCase()}`
@@ -92,6 +90,9 @@ export function ScriptureBrowser({
   onOpenChapter,
   ListHeaderComponent,
 }: ScriptureBrowserProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [books, setBooks] = useState<BookSummary[] | null>(() =>
     readCachedBooks(translation)
   );
@@ -100,6 +101,8 @@ export function ScriptureBrowser({
   const [chapterView, setChapterView] = useState<ChapterData | null>(null);
   const [openingBook, setOpeningBook] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const renderSeparator = useCallback(() => <View style={styles.separator} />, [styles]);
 
   // Reset chapter grid if translation changes
   useEffect(() => {
@@ -264,7 +267,11 @@ export function ScriptureBrowser({
             <Pressable
               key={tab.key}
               onPress={() => setTestamentFilter(tab.key)}
-              style={[styles.filterPill, active && styles.filterPillActive]}
+              style={({ pressed }) => [
+                styles.filterPill,
+                active && styles.filterPillActive,
+                pressed && !active && styles.pressed,
+              ]}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
             >
@@ -302,7 +309,6 @@ export function ScriptureBrowser({
               onPress={() => void openBook(book)}
               disabled={!book.available || Boolean(openingBook)}
               style={({ pressed }) => [
-                cardSurface,
                 styles.bookRow,
                 pressed && styles.bookRowPressed,
                 !book.available && styles.bookRowUnavailable,
@@ -321,7 +327,7 @@ export function ScriptureBrowser({
             </Pressable>
           );
         }}
-        ItemSeparatorComponent={BookSeparator}
+        ItemSeparatorComponent={renderSeparator}
         stickySectionHeadersEnabled={false}
         initialNumToRender={24}
         maxToRenderPerBatch={20}
@@ -331,164 +337,170 @@ export function ScriptureBrowser({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  center: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  pressed: {
-    opacity: 0.6,
-  },
-  listContent: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xxl,
-  },
-  listHeaderWrap: {
-    gap: spacing.md,
-    marginBottom: spacing.xs,
-  },
-  filterRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  filterPill: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  filterPillActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  filterPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.textSecondary,
-  },
-  filterPillTextActive: {
-    color: colors.surface,
-  },
-  chapterHeader: {
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  backRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    alignSelf: 'flex-start',
-    minHeight: 36,
-    marginBottom: spacing.xs,
-  },
-  backText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  bookTitle: {
-    ...serifText,
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 28,
-    lineHeight: 34,
-    color: colors.textPrimary,
-  },
-  chapterCountSubtitle: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    color: colors.textTertiary,
-    marginTop: 2,
-  },
-  gridScroll: {
-    flex: 1,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.xxl * 2,
-    gap: spacing.sm,
-  },
-  chapterCell: {
-    width: 48,
-    height: 48,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  chapterCellPressed: {
-    backgroundColor: colors.background,
-    borderColor: colors.accentMuted,
-  },
-  chapterNum: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 15,
-    color: colors.textPrimary,
-  },
-  emptyText: {
-    ...serifText,
-    color: colors.textTertiary,
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.lg,
-  },
-  sectionHeader: {
-    paddingBottom: spacing.sm,
-    paddingTop: spacing.md,
-  },
-  sectionTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 12,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-  },
-  bookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md + 2,
-    paddingHorizontal: layout.cardPadding,
-    borderRadius: radii.sm,
-  },
-  bookRowPressed: {
-    backgroundColor: colors.background,
-  },
-  bookRowUnavailable: {
-    opacity: 0.4,
-  },
-  bookName: {
-    ...serifText,
-    fontSize: 17,
-    color: colors.textPrimary,
-  },
-  chevron: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 20,
-    color: colors.textTertiary,
-  },
-  unavailableLabel: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textTertiary,
-  },
-  separator: {
-    height: 1,
-    backgroundColor: colors.border,
-    marginHorizontal: layout.cardPadding,
-    opacity: 0.5,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    center: {
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    pressed: {
+      opacity: 0.6,
+    },
+    listContent: {
+      paddingTop: spacing.md,
+      paddingBottom: spacing.xxl,
+    },
+    listHeaderWrap: {
+      gap: spacing.md,
+      marginBottom: spacing.xs,
+    },
+    filterRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    filterPill: {
+      minHeight: 34,
+      justifyContent: 'center',
+      paddingVertical: 6,
+      paddingHorizontal: 13,
+      borderRadius: radii.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    filterPillActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    filterPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.textSecondary,
+    },
+    filterPillTextActive: {
+      color: colors.surface,
+    },
+    chapterHeader: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    backRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      alignSelf: 'flex-start',
+      minHeight: 38,
+      marginBottom: spacing.xs,
+    },
+    backText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    bookTitle: {
+      ...serifText,
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 28,
+      lineHeight: 34,
+      color: colors.textPrimary,
+    },
+    chapterCountSubtitle: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      color: colors.textTertiary,
+      marginTop: 2,
+    },
+    gridScroll: {
+      flex: 1,
+    },
+    grid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.xxl * 2,
+      gap: spacing.sm,
+    },
+    chapterCell: {
+      width: 48,
+      height: 48,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    chapterCellPressed: {
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.accentMuted,
+    },
+    chapterNum: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      color: colors.textPrimary,
+    },
+    emptyText: {
+      ...serifText,
+      color: colors.textTertiary,
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.lg,
+    },
+    sectionHeader: {
+      paddingBottom: spacing.sm,
+      paddingTop: spacing.md,
+    },
+    sectionTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12,
+      letterSpacing: 0.6,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    bookRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.md + 2,
+      paddingHorizontal: layout.cardPadding,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+    },
+    bookRowPressed: {
+      backgroundColor: colors.surfaceElevated,
+    },
+    bookRowUnavailable: {
+      opacity: 0.4,
+    },
+    bookName: {
+      ...serifText,
+      fontSize: 17,
+      color: colors.textPrimary,
+    },
+    chevron: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 20,
+      color: colors.textTertiary,
+    },
+    unavailableLabel: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textTertiary,
+    },
+    separator: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginHorizontal: layout.cardPadding,
+      opacity: 0.5,
+    },
+  });

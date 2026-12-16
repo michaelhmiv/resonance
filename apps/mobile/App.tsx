@@ -5,10 +5,11 @@
  * (design spec §4.1, implementation plan Task 1.1)
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Text, View, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
+import * as SystemUI from 'expo-system-ui';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -24,7 +25,7 @@ import {
   Inter_600SemiBold,
 } from '@expo-google-fonts/inter';
 
-import { colors, fontFamilies, spacing } from './src/theme';
+import { ThemeProvider, fontFamilies, spacing, useTheme } from '@resonance/theme';
 import { openDatabase } from './src/db/database';
 import { useDbStore } from './src/db/dbStore';
 import { useSettingsStore } from './src/settings/settingsStore';
@@ -41,12 +42,14 @@ import { backfillUnembeddedHighlights } from './src/embedding/highlightEmbedding
 import { registerOnJournalFlushed } from './src/journal/journalStore';
 import { useBackupStore } from './src/backup/backupStore';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { AppLockGate } from './src/components/AppLockGate';
 
 // Keep the native splash up until fonts + database are ready, then hide
 // it from the effects below (issue #53, P1-15).
 void SplashScreen.preventAutoHideAsync();
 
 function AppContent(): ReactNode {
+  const { colors, isDark } = useTheme();
   const [fontsLoaded] = useFonts({
     CormorantGaramond_400Regular,
     CormorantGaramond_500Medium,
@@ -58,6 +61,11 @@ function AppContent(): ReactNode {
   });
 
   const { status, setLoading, setReady, setError } = useDbStore();
+  const settingsLoaded = useSettingsStore((s) => s.loaded);
+
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
+  }, [colors.background]);
 
   useEffect(() => {
     if (!fontsLoaded) return;
@@ -67,7 +75,7 @@ function AppContent(): ReactNode {
       .then((db) => {
         setReady(db);
         // Load persisted user preferences & encrypted OpenRouter key before background work
-        // so routing mode, auto-embed, and Life Diary gating take effect from first paint.
+        // so routing mode, auto-embed, theme, and App Lock take effect from first paint.
         void Promise.all([
           useSettingsStore.getState().load(),
           useOpenRouterStore.getState().load(),
@@ -121,33 +129,39 @@ function AppContent(): ReactNode {
     };
   }, [status]);
 
+  const appReadyToReveal =
+    fontsLoaded && (status === 'error' || (status === 'ready' && settingsLoaded));
+
   useEffect(() => {
-    if (fontsLoaded && status !== 'loading') {
+    if (appReadyToReveal) {
       void SplashScreen.hideAsync();
     }
-  }, [fontsLoaded, status]);
+  }, [appReadyToReveal]);
 
   if (!fontsLoaded) {
     return (
-      <View style={styles.loading}>
+      <View style={[styles.loading, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <ActivityIndicator color={colors.accent} size="small" />
       </View>
     );
   }
 
-  if (status === 'loading') {
+  if (status === 'loading' || (status === 'ready' && !settingsLoaded)) {
     return (
-      <View style={styles.loading}>
-        <Text style={styles.loadingText}>Resonance</Text>
+      <View style={[styles.loading, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <Text style={[styles.loadingText, { color: colors.accent }]}>Resonance</Text>
       </View>
     );
   }
 
   if (status === 'error') {
     return (
-      <View style={styles.loading}>
-        <Text style={styles.loadingText}>Resonance</Text>
-        <Text style={styles.errorText}>
+      <View style={[styles.loading, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <Text style={[styles.loadingText, { color: colors.accent }]}>Resonance</Text>
+        <Text style={[styles.errorText, { color: colors.textSecondary }]}>
           Could not open the journal database. Please restart the app.
         </Text>
       </View>
@@ -156,9 +170,19 @@ function AppContent(): ReactNode {
 
   return (
     <>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <RootNavigator />
+      <AppLockGate />
     </>
+  );
+}
+
+function ThemedRoot(): ReactNode {
+  const themePref = useSettingsStore((s) => s.theme);
+  return (
+    <ThemeProvider preference={themePref}>
+      <AppContent />
+    </ThemeProvider>
   );
 }
 
@@ -171,7 +195,7 @@ export default function App(): ReactNode {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <AppContent />
+        <ThemedRoot />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -180,20 +204,17 @@ export default function App(): ReactNode {
 const styles = StyleSheet.create({
   loading: {
     flex: 1,
-    backgroundColor: colors.background,
     justifyContent: 'center',
     alignItems: 'center',
   },
   loadingText: {
     fontFamily: fontFamilies.serifSemibold,
     fontSize: 24,
-    color: colors.accent,
     letterSpacing: 0.5,
   },
   errorText: {
     fontFamily: fontFamilies.sans,
     fontSize: 14,
-    color: colors.textSecondary,
     marginTop: spacing.md,
     paddingHorizontal: spacing.xl,
     textAlign: 'center',

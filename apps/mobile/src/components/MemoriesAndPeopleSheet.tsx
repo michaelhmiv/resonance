@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,8 +19,15 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { DiaryMediaItem, DiaryMediaKind, DiaryPerson } from '@resonance/core';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
 
 interface Props {
@@ -37,6 +45,10 @@ export function MemoriesAndPeopleSheet({
   onSelectPerson,
   onSelectMemory,
 }: Props): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+
   const allMedia = useDiaryMediaStore((s) => s.allMedia);
   const people = useDiaryMediaStore((s) => s.people);
 
@@ -61,11 +73,22 @@ export function MemoriesAndPeopleSheet({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View style={styles.screen}>
+      <View
+        style={[
+          styles.screen,
+          { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+        ]}
+      >
         <View style={styles.header}>
           <Text style={styles.title}>Memories & People</Text>
-          <Pressable onPress={onClose} hitSlop={10}>
-            <Feather name="x" size={22} color={colors.textPrimary} />
+          <Pressable
+            onPress={onClose}
+            hitSlop={8}
+            style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Close Memories and People"
+          >
+            <Feather name="x" size={20} color={colors.textPrimary} />
           </Pressable>
         </View>
 
@@ -73,7 +96,13 @@ export function MemoriesAndPeopleSheet({
         <View style={styles.tabsRow}>
           <Pressable
             onPress={() => setTab('gallery')}
-            style={[styles.tabBtn, tab === 'gallery' && styles.tabBtnActive]}
+            style={({ pressed }) => [
+              styles.tabBtn,
+              tab === 'gallery' && styles.tabBtnActive,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === 'gallery' }}
           >
             <Text style={[styles.tabText, tab === 'gallery' && styles.tabTextActive]}>
               Gallery ({allMedia.length})
@@ -81,7 +110,13 @@ export function MemoriesAndPeopleSheet({
           </Pressable>
           <Pressable
             onPress={() => setTab('people')}
-            style={[styles.tabBtn, tab === 'people' && styles.tabBtnActive]}
+            style={({ pressed }) => [
+              styles.tabBtn,
+              tab === 'people' && styles.tabBtnActive,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === 'people' }}
           >
             <Text style={[styles.tabText, tab === 'people' && styles.tabTextActive]}>
               People ({people.length})
@@ -90,7 +125,12 @@ export function MemoriesAndPeopleSheet({
         </View>
 
         {tab === 'people' ? (
-          <ScrollView contentContainerStyle={styles.listBody}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.listBody,
+              { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+            ]}
+          >
             {people.length === 0 ? (
               <Text style={styles.emptyText}>
                 No people tagged yet. Tap "+ Person" on any photo, video, or voice note in your
@@ -104,7 +144,8 @@ export function MemoriesAndPeopleSheet({
                     onSelectPerson(person);
                     onClose();
                   }}
-                  style={styles.personRow}
+                  style={({ pressed }) => [styles.personRow, pressed && styles.pressed]}
+                  accessibilityRole="button"
                 >
                   <View style={styles.avatar}>
                     <Text style={styles.avatarLetter}>
@@ -138,10 +179,13 @@ export function MemoriesAndPeopleSheet({
                 <Pressable
                   key={f.id}
                   onPress={() => setKindFilter(f.id)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.filterPill,
                     kindFilter === f.id && styles.filterPillActive,
+                    pressed && styles.pressed,
                   ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: kindFilter === f.id }}
                 >
                   <Text
                     style={[
@@ -155,7 +199,12 @@ export function MemoriesAndPeopleSheet({
               ))}
             </View>
 
-            <ScrollView contentContainerStyle={styles.gridBody}>
+            <ScrollView
+              contentContainerStyle={[
+                styles.gridBody,
+                { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+              ]}
+            >
               {filteredMedia.length === 0 ? (
                 <Text style={styles.emptyText}>
                   No memories captured here yet. Use the Voice, Photo, or Video bar in your
@@ -170,7 +219,8 @@ export function MemoriesAndPeopleSheet({
                         onSelectMemory(item);
                         onClose();
                       }}
-                      style={styles.tile}
+                      style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
                       {item.kind === 'photo' || (item.kind === 'video' && item.thumbUri) ? (
                         <Image
@@ -214,175 +264,192 @@ export function MemoriesAndPeopleSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  title: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  tabsRow: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    gap: spacing.sm,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-  },
-  tabBtnActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  tabText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  tabTextActive: {
-    color: '#ffffff',
-  },
-  filterRow: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    gap: 6,
-  },
-  filterPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  filterPillActive: {
-    backgroundColor: '#f1ece2',
-    borderColor: colors.accent,
-  },
-  filterPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  filterPillTextActive: {
-    color: colors.accent,
-  },
-  listBody: {
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  gridBody: {
-    padding: spacing.lg,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  tile: {
-    width: '48%',
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  tileImg: {
-    width: '100%',
-    height: 130,
-    backgroundColor: '#ebe6dc',
-  },
-  tileVoice: {
-    height: 130,
-    padding: spacing.sm,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#f5f1e8',
-  },
-  tileVoiceSnippet: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 13,
-    color: colors.textPrimary,
-    textAlign: 'center',
-  },
-  tileVideoBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(28, 25, 21, 0.7)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tileDate: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-    color: colors.textSecondary,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  personRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  avatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#efe9dd',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarLetter: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 18,
-    color: colors.accent,
-  },
-  personName: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 15,
-    color: colors.textPrimary,
-  },
-  personMeta: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
-  emptyText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    lineHeight: 21,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    paddingVertical: spacing.xl,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    title: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tabsRow: {
+      flexDirection: 'row',
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.sm,
+      gap: spacing.sm,
+    },
+    tabBtn: {
+      flex: 1,
+      minHeight: 40,
+      paddingVertical: 9,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tabBtnActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    tabText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    tabTextActive: {
+      color: colors.surface,
+    },
+    filterRow: {
+      flexDirection: 'row',
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.sm,
+      gap: 6,
+    },
+    filterPill: {
+      minHeight: 32,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+    },
+    filterPillActive: {
+      backgroundColor: colors.accentSoft,
+      borderColor: colors.accent,
+    },
+    filterPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    filterPillTextActive: {
+      color: colors.accent,
+    },
+    listBody: {
+      padding: spacing.lg,
+      gap: spacing.sm,
+    },
+    gridBody: {
+      padding: spacing.lg,
+    },
+    grid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
+    tile: {
+      width: '48%',
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    tileImg: {
+      width: '100%',
+      height: 130,
+      backgroundColor: colors.surfaceElevated,
+    },
+    tileVoice: {
+      height: 130,
+      padding: spacing.sm,
+      justifyContent: 'center',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceElevated,
+    },
+    tileVoiceSnippet: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 13,
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    tileVideoBadge: {
+      position: 'absolute',
+      top: 8,
+      right: 8,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: 'rgba(28, 25, 21, 0.7)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tileDate: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.textSecondary,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+    },
+    personRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: 56,
+      padding: spacing.md,
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    avatar: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: colors.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    avatarLetter: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 18,
+      color: colors.accent,
+    },
+    personName: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 15,
+      color: colors.textPrimary,
+    },
+    personMeta: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    emptyText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      lineHeight: 21,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      paddingVertical: spacing.xl,
+    },
+  });
+}

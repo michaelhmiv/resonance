@@ -21,12 +21,12 @@ import {
   View,
 } from 'react-native';
 import {
-  colors,
   fontFamilies,
   highlightColorMeta,
   radii,
-  readerPalette,
   spacing,
+  useReaderPalette,
+  useThemeColors,
   withAlpha,
   type ReaderThemePalette,
 } from '@resonance/theme';
@@ -53,6 +53,8 @@ export interface NoteModalProps {
   onSave: (text: string, meta?: { tags: string[]; color: string }) => void;
   onDelete?: () => void;
   onClose: () => void;
+  /** Optional bottom safe-area inset passed from mobile host. */
+  bottomInset?: number;
 }
 
 export function NoteModal({
@@ -61,26 +63,32 @@ export function NoteModal({
   verseRef,
   initialText,
   initialTags = [],
-  initialColor = colors.highlightGold,
-  theme = readerPalette,
+  initialColor,
+  theme: themeOverride,
   isEdit,
   onSave,
   onDelete,
   onClose,
+  bottomInset = 0,
 }: NoteModalProps): ReactNode {
+  const themeColors = useThemeColors();
+  const defaultPalette = useReaderPalette();
+  const theme = themeOverride ?? defaultPalette;
+  const resolvedInitialColor = initialColor || themeColors.highlightGold;
+
   const [draft, setDraft] = useState(initialText);
   const [tags, setTags] = useState<string[]>(initialTags);
   const [tagInput, setTagInput] = useState('');
-  const [color, setColor] = useState<string>(initialColor);
+  const [color, setColor] = useState<string>(resolvedInitialColor);
 
   useEffect(() => {
     if (visible) {
       setDraft(initialText);
       setTags(initialTags);
       setTagInput('');
-      setColor(initialColor || colors.highlightGold);
+      setColor(initialColor || themeColors.highlightGold);
     }
-  }, [visible, initialText, initialTags, initialColor]);
+  }, [visible, initialText, initialTags, initialColor, themeColors.highlightGold]);
 
   const toggleTag = (tag: string) => {
     const clean = tag.trim().toLowerCase().replace(/^#/, '');
@@ -122,14 +130,23 @@ export function NoteModal({
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.backdrop}
+        style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}
       >
         <Pressable
           style={styles.dismissArea}
           onPress={onClose}
           accessibilityLabel="Close note modal"
         />
-        <View style={[styles.sheet, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.background,
+              borderTopColor: theme.border,
+              paddingBottom: spacing.xl + Math.max(0, bottomInset),
+            },
+          ]}
+        >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerText}>
@@ -175,13 +192,16 @@ export function NoteModal({
                   <Pressable
                     key={c.color}
                     onPress={() => setColor(c.color)}
-                    style={[
+                    style={({ pressed }) => [
                       styles.colorPill,
                       {
                         borderColor: active ? c.color : theme.border,
                         backgroundColor: active ? withAlpha(c.color, 0.22) : theme.surface,
                       },
+                      pressed && { opacity: 0.65 },
                     ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                   >
                     <View style={[styles.colorDot, { backgroundColor: c.color }]} />
                     <Text style={[styles.colorLabel, { color: theme.textPrimary }]}>
@@ -231,13 +251,16 @@ export function NoteModal({
                     <Pressable
                       key={t}
                       onPress={() => toggleTag(t)}
-                      style={[
+                      style={({ pressed }) => [
                         styles.tagPill,
                         {
                           borderColor: selected ? theme.accent : theme.border,
                           backgroundColor: selected ? withAlpha(theme.accent, 0.16) : theme.surface,
                         },
+                        pressed && { opacity: 0.65 },
                       ]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
                     >
                       <Text
                         style={[
@@ -290,8 +313,8 @@ export function NoteModal({
                 pressed && { opacity: 0.7 },
               ]}
             >
-              <CheckIcon size={16} color="#fff" />
-              <Text style={styles.saveText}>Save</Text>
+              <CheckIcon size={16} color={theme.surface} />
+              <Text style={[styles.saveText, { color: theme.surface }]}>Save</Text>
             </Pressable>
           </View>
         </View>
@@ -303,7 +326,6 @@ export function NoteModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 18, 16, 0.46)',
     justifyContent: 'flex-end',
   },
   dismissArea: {
@@ -332,9 +354,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.sm,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -361,8 +383,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    minHeight: 34,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -399,7 +422,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: fontFamilies.sans,
     fontSize: 13.5,
-    paddingVertical: 4,
+    paddingVertical: 6,
   },
   tagPillsWrap: {
     flexDirection: 'row',
@@ -407,8 +430,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   tagPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -438,6 +463,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+    minHeight: 38,
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.sm,
   },
@@ -449,13 +475,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+    minHeight: 40,
     borderRadius: radii.sm,
     paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md + 2,
+    paddingHorizontal: spacing.md + 4,
   },
   saveText: {
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 14,
-    color: '#fff',
   },
 });

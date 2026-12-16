@@ -30,6 +30,8 @@ import {
 export interface FocusState {
   /** id of the segment currently rendered as a TextInput. Null = nothing editable. */
   activeSegmentId: string | null;
+  /** Monotonic counter bumped on every focusSegment() call so re-tapping an already-active segment re-opens the keyboard. */
+  focusNonce: number;
   /** Caret offset within the active segment's text. */
   cursorPosition: number;
   /** Current on-screen keyboard height (px); 0 when hidden. */
@@ -99,6 +101,7 @@ export function segmentContext(
 
 export const useFocusStore = create<FocusState>((set, get) => ({
   activeSegmentId: null,
+  focusNonce: 0,
   cursorPosition: 0,
   keyboardHeight: 0,
 
@@ -110,6 +113,8 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     }
     // Move focus cleanly: the previously-active segment simply re-renders as a
     // static cell next pass (driven by `activeSegmentId` in the renderer).
+    // Always increment `focusNonce` so tapping the page when the keyboard was
+    // dismissed re-invokes `TextInput.focus()` even if `activeSegmentId` did not change.
     const segs = useJournalStore.getState().segments;
     const target = segs.find((s) => s.id === segmentId);
     const pos =
@@ -117,7 +122,11 @@ export const useFocusStore = create<FocusState>((set, get) => ({
         ? cursorPos
         : // Default caret to the end of the segment's existing text.
           (target?.text?.length ?? 0);
-    set({ activeSegmentId: segmentId, cursorPosition: pos });
+    set((state) => ({
+      activeSegmentId: segmentId,
+      focusNonce: state.focusNonce + 1,
+      cursorPosition: pos,
+    }));
   },
 
   blur: () => set({ activeSegmentId: null, cursorPosition: 0 }),

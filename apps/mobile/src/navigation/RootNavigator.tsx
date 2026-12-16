@@ -6,6 +6,8 @@
  */
 
 import {
+  DarkTheme,
+  DefaultTheme,
   NavigationContainer,
   useNavigationContainerRef,
   type NavigatorScreenParams,
@@ -13,18 +15,18 @@ import {
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Feather } from '@expo/vector-icons';
-import { useCallback, useState, type ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, fontFamilies } from '@resonance/theme';
+import { fontFamilies, useTheme } from '@resonance/theme';
 import { JournalScreen } from '../screens/JournalScreen';
 import { WordScreen } from '../screens/WordScreen';
 import { PatternsScreen } from '../screens/PatternsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { OfflineEngineSheet } from '../components/OfflineEngineSheet';
 import { BackgroundActivityBar } from '../components/BackgroundActivityBar';
-import { useBackupStore } from '../backup/backupStore';
+import { useOpenRouterStore } from '../openrouter/openrouterStore';
 
 export type TabParamList = {
   Journal: { filterPersonId?: string; focusSegmentId?: string } | undefined;
@@ -45,6 +47,7 @@ function TabIcon({ name, color }: { name: string; color: string }) {
 }
 
 function Tabs(): ReactNode {
+  const { colors } = useTheme();
   return (
     <Tab.Navigator
       screenOptions={{
@@ -54,12 +57,15 @@ function Tabs(): ReactNode {
           fontFamily: fontFamilies.serifSemibold,
           fontSize: 22,
           letterSpacing: 0.4,
+          color: colors.textPrimary,
         },
         headerStyle: {
           backgroundColor: colors.background,
         },
         headerTintColor: colors.textPrimary,
+        headerShadowVisible: false,
 
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textTertiary,
         tabBarStyle: {
@@ -79,7 +85,6 @@ function Tabs(): ReactNode {
         component={JournalScreen}
         options={{
           tabBarIcon: ({ color }) => <TabIcon name="edit-2" color={color} />,
-          headerRight: SettingsButton,
         }}
       />
       <Tab.Screen
@@ -87,7 +92,6 @@ function Tabs(): ReactNode {
         component={WordScreen}
         options={{
           tabBarIcon: ({ color }) => <TabIcon name="book-open" color={color} />,
-          headerRight: SettingsButton,
         }}
       />
       <Tab.Screen
@@ -95,53 +99,41 @@ function Tabs(): ReactNode {
         component={PatternsScreen}
         options={{
           tabBarIcon: ({ color }) => <TabIcon name="bar-chart-2" color={color} />,
-          headerRight: SettingsButton,
         }}
       />
     </Tab.Navigator>
   );
 }
 
-function SettingsButton() {
-  return null; // Will be wired in App.tsx once navigation ref is available
-}
-
-/**
- * Helper to render the settings gear.  Each tab's `headerRight` passes a
- * `navigation` prop via the options callback — but since we're defining
- * screens statically, we use a shared component that reads the global nav.
- */
-function SettingsGear({ onPress }: { onPress: () => void }) {
-  const showBackupDot = useBackupStore((s) => s.shouldShowErrorBadge());
-  return (
-    <Pressable onPress={onPress} hitSlop={12} style={{ marginRight: 16 }}>
-      <View>
-        <Feather name="settings" size={20} color={colors.textSecondary} />
-        {showBackupDot ? (
-          <View
-            accessibilityLabel="Backup attention needed"
-            style={{
-              position: 'absolute',
-              top: -2,
-              right: -2,
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: '#a85c5c',
-            }}
-          />
-        ) : null}
-      </View>
-    </Pressable>
-  );
-}
-
-export { SettingsGear };
-
 export function RootNavigator(): ReactNode {
+  const { colors, isDark } = useTheme();
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const insets = useSafeAreaInsets();
   const [activeRouteName, setActiveRouteName] = useState<string>('Journal');
+
+  const diaryMediaUnlocked = useOpenRouterStore(
+    (s) =>
+      s.hasKey &&
+      s.routingMode === 'cloud_with_fallback' &&
+      (s.features.voice || s.features.photosAndVideos)
+  );
+
+  const navTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      dark: isDark,
+      colors: {
+        ...base.colors,
+        primary: colors.accent,
+        background: colors.background,
+        card: colors.background,
+        text: colors.textPrimary,
+        border: colors.border,
+        notification: colors.danger,
+      },
+    };
+  }, [isDark, colors]);
 
   const handleStateChange = useCallback(() => {
     const current = navigationRef.getCurrentRoute();
@@ -163,20 +155,21 @@ export function RootNavigator(): ReactNode {
 
   // Position cleanly above the bottom chrome on each screen:
   //   - Settings: no tab bar (insets.bottom + 12)
-  //   - Journal: above tab bar (~54) + DiaryCaptureBar (bottom 14 + height 44) + 14px gap = 126
-  //   - Word / Patterns: above tab bar (~54) + 12px gap = 66
+  //   - Journal with DiaryCaptureBar visible: above tab bar (~54) + dock (~58) + gap = 126
+  //   - Journal without DiaryCaptureBar, Word, Patterns: above tab bar (~54) + 12px gap = 66
   const barBottomOffset =
     insets.bottom +
     (activeRouteName === 'Settings'
       ? 12
-      : activeRouteName === 'Journal'
+      : activeRouteName === 'Journal' && diaryMediaUnlocked
         ? 126
         : 66);
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <NavigationContainer
         ref={navigationRef}
+        theme={navTheme}
         onReady={handleStateChange}
         onStateChange={handleStateChange}
       >
@@ -187,7 +180,9 @@ export function RootNavigator(): ReactNode {
             headerTitleStyle: {
               fontFamily: fontFamilies.serifSemibold,
               fontSize: 20,
+              color: colors.textPrimary,
             },
+            headerShadowVisible: false,
           }}
         >
           <Stack.Screen

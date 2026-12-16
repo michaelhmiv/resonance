@@ -13,6 +13,7 @@ import { memo, useMemo, type ReactNode } from 'react';
 import { Text } from 'react-native';
 import {
   fontFamilies,
+  webFontWeight,
   withAlpha,
   type ReaderThemePalette,
 } from '@resonance/theme';
@@ -219,14 +220,14 @@ export const RichBlockText = memo(function RichBlockText({
             case 'bold':
               inlineStyles.push({
                 fontFamily: fontFamilies.serifSemibold,
-                fontWeight: '600',
+                ...webFontWeight('600'),
               });
               break;
             case 'boldItalic':
               inlineStyles.push({
                 fontFamily: fontFamilies.serifSemibold,
                 fontStyle: 'italic',
-                fontWeight: '600',
+                ...webFontWeight('600'),
               });
               break;
             case 'scripture_ref':

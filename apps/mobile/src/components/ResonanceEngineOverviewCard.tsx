@@ -9,7 +9,7 @@
  *     like re-embedding for a custom model or downloading the free Bible pack).
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -23,7 +23,13 @@ import {
   modelSupportsMultimodalEmbeddings,
   rawUsdToCredits,
 } from '@resonance/core';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import {
   backfillMissingActiveSpaceItems,
   formatShortModelName,
@@ -52,6 +58,8 @@ function ModePill({
   kind: EngineBadgeKind;
   text: string;
 }): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const pillStyle =
     kind === 'cloud'
       ? styles.pillCloud
@@ -94,30 +102,35 @@ function ModePill({
 }
 
 function StatusDot({ status }: { status: ScopeCoverageStatus }): ReactNode {
+  const { colors } = useTheme();
   const bg =
     status === 'ready'
-      ? '#3f734e'
+      ? colors.success
       : status === 'partial'
         ? '#c07a28'
         : status === 'missing'
-          ? '#b85449'
-          : '#b7afa1';
-  return <View style={[styles.statusDot, { backgroundColor: bg }]} />;
+          ? colors.danger
+          : colors.textTertiary;
+  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: bg }} />;
 }
 
 function HealthIcon({ status }: { status: HealthCheckStatus }): ReactNode {
+  const { colors } = useTheme();
   if (status === 'ok') {
-    return <Feather name="check-circle" size={13} color="#3f734e" />;
+    return <Feather name="check-circle" size={13} color={colors.success} />;
   }
   if (status === 'warn') {
     return <Feather name="alert-circle" size={13} color="#c07a28" />;
   }
-  return <Feather name="x-circle" size={13} color="#b85449" />;
+  return <Feather name="x-circle" size={13} color={colors.danger} />;
 }
 
 export function ResonanceEngineOverviewCard({
   onOpenReembedSheet,
 }: Props): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+
   const fundingSource = useOpenRouterStore((s) => s.fundingSource);
   const qualityTier = useOpenRouterStore((s) => s.qualityTier);
   const keyStatus = useOpenRouterStore((s) => s.keyStatus);
@@ -262,13 +275,14 @@ export function ResonanceEngineOverviewCard({
         <Pressable
           onPress={() => void loadReport()}
           hitSlop={10}
+          style={({ pressed }) => [pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Refresh engine status and run health audit"
         >
           {refreshing ? (
             <ActivityIndicator size="small" color={colors.accent} />
           ) : (
-            <Feather name="refresh-cw" size={13} color={colors.textTertiary} />
+            <Feather name="refresh-cw" size={14} color={colors.textTertiary} />
           )}
         </Pressable>
       </View>
@@ -329,7 +343,7 @@ export function ResonanceEngineOverviewCard({
             {/* Collapsible Index Coverage & Health Audit Row */}
             <Pressable
               onPress={() => setCoverageOpen((v) => !v)}
-              style={styles.accordionHeader}
+              style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
               accessibilityRole="button"
             >
               <StatusDot status={accordionDotStatus} />
@@ -392,6 +406,8 @@ export function ResonanceEngineOverviewCard({
                           onPress={() => void loadReport()}
                           hitSlop={8}
                           disabled={refreshing}
+                          style={({ pressed }) => [pressed && styles.pressed]}
+                          accessibilityRole="button"
                         >
                           <Text style={styles.auditRefreshText}>
                             {refreshing ? 'Checking…' : 'Re-verify'}
@@ -419,7 +435,8 @@ export function ResonanceEngineOverviewCard({
                     <Pressable
                       onPress={() => void handleRepairHealth()}
                       disabled={repairing}
-                      style={styles.ctaBtnSecondary}
+                      style={({ pressed }) => [styles.ctaBtnSecondary, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
                       <Feather name="tool" size={14} color={colors.accent} />
                       <Text style={styles.ctaBtnSecondaryText}>
@@ -435,9 +452,10 @@ export function ResonanceEngineOverviewCard({
                   hasKey ? (
                     <Pressable
                       onPress={() => onOpenReembedSheet(pipeline.activeSearchModel)}
-                      style={styles.ctaBtn}
+                      style={({ pressed }) => [styles.ctaBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
-                      <Feather name="layers" size={14} color="#ffffff" />
+                      <Feather name="layers" size={14} color={colors.surface} />
                       <Text style={styles.ctaBtnText}>
                         Re-embed for {formatShortModelName(pipeline.activeSearchModel)}
                       </Text>
@@ -445,7 +463,8 @@ export function ResonanceEngineOverviewCard({
                   ) : pipeline.isVoyage4Space && !report.biblePreembeddedReady ? (
                     <Pressable
                       onPress={() => setEngineSheetVisible(true)}
-                      style={styles.ctaBtnSecondary}
+                      style={({ pressed }) => [styles.ctaBtnSecondary, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
                       <Feather name="download" size={14} color={colors.accent} />
                       <Text style={styles.ctaBtnSecondaryText}>
@@ -456,7 +475,8 @@ export function ResonanceEngineOverviewCard({
                     <Pressable
                       onPress={() => void handleBackfillMissing()}
                       disabled={backfilling}
-                      style={styles.ctaBtnSecondary}
+                      style={({ pressed }) => [styles.ctaBtnSecondary, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
                       <Feather name="zap" size={14} color={colors.accent} />
                       <Text style={styles.ctaBtnSecondaryText}>
@@ -476,257 +496,260 @@ export function ResonanceEngineOverviewCard({
   );
 }
 
-const styles = StyleSheet.create({
-  wrapper: {
-    marginBottom: spacing.lg,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.xs,
-  },
-  sectionTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 12,
-    letterSpacing: 0.9,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  loadingBox: {
-    padding: spacing.lg,
-    alignItems: 'center',
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    padding: spacing.md,
-  },
-  activeModelLine: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  subLine: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  pillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-  },
-  pillCloud: {
-    backgroundColor: '#edf5ef',
-    borderColor: '#bdd7c4',
-  },
-  pillCloudText: {
-    color: '#2f603d',
-  },
-  pillPreembedded: {
-    backgroundColor: '#f3eee2',
-    borderColor: '#dad0bc',
-  },
-  pillPreembeddedText: {
-    color: '#6b532f',
-  },
-  pillLocal: {
-    backgroundColor: '#eef2f6',
-    borderColor: '#cad5e0',
-  },
-  pillLocalText: {
-    color: '#34506b',
-  },
-  pillHybrid: {
-    backgroundColor: '#faf3e6',
-    borderColor: '#e2cca3',
-  },
-  pillHybridText: {
-    color: '#80561b',
-  },
-  pillOff: {
-    backgroundColor: colors.background,
-    borderColor: colors.border,
-  },
-  pillOffText: {
-    color: colors.textTertiary,
-  },
-  accordionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-  },
-  accordionTitle: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13.5,
-    color: colors.textPrimary,
-  },
-  accordionSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  expandedBody: {
-    backgroundColor: colors.background,
-  },
-  noteBox: {
-    padding: spacing.md,
-    gap: 5,
-  },
-  noteText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textPrimary,
-  },
-  noteSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    lineHeight: 16,
-    color: colors.textSecondary,
-  },
-  scopesList: {
-    padding: spacing.md,
-    gap: 10,
-  },
-  scopeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
-  scopeTopLine: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  scopeLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  scopeCount: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  scopeSource: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-    marginTop: 1,
-  },
-  ctaBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    marginTop: 4,
-    paddingVertical: 10,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  ctaBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: '#ffffff',
-  },
-  ctaBtnSecondary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    marginTop: 4,
-    paddingVertical: 9,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  ctaBtnSecondaryText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  auditBox: {
-    marginTop: 4,
-    padding: 10,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    gap: 8,
-  },
-  auditHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  auditTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11.5,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-  },
-  auditRefreshText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.accent,
-  },
-  auditRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  auditLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.textPrimary,
-  },
-  auditDetail: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    lineHeight: 15.5,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-  actionNoteText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: '#3f734e',
-    marginTop: 2,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
+    wrapper: {
+      marginBottom: spacing.lg,
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.xs,
+    },
+    sectionTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12,
+      letterSpacing: 0.9,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    loadingBox: {
+      padding: spacing.lg,
+      alignItems: 'center',
+    },
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      padding: spacing.md,
+    },
+    activeModelLine: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    subLine: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    pill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: StyleSheet.hairlineWidth,
+    },
+    pillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+    },
+    pillCloud: {
+      backgroundColor: colors.successSoft,
+      borderColor: colors.successBorder,
+    },
+    pillCloudText: {
+      color: colors.success,
+    },
+    pillPreembedded: {
+      backgroundColor: colors.accentSoft,
+      borderColor: colors.border,
+    },
+    pillPreembeddedText: {
+      color: colors.accent,
+    },
+    pillLocal: {
+      backgroundColor: isDark ? '#1e2730' : '#eef2f6',
+      borderColor: isDark ? '#324252' : '#cad5e0',
+    },
+    pillLocalText: {
+      color: isDark ? '#98b4d0' : '#34506b',
+    },
+    pillHybrid: {
+      backgroundColor: isDark ? '#2c2418' : '#faf3e6',
+      borderColor: isDark ? '#4d3e26' : '#e2cca3',
+    },
+    pillHybridText: {
+      color: isDark ? '#ddb472' : '#80561b',
+    },
+    pillOff: {
+      backgroundColor: colors.background,
+      borderColor: colors.border,
+    },
+    pillOffText: {
+      color: colors.textTertiary,
+    },
+    accordionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      minHeight: 48,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+    },
+    accordionTitle: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.textPrimary,
+    },
+    accordionSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    expandedBody: {
+      backgroundColor: colors.background,
+    },
+    noteBox: {
+      padding: spacing.md,
+      gap: 5,
+    },
+    noteText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textPrimary,
+    },
+    noteSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      lineHeight: 16,
+      color: colors.textSecondary,
+    },
+    scopesList: {
+      padding: spacing.md,
+      gap: 10,
+    },
+    scopeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
+    },
+    scopeTopLine: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.xs,
+    },
+    scopeLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    scopeCount: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    scopeSource: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+      marginTop: 1,
+    },
+    ctaBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      minHeight: 42,
+      marginTop: 4,
+      paddingVertical: 10,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accent,
+    },
+    ctaBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.surface,
+    },
+    ctaBtnSecondary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      minHeight: 42,
+      marginTop: 4,
+      paddingVertical: 9,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    ctaBtnSecondaryText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    auditBox: {
+      marginTop: 4,
+      padding: 10,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      gap: 8,
+    },
+    auditHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    auditTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11.5,
+      letterSpacing: 0.4,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    auditRefreshText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    auditRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+    },
+    auditLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.textPrimary,
+    },
+    auditDetail: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      lineHeight: 15.5,
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    actionNoteText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.success,
+      marginTop: 2,
+    },
+  });
+}

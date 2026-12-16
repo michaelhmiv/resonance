@@ -275,6 +275,23 @@ try {
     journalScreenSrc.includes('handleEmptyAreaPress'),
     'JournalScreen must wire the empty-area tap target below the last segment (handleEmptyAreaPress)'
   );
+  assert.ok(
+    focusSrc.includes('focusNonce: state.focusNonce + 1') &&
+      journalScreenSrc.includes('focusNonce'),
+    'focusManager and JournalScreen must bump and observe focusNonce so repeat taps re-open a dismissed keyboard'
+  );
+  assert.ok(
+    journalScreenSrc.includes('keyboardShouldPersistTaps="handled"'),
+    'JournalScreen FlashList must set keyboardShouldPersistTaps="handled" so controls fire on first tap'
+  );
+  assert.ok(
+    journalScreenSrc.includes('onSelectionChange'),
+    'ActiveSegmentInput must track selection changes so Backspace only merges at offset 0'
+  );
+  assert.ok(
+    journalScreenSrc.includes('footerMinHeight'),
+    'JournalScreen must compute a dynamic footerMinHeight so the tap-to-write area fills the viewport'
+  );
 
   console.log('✓ All Resonance Multiple Journals contract checks passed (§8.1).');
 } finally {

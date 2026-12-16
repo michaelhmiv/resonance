@@ -6,6 +6,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
   type ReactElement,
   type ReactNode,
@@ -21,14 +22,14 @@ import {
 import { ChevronDownIcon, ChevronRightIcon } from '@resonance/ui';
 
 import {
-  cardSurface,
-  colors,
   fontFamilies,
   layout,
   listContentContainer,
   radii,
   serifText,
   spacing,
+  useThemeColors,
+  type ThemeColors,
 } from '@resonance/theme';
 import {
   getCachedSync,
@@ -62,8 +63,6 @@ interface CachedWebLibraryResponse {
     enabled?: boolean;
   }>;
 }
-
-const PackageSeparator = () => <View style={styles.packageGap} />;
 
 function readCachedPackages(): LibraryPackage[] | null {
   const raw = getCachedSync<CachedWebLibraryResponse>('/api/library/books');
@@ -118,6 +117,9 @@ export function LibraryBrowser({
   libraryRevision = 0,
   ListHeaderComponent,
 }: LibraryBrowserProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [packages, setPackages] = useState<LibraryPackage[] | null>(() =>
     readCachedPackages()
   );
@@ -128,6 +130,8 @@ export function LibraryBrowser({
   });
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
+
+  const renderPackageSep = useCallback(() => <View style={styles.packageGap} />, [styles]);
 
   useEffect(() => {
     let cancelled = false;
@@ -218,7 +222,7 @@ export function LibraryBrowser({
           {onOpenCatalog ? (
             <Pressable
               onPress={onOpenCatalog}
-              style={styles.importEmptyBtn}
+              style={({ pressed }) => [styles.importEmptyBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Browse Library catalog"
             >
@@ -228,7 +232,7 @@ export function LibraryBrowser({
           {onOpenImport ? (
             <Pressable
               onPress={onOpenImport}
-              style={styles.importEmptySecondaryBtn}
+              style={({ pressed }) => [styles.importEmptySecondaryBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Add books from device folder"
             >
@@ -248,7 +252,7 @@ export function LibraryBrowser({
           {onOpenCatalog ? (
             <Pressable
               onPress={onOpenCatalog}
-              style={styles.importBarBtn}
+              style={({ pressed }) => [styles.importBarBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Browse Library catalog"
             >
@@ -258,7 +262,7 @@ export function LibraryBrowser({
           {onOpenImport ? (
             <Pressable
               onPress={onOpenImport}
-              style={styles.importBarSecondaryBtn}
+              style={({ pressed }) => [styles.importBarSecondaryBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Add books from device folder"
             >
@@ -278,7 +282,7 @@ export function LibraryBrowser({
           </Text>
           <Pressable
             onPress={() => void dismissOnboarding()}
-            style={styles.onboardingDismiss}
+            style={({ pressed }) => [styles.onboardingDismiss, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
           >
@@ -303,7 +307,6 @@ export function LibraryBrowser({
               <Pressable
                 onPress={() => togglePackage(pkg.package_id)}
                 style={({ pressed }) => [
-                  cardSurface,
                   styles.packageHeader,
                   pressed && styles.packageHeaderPressed,
                 ]}
@@ -355,9 +358,15 @@ export function LibraryBrowser({
                           <View style={styles.bookRightActions}>
                             {book.isPersonal && onEditBookMetadata ? (
                               <Pressable
-                                onPress={() => onEditBookMetadata(book)}
+                                onPress={(e) => {
+                                  e.stopPropagation();
+                                  onEditBookMetadata(book);
+                                }}
                                 hitSlop={8}
-                                style={styles.editMetaBtn}
+                                style={({ pressed }) => [
+                                  styles.editMetaBtn,
+                                  pressed && styles.pressed,
+                                ]}
                                 accessibilityRole="button"
                                 accessibilityLabel={`Edit metadata for ${book.title ?? book.id}`}
                               >
@@ -378,234 +387,253 @@ export function LibraryBrowser({
             </View>
           );
         }}
-        ItemSeparatorComponent={PackageSeparator}
+        ItemSeparatorComponent={renderPackageSep}
       />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  center: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  listContent: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xxl,
-  },
-  listHeaderWrap: {
-    gap: spacing.md,
-    marginBottom: spacing.md,
-  },
-  emptyHeaderWrap: {
-    width: '100%',
-    paddingHorizontal: layout.screenPaddingX,
-    marginBottom: spacing.lg,
-  },
-  packageGap: {
-    height: spacing.md,
-  },
-  emptyTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 20,
-    color: colors.textSecondary,
-    marginBottom: spacing.sm,
-  },
-  emptyDescription: {
-    ...serifText,
-    fontSize: 15,
-    color: colors.textTertiary,
-    textAlign: 'center',
-    paddingHorizontal: layout.screenPaddingX,
-  },
-  packageSection: {
-    borderRadius: radii.md,
-    overflow: 'hidden',
-  },
-  packageHeader: {
-    paddingHorizontal: layout.cardPadding,
-    paddingVertical: spacing.lg,
-    borderRadius: radii.md,
-  },
-  packageHeaderPressed: {
-    backgroundColor: colors.background,
-  },
-  packageHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  packageHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  packageLabel: {
-    flex: 1,
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 19,
-    color: colors.textPrimary,
-  },
-  bookCount: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13.5,
-    color: colors.textTertiary,
-  },
-  booksList: {
-    paddingLeft: spacing.md,
-    paddingTop: spacing.xs,
-  },
-  bookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-    paddingLeft: spacing.sm,
-    paddingRight: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  bookRowPressed: {
-    opacity: 0.6,
-  },
-  bookTitle: {
-    ...serifText,
-    fontSize: 16,
-    color: colors.textPrimary,
-  },
-  bookAuthor: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: colors.textTertiary,
-    marginTop: spacing.xs,
-  },
-  onboardingCard: {
-    padding: layout.cardPadding,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    gap: spacing.sm,
-  },
-  onboardingTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 17,
-    color: colors.textPrimary,
-  },
-  onboardingBody: {
-    ...serifText,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.textSecondary,
-  },
-  onboardingDismiss: {
-    alignSelf: 'flex-end',
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-  },
-  onboardingDismissText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  emptyActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-    flexWrap: 'wrap',
-  },
-  importEmptyBtn: {
-    paddingHorizontal: spacing.xl,
-    paddingVertical: 11,
-    borderRadius: radii.md,
-    backgroundColor: colors.accent,
-  },
-  importEmptyBtnText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.surface,
-  },
-  importEmptySecondaryBtn: {
-    paddingHorizontal: spacing.xl,
-    paddingVertical: 11,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  importEmptySecondaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  importBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  importBarBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: radii.md,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-  },
-  importBarBtnText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13.5,
-    color: colors.surface,
-  },
-  importBarSecondaryBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    alignItems: 'center',
-  },
-  importBarSecondaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13.5,
-    color: colors.accent,
-  },
-  bookRowWrap: {
-    width: '100%',
-  },
-  bookMetaCol: {
-    flex: 1,
-    paddingRight: spacing.sm,
-  },
-  bookPersonalMeta: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    color: colors.accent,
-    marginTop: 2,
-  },
-  bookRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  editMetaBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  editMetaBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.accent,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.65,
+    },
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    center: {
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    listContent: {
+      paddingTop: spacing.md,
+      paddingBottom: spacing.xxl,
+    },
+    listHeaderWrap: {
+      gap: spacing.md,
+      marginBottom: spacing.md,
+    },
+    emptyHeaderWrap: {
+      width: '100%',
+      paddingHorizontal: layout.screenPaddingX,
+      marginBottom: spacing.lg,
+    },
+    packageGap: {
+      height: spacing.md,
+    },
+    emptyTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 20,
+      color: colors.textSecondary,
+      marginBottom: spacing.sm,
+    },
+    emptyDescription: {
+      ...serifText,
+      fontSize: 15,
+      color: colors.textTertiary,
+      textAlign: 'center',
+      paddingHorizontal: layout.screenPaddingX,
+    },
+    packageSection: {
+      borderRadius: radii.md,
+      overflow: 'hidden',
+    },
+    packageHeader: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      paddingHorizontal: layout.cardPadding,
+      paddingVertical: spacing.lg,
+      borderRadius: radii.md,
+    },
+    packageHeaderPressed: {
+      backgroundColor: colors.surfaceElevated,
+    },
+    packageHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    packageHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    packageLabel: {
+      flex: 1,
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 19,
+      color: colors.textPrimary,
+    },
+    bookCount: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.textTertiary,
+    },
+    booksList: {
+      paddingLeft: spacing.md,
+      paddingTop: spacing.xs,
+    },
+    bookRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.md,
+      paddingLeft: spacing.sm,
+      paddingRight: spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    bookRowPressed: {
+      opacity: 0.6,
+    },
+    bookTitle: {
+      ...serifText,
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    bookAuthor: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.textTertiary,
+      marginTop: spacing.xs,
+    },
+    onboardingCard: {
+      padding: layout.cardPadding,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      gap: spacing.sm,
+    },
+    onboardingTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 17,
+      color: colors.textPrimary,
+    },
+    onboardingBody: {
+      ...serifText,
+      fontSize: 15,
+      lineHeight: 22,
+      color: colors.textSecondary,
+    },
+    onboardingDismiss: {
+      alignSelf: 'flex-end',
+      minHeight: 36,
+      justifyContent: 'center',
+      paddingVertical: spacing.xs,
+      paddingHorizontal: spacing.md,
+    },
+    onboardingDismissText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    emptyActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      marginTop: spacing.lg,
+      flexWrap: 'wrap',
+    },
+    importEmptyBtn: {
+      minHeight: 42,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.xl,
+      paddingVertical: 11,
+      borderRadius: radii.md,
+      backgroundColor: colors.accent,
+    },
+    importEmptyBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.surface,
+    },
+    importEmptySecondaryBtn: {
+      minHeight: 42,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.xl,
+      paddingVertical: 11,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    importEmptySecondaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    importBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    importBarBtn: {
+      flex: 1,
+      minHeight: 42,
+      justifyContent: 'center',
+      paddingVertical: 10,
+      borderRadius: radii.md,
+      backgroundColor: colors.accent,
+      alignItems: 'center',
+    },
+    importBarBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13.5,
+      color: colors.surface,
+    },
+    importBarSecondaryBtn: {
+      flex: 1,
+      minHeight: 42,
+      justifyContent: 'center',
+      paddingVertical: 10,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      alignItems: 'center',
+    },
+    importBarSecondaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.accent,
+    },
+    bookRowWrap: {
+      width: '100%',
+    },
+    bookMetaCol: {
+      flex: 1,
+      paddingRight: spacing.sm,
+    },
+    bookPersonalMeta: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.accent,
+      marginTop: 2,
+    },
+    bookRightActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    editMetaBtn: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    editMetaBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.accent,
+    },
+  });

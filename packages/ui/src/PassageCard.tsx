@@ -8,18 +8,18 @@
  * (design spec §6.4: search results as passage cards)
  */
 
-import { type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 
 import {
-  cardSurface,
-  colors,
   fontFamilies,
   layout,
   metadataText,
   radii,
   serifQuote,
   spacing,
+  useThemeColors,
+  type ThemeColors,
 } from '@resonance/theme';
 
 export interface PassageCardProps {
@@ -39,8 +39,11 @@ export function PassageCard({
   onPressRead,
   note,
 }: PassageCardProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
-    <View style={[cardSurface, styles.card, { padding: layout.cardPadding }]}>
+    <View style={[styles.card, { padding: layout.cardPadding }]}>
       <Text style={styles.quote}>"{text}"</Text>
 
       <View style={styles.footer}>
@@ -52,9 +55,10 @@ export function PassageCard({
           <Pressable
             onPress={onPressRead}
             hitSlop={8}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
             accessibilityRole="button"
           >
-            <Text style={styles.action}>Read in Word</Text>
+            <Text style={styles.action}>Read in Word →</Text>
           </Pressable>
         ) : null}
       </View>
@@ -62,42 +66,54 @@ export function PassageCard({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    borderRadius: radii.md,
-  },
-  quote: {
-    ...serifQuote,
-    fontStyle: 'italic',
-    color: colors.textPrimary,
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    marginTop: spacing.md,
-  },
-  sourceWrap: {
-    flexShrink: 1,
-  },
-  source: {
-    ...metadataText,
-    color: colors.textSecondary,
-    textTransform: 'none',
-  },
-  note: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.textTertiary,
-    marginTop: spacing.xs,
-  },
-  action: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    letterSpacing: 0.3,
-    color: colors.accent,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.6,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radii.md,
+    },
+    quote: {
+      ...serifQuote,
+      fontStyle: 'italic',
+      color: colors.textPrimary,
+    },
+    footer: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      marginTop: spacing.md,
+    },
+    sourceWrap: {
+      flexShrink: 1,
+    },
+    source: {
+      ...metadataText,
+      color: colors.textSecondary,
+      textTransform: 'none',
+    },
+    note: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.textTertiary,
+      marginTop: spacing.xs,
+    },
+    actionBtn: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingVertical: 4,
+    },
+    action: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      letterSpacing: 0.3,
+      color: colors.accent,
+    },
+  });

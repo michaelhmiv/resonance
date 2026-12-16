@@ -32,12 +32,13 @@ import {
 } from 'react-native';
 
 import {
-  colors,
   fontFamilies,
   layout,
   listContentContainer,
   radii,
   spacing,
+  useThemeColors,
+  type ThemeColors,
 } from '@resonance/theme';
 import {
   parseReferenceQuery,
@@ -54,8 +55,6 @@ interface SearchScreenProps {
   onOpenScripture: (bookName: string, chapter: number, verse?: number) => void;
   onOpenLibrary?: (bookId: string, passageId?: number) => void;
 }
-
-const ResultSeparator = () => <View style={styles.separator} />;
 
 const SCOPES: Array<{ id: SearchScope; label: string }> = [
   { id: 'all', label: 'All' },
@@ -75,6 +74,8 @@ export function SearchScreen({
   onOpenScripture,
   onOpenLibrary,
 }: SearchScreenProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useDataLayer();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SearchScope>('all');
@@ -84,6 +85,8 @@ export function SearchScreen({
   const [searched, setSearched] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seqRef = useRef(0);
+
+  const renderSep = useCallback(() => <View style={styles.separator} />, [styles]);
 
   const smartJump = useMemo(() => parseReferenceQuery(query), [query]);
 
@@ -233,7 +236,7 @@ export function SearchScreen({
             <Pressable
               onPress={handleClear}
               hitSlop={8}
-              style={styles.clearBtn}
+              style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Clear search"
             >
@@ -245,6 +248,7 @@ export function SearchScreen({
         <Pressable
           onPress={onCancel}
           hitSlop={8}
+          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Cancel search"
         >
@@ -256,6 +260,7 @@ export function SearchScreen({
       <View style={styles.controlsBlock}>
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.pillRow}
         >
@@ -265,7 +270,11 @@ export function SearchScreen({
               <Pressable
                 key={s.id}
                 onPress={() => handleScopeChange(s.id)}
-                style={[styles.scopePill, active && styles.scopePillActive]}
+                style={({ pressed }) => [
+                  styles.scopePill,
+                  active && styles.scopePillActive,
+                  pressed && !active && styles.pressed,
+                ]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
               >
@@ -289,7 +298,11 @@ export function SearchScreen({
               <Pressable
                 key={m.id}
                 onPress={() => handleModeChange(m.id)}
-                style={[styles.modeChip, active && styles.modeChipActive]}
+                style={({ pressed }) => [
+                  styles.modeChip,
+                  active && styles.modeChipActive,
+                  pressed && styles.pressed,
+                ]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
               >
@@ -315,7 +328,7 @@ export function SearchScreen({
                 smartJump.verseStart
               )
             }
-            style={styles.jumpCard}
+            style={({ pressed }) => [styles.jumpCard, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel={`Jump directly to ${smartJump.label}`}
           >
@@ -349,6 +362,7 @@ export function SearchScreen({
           }
           contentContainerStyle={[listContentContainer, styles.resultsContent]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           renderItem={({ item: hit }) => {
             const canOpen =
               (hit.translation != null && hit.chapter != null) ||
@@ -385,185 +399,201 @@ export function SearchScreen({
               </View>
             );
           }}
-          ItemSeparatorComponent={ResultSeparator}
+          ItemSeparatorComponent={renderSep}
         />
       )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.md,
-  },
-  inputWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    paddingLeft: spacing.md,
-    paddingRight: spacing.sm,
-  },
-  input: {
-    flex: 1,
-    fontFamily: fontFamilies.serif,
-    fontSize: 16.5,
-    color: colors.textPrimary,
-    paddingVertical: spacing.sm + 3,
-  },
-  clearBtn: {
-    padding: 6,
-  },
-  cancelText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 15,
-    color: colors.accent,
-  },
-  controlsBlock: {
-    gap: spacing.xs + 2,
-    paddingTop: spacing.sm + 2,
-    paddingBottom: spacing.sm,
-  },
-  pillRow: {
-    flexDirection: 'row',
-    gap: spacing.xs + 2,
-    paddingHorizontal: layout.screenPaddingX,
-  },
-  scopePill: {
-    paddingVertical: 6,
-    paddingHorizontal: 13,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  scopePillActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  scopePillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.textSecondary,
-  },
-  scopePillTextActive: {
-    color: colors.surface,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: spacing.xs + 2,
-    paddingHorizontal: layout.screenPaddingX,
-  },
-  modeChip: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  modeChipActive: {
-    borderColor: colors.accent,
-    backgroundColor: '#f5efe6',
-  },
-  modeChipText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-  },
-  modeChipTextActive: {
-    color: colors.accent,
-  },
-  jumpWrap: {
-    paddingHorizontal: layout.screenPaddingX,
-    paddingBottom: spacing.sm,
-  },
-  jumpCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#f6f1e7',
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.accentMuted,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-  },
-  jumpLeft: {
-    gap: 1,
-  },
-  jumpEyebrow: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 10.5,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    color: colors.textTertiary,
-  },
-  jumpTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 18,
-    color: colors.textPrimary,
-  },
-  jumpAction: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13.5,
-    color: colors.accent,
-  },
-  resultsContent: {
-    paddingBottom: spacing.xxl,
-  },
-  separator: {
-    height: spacing.md,
-  },
-  hitWrap: {
-    gap: 4,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingLeft: 4,
-  },
-  badgeText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-    color: colors.accent,
-  },
-  noteStrip: {
-    marginLeft: spacing.md,
-    borderLeftWidth: 2.5,
-    borderLeftColor: colors.accentMuted,
-    paddingLeft: spacing.sm,
-    paddingVertical: 3,
-  },
-  noteStripText: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  emptyWrap: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-  },
-  emptyText: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 16,
-    color: colors.textTertiary,
-    textAlign: 'center',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.6,
+    },
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    searchBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.md,
+    },
+    inputWrap: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      paddingLeft: spacing.md,
+      paddingRight: spacing.xs,
+    },
+    input: {
+      flex: 1,
+      fontFamily: fontFamilies.serif,
+      fontSize: 16.5,
+      color: colors.textPrimary,
+      paddingVertical: spacing.sm + 3,
+    },
+    clearBtn: {
+      width: 34,
+      height: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cancelBtn: {
+      minHeight: 38,
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    cancelText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      color: colors.accent,
+    },
+    controlsBlock: {
+      gap: spacing.xs + 2,
+      paddingTop: spacing.sm + 2,
+      paddingBottom: spacing.sm,
+    },
+    pillRow: {
+      flexDirection: 'row',
+      gap: spacing.xs + 2,
+      paddingHorizontal: layout.screenPaddingX,
+    },
+    scopePill: {
+      minHeight: 34,
+      justifyContent: 'center',
+      paddingVertical: 6,
+      paddingHorizontal: 13,
+      borderRadius: radii.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    scopePillActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    scopePillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.textSecondary,
+    },
+    scopePillTextActive: {
+      color: colors.surface,
+    },
+    modeRow: {
+      flexDirection: 'row',
+      gap: spacing.xs + 2,
+      paddingHorizontal: layout.screenPaddingX,
+    },
+    modeChip: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingVertical: 5,
+      paddingHorizontal: 12,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    modeChipActive: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentSoft,
+    },
+    modeChipText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textTertiary,
+    },
+    modeChipTextActive: {
+      color: colors.accent,
+    },
+    jumpWrap: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingBottom: spacing.sm,
+    },
+    jumpCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.accentSoft,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.accentMuted,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm + 2,
+    },
+    jumpLeft: {
+      gap: 1,
+    },
+    jumpEyebrow: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 10.5,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+      color: colors.textTertiary,
+    },
+    jumpTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 18,
+      color: colors.textPrimary,
+    },
+    jumpAction: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13.5,
+      color: colors.accent,
+    },
+    resultsContent: {
+      paddingBottom: spacing.xxl,
+    },
+    separator: {
+      height: spacing.md,
+    },
+    hitWrap: {
+      gap: 4,
+    },
+    badgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingLeft: 4,
+    },
+    badgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    noteStrip: {
+      marginLeft: spacing.md,
+      borderLeftWidth: 2.5,
+      borderLeftColor: colors.accentMuted,
+      paddingLeft: spacing.sm,
+      paddingVertical: 3,
+    },
+    noteStripText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+    emptyWrap: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: spacing.xl,
+    },
+    emptyText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 16,
+      color: colors.textTertiary,
+      textAlign: 'center',
+    },
+  });

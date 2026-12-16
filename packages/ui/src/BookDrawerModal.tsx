@@ -10,7 +10,7 @@
  *   3. Bookmarks  — Bookmarks in this book with 1-tap jump & remove.
  */
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Modal,
   Pressable,
@@ -25,6 +25,7 @@ import {
   highlightColorMeta,
   radii,
   spacing,
+  useThemeColors,
   withAlpha,
   type ReaderThemePalette,
 } from '@resonance/theme';
@@ -61,6 +62,8 @@ export interface BookDrawerModalProps {
   onJumpToBookmark?: (bookmark: Bookmark) => void;
   onRemoveBookmark?: (verseRef: string) => void;
   onClose: () => void;
+  /** Optional bottom safe-area inset passed from mobile host. */
+  bottomInset?: number;
 }
 
 export function BookDrawerModal({
@@ -83,11 +86,20 @@ export function BookDrawerModal({
   onJumpToBookmark,
   onRemoveBookmark,
   onClose,
+  bottomInset = 0,
 }: BookDrawerModalProps): ReactNode {
+  const themeColors = useThemeColors();
   const [tab, setTab] = useState<BookDrawerTab>(initialTab);
   const [tocQuery, setTocQuery] = useState('');
   const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [collapsedParents, setCollapsedParents] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (visible) {
+      setTab(initialTab);
+      setTocQuery('');
+    }
+  }, [visible, initialTab]);
 
   const toggleParent = (parentId: string) => {
     setCollapsedParents((prev) => {
@@ -125,9 +137,11 @@ export function BookDrawerModal({
     [totalChapters]
   );
 
+  const listBottomPad = spacing.xxl + Math.max(0, bottomInset);
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}>
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Close book drawer" />
         <View
           style={[
@@ -150,7 +164,7 @@ export function BookDrawerModal({
             <Pressable
               onPress={onClose}
               hitSlop={10}
-              style={styles.closeBtn}
+              style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Close"
             >
@@ -172,9 +186,10 @@ export function BookDrawerModal({
                 <Pressable
                   key={t.id}
                   onPress={() => setTab(t.id)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.tabBtn,
                     active && { borderBottomWidth: 2, borderBottomColor: theme.accent },
+                    pressed && styles.pressed,
                   ]}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
@@ -195,7 +210,9 @@ export function BookDrawerModal({
           {/* Tab 1: Contents */}
           {tab === 'contents' ? (
             isScripture ? (
-              <ScrollView contentContainerStyle={styles.chapterGrid}>
+              <ScrollView
+                contentContainerStyle={[styles.chapterGrid, { paddingBottom: listBottomPad }]}
+              >
                 {scriptureChapters.map((ch) => {
                   const isCurrent = ch === currentChapterNumber;
                   return (
@@ -205,12 +222,13 @@ export function BookDrawerModal({
                         onSelectScriptureChapter?.(ch);
                         onClose();
                       }}
-                      style={[
+                      style={({ pressed }) => [
                         styles.chapterChip,
                         {
                           backgroundColor: isCurrent ? theme.accent : theme.background,
                           borderColor: isCurrent ? theme.accent : theme.border,
                         },
+                        pressed && styles.pressed,
                       ]}
                       accessibilityRole="button"
                       accessibilityLabel={`Chapter ${ch}`}
@@ -240,7 +258,10 @@ export function BookDrawerModal({
                     />
                   </View>
                 ) : null}
-                <ScrollView contentContainerStyle={styles.listContent}>
+                <ScrollView
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}
+                >
                   {visibleChapters.map((ch) => {
                     const isCurrent = ch.orderIndex === currentChapterIndex;
                     const hasChildren = parentIdsWithChildren.has(ch.id);
@@ -260,7 +281,8 @@ export function BookDrawerModal({
                           <Pressable
                             onPress={() => toggleParent(ch.id)}
                             hitSlop={8}
-                            style={styles.accordionBtn}
+                            style={({ pressed }) => [styles.accordionBtn, pressed && styles.pressed]}
+                            accessibilityRole="button"
                             accessibilityLabel={isCollapsed ? 'Expand section' : 'Collapse section'}
                           >
                             {isCollapsed ? (
@@ -278,7 +300,7 @@ export function BookDrawerModal({
                             onSelectLibraryChapter?.(ch.orderIndex);
                             onClose();
                           }}
-                          style={styles.tocMainBtn}
+                          style={({ pressed }) => [styles.tocMainBtn, pressed && styles.pressed]}
                           accessibilityRole="button"
                           accessibilityLabel={ch.title}
                         >
@@ -328,13 +350,16 @@ export function BookDrawerModal({
                 >
                   <Pressable
                     onPress={() => setColorFilter(null)}
-                    style={[
+                    style={({ pressed }) => [
                       styles.filterChip,
                       {
                         borderColor: !colorFilter ? theme.accent : theme.border,
                         backgroundColor: !colorFilter ? withAlpha(theme.accent, 0.14) : theme.background,
                       },
+                      pressed && styles.pressed,
                     ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: !colorFilter }}
                   >
                     <Text style={[styles.filterChipText, { color: !colorFilter ? theme.accent : theme.textSecondary }]}>
                       All ({highlights.length})
@@ -346,13 +371,16 @@ export function BookDrawerModal({
                       <Pressable
                         key={c.color}
                         onPress={() => setColorFilter(active ? null : c.color)}
-                        style={[
+                        style={({ pressed }) => [
                           styles.filterChip,
                           {
                             borderColor: active ? c.color : theme.border,
                             backgroundColor: active ? withAlpha(c.color, 0.24) : theme.background,
                           },
+                          pressed && styles.pressed,
                         ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                       >
                         <View style={[styles.miniDot, { backgroundColor: c.color }]} />
                         <Text style={[styles.filterChipText, { color: theme.textPrimary }]}>
@@ -364,7 +392,7 @@ export function BookDrawerModal({
                 </ScrollView>
               ) : null}
 
-              <ScrollView contentContainerStyle={styles.listContent}>
+              <ScrollView contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}>
                 {filteredHighlights.map((hl) => (
                   <Pressable
                     key={hl.id}
@@ -372,14 +400,16 @@ export function BookDrawerModal({
                       onJumpToHighlight(hl);
                       onClose();
                     }}
-                    style={[
+                    style={({ pressed }) => [
                       styles.noteCard,
                       {
                         borderColor: theme.border,
                         backgroundColor: theme.background,
                         borderLeftColor: hl.color,
                       },
+                      pressed && styles.pressed,
                     ]}
+                    accessibilityRole="button"
                   >
                     <Text style={[styles.noteCardRef, { color: theme.textTertiary }]}>
                       {hl.verse_ref}
@@ -422,7 +452,7 @@ export function BookDrawerModal({
 
           {/* Tab 3: Bookmarks */}
           {tab === 'bookmarks' ? (
-            <ScrollView contentContainerStyle={styles.listContent}>
+            <ScrollView contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}>
               {bookmarks.map((bm) => (
                 <View
                   key={bm.id}
@@ -436,7 +466,8 @@ export function BookDrawerModal({
                       onJumpToBookmark?.(bm);
                       onClose();
                     }}
-                    style={styles.bookmarkMain}
+                    style={({ pressed }) => [styles.bookmarkMain, pressed && styles.pressed]}
+                    accessibilityRole="button"
                   >
                     <Text style={[styles.bookmarkTitle, { color: theme.textPrimary }]} numberOfLines={1}>
                       {bm.label || bm.verse_ref}
@@ -449,7 +480,8 @@ export function BookDrawerModal({
                     <Pressable
                       onPress={() => onRemoveBookmark(bm.verse_ref)}
                       hitSlop={8}
-                      style={styles.removeBmBtn}
+                      style={({ pressed }) => [styles.removeBmBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
                       accessibilityLabel="Remove bookmark"
                     >
                       <TrashIcon size={15} color={theme.textTertiary} />
@@ -471,9 +503,11 @@ export function BookDrawerModal({
 }
 
 const styles = StyleSheet.create({
+  pressed: {
+    opacity: 0.6,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 18, 16, 0.45)',
     justifyContent: 'flex-end',
   },
   dismissArea: {
@@ -507,8 +541,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -519,7 +554,7 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 11,
+    paddingVertical: 12,
     alignItems: 'center',
   },
   tabText: {
@@ -539,7 +574,7 @@ const styles = StyleSheet.create({
   filterInput: {
     fontFamily: fontFamilies.sans,
     fontSize: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
   },
   listContent: {
     padding: spacing.md,
@@ -576,8 +611,8 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.lg,
   },
   accordionBtn: {
-    width: 28,
-    height: 28,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -587,6 +622,7 @@ const styles = StyleSheet.create({
   tocMainBtn: {
     flex: 1,
     gap: 2,
+    paddingVertical: 2,
   },
   tocTitleMajor: {
     fontFamily: fontFamilies.serifSemibold,
@@ -620,7 +656,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    minHeight: 34,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
@@ -689,8 +726,8 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   removeBmBtn: {
-    width: 34,
-    height: 34,
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },

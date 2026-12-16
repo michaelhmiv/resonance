@@ -10,7 +10,7 @@
  *   4. Generous 44×44 Close button + Android hardware Back (`onRequestClose`).
  */
 
-import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import {
   Animated,
   Dimensions,
@@ -24,7 +24,7 @@ import {
   type DimensionValue,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, layout, spacing } from '@resonance/theme';
+import { layout, spacing, useTheme, type ThemeColors } from '@resonance/theme';
 
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 const DISMISS_DISTANCE = 80;
@@ -42,7 +42,7 @@ export interface BottomSheetModalProps {
   children: ReactNode;
   /** Optional footer pinned to the bottom of the sheet above system nav bar. */
   footer?: ReactNode;
-  /** Whether to wrap overlay in KeyboardAvoidingView on iOS. Defaults to true. */
+  /** Whether to wrap overlay in KeyboardAvoidingView on iOS and Android. Defaults to true. */
   avoidKeyboard?: boolean;
 }
 
@@ -56,6 +56,8 @@ export function BottomSheetModal({
   footer,
   avoidKeyboard = true,
 }: BottomSheetModalProps): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
@@ -169,8 +171,11 @@ export function BottomSheetModal({
       animationType="slide"
       onRequestClose={onClose}
     >
-      {avoidKeyboard && Platform.OS === 'ios' ? (
-        <KeyboardAvoidingView behavior="padding" style={styles.flexOne}>
+      {avoidKeyboard ? (
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.flexOne}
+        >
           {sheetContent}
         </KeyboardAvoidingView>
       ) : (
@@ -180,44 +185,46 @@ export function BottomSheetModal({
   );
 }
 
-const styles = StyleSheet.create({
-  flexOne: {
-    flex: 1,
-  },
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(58, 53, 48, 0.4)',
-  },
-  backdrop: {
-    flex: 1,
-  },
-  sheet: {
-    backgroundColor: colors.background,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: layout.screenPaddingX,
-    overflow: 'hidden',
-  },
-  dragZone: {
-    paddingTop: spacing.xs,
-  },
-  handleHitArea: {
-    alignItems: 'center',
-    paddingVertical: 8,
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
-  },
-  body: {
-    flex: 1,
-  },
-  bodyAuto: {
-    flexShrink: 1,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    flexOne: {
+      flex: 1,
+    },
+    overlay: {
+      flex: 1,
+      justifyContent: 'flex-end',
+      backgroundColor: colors.overlayBackdrop,
+    },
+    backdrop: {
+      flex: 1,
+    },
+    sheet: {
+      backgroundColor: colors.background,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: layout.screenPaddingX,
+      overflow: 'hidden',
+    },
+    dragZone: {
+      paddingTop: spacing.xs,
+    },
+    handleHitArea: {
+      alignItems: 'center',
+      paddingVertical: 8,
+    },
+    handle: {
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.border,
+    },
+    body: {
+      flex: 1,
+    },
+    bodyAuto: {
+      flexShrink: 1,
+    },
+  });
+}

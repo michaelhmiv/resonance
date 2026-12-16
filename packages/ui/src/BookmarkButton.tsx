@@ -10,7 +10,7 @@ import { type ReactNode } from 'react';
 import { Pressable } from 'react-native';
 import { BookmarkIcon } from './icons';
 
-import { colors } from '@resonance/theme';
+import { useThemeColors } from '@resonance/theme';
 
 interface BookmarkButtonProps {
   bookmarked: boolean;
@@ -21,20 +21,29 @@ interface BookmarkButtonProps {
 export function BookmarkButton({
   bookmarked,
   onPress,
-  tint = colors.textSecondary,
+  tint,
 }: BookmarkButtonProps): ReactNode {
+  const colors = useThemeColors();
+  const resolvedTint = tint ?? colors.textSecondary;
+
   return (
     <Pressable
       onPress={onPress}
       hitSlop={8}
-      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: pressed ? 0.55 : 1,
+      })}
       accessibilityRole="button"
       accessibilityLabel={bookmarked ? 'Remove bookmark' : 'Add bookmark'}
       accessibilityState={{ checked: bookmarked }}
     >
       <BookmarkIcon
         size={20}
-        color={bookmarked ? colors.accent : tint}
+        color={bookmarked ? colors.accent : resolvedTint}
         filled={bookmarked}
       />
     </Pressable>

@@ -5,9 +5,14 @@
  * Only renders if the verse has cross-references.
  */
 
-import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet, ActivityIndicator } from 'react-native';
-import { colors, fontFamilies, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  spacing,
+  useThemeColors,
+  type ThemeColors,
+} from '@resonance/theme';
 
 interface CrossRefInlineProps {
   verseRef: string;
@@ -22,6 +27,8 @@ export const CrossRefInline = memo(function CrossRefInline({
   loadRefs,
   onNavigate,
 }: CrossRefInlineProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [localRefs, setLocalRefs] = useState<string[] | null>(null);
@@ -59,8 +66,10 @@ export const CrossRefInline = memo(function CrossRefInline({
     <View style={styles.inline}>
       <Pressable
         onPress={handleToggle}
-        hitSlop={6}
+        hitSlop={8}
+        style={({ pressed }) => [styles.markerBtn, pressed && styles.pressed]}
         accessibilityRole="button"
+        accessibilityState={{ expanded }}
         accessibilityLabel={`${expanded ? 'Hide' : 'Show'} ${refCount} cross-references`}
       >
         <Text style={[styles.marker, expanded && styles.markerActive]}>
@@ -77,8 +86,8 @@ export const CrossRefInline = memo(function CrossRefInline({
               <Pressable
                 key={ref}
                 onPress={() => onNavigate(ref)}
-                hitSlop={4}
-                style={styles.refRow}
+                hitSlop={6}
+                style={({ pressed }) => [styles.refRow, pressed && styles.pressed]}
                 accessibilityRole="link"
               >
                 <Text style={styles.link}>↳ {ref}</Text>
@@ -91,37 +100,48 @@ export const CrossRefInline = memo(function CrossRefInline({
   );
 });
 
-const styles = StyleSheet.create({
-  inline: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    marginLeft: 28,
-    marginTop: 2,
-  },
-  marker: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.accentMuted,
-    letterSpacing: 0.3,
-  },
-  markerActive: {
-    color: colors.accent,
-    fontFamily: fontFamilies.sansSemibold,
-  },
-  refList: {
-    width: '100%',
-    paddingLeft: spacing.sm,
-    marginTop: spacing.xs,
-    gap: 4,
-  },
-  refRow: {
-    paddingVertical: 2,
-  },
-  link: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    color: colors.accent,
-    letterSpacing: 0.2,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.55,
+    },
+    inline: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      marginLeft: 26,
+      marginTop: 2,
+    },
+    markerBtn: {
+      minHeight: 30,
+      paddingHorizontal: 4,
+      justifyContent: 'center',
+    },
+    marker: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.accentMuted,
+      letterSpacing: 0.3,
+    },
+    markerActive: {
+      color: colors.accent,
+      fontFamily: fontFamilies.sansSemibold,
+    },
+    refList: {
+      width: '100%',
+      paddingLeft: spacing.sm,
+      marginTop: 2,
+      gap: 2,
+    },
+    refRow: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingVertical: 4,
+    },
+    link: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.accent,
+      letterSpacing: 0.2,
+    },
+  });

@@ -9,23 +9,39 @@
  *
  * Font families are loaded centrally in `App.tsx` via `@expo-google-fonts`
  * (mobile) or via Google Fonts `<link>` in layout.tsx (web).
- * These tokens reference the family names so styles stay declarative.
+ * These tokens resolve to the right family names on each platform so shared
+ * screens never fall back to system fonts on native Android/iOS or web.
  */
+
+import { Platform } from 'react-native';
 
 /** TextStyle — plain object type, works on both react-native and react-native-web. */
 type TextStyle = Record<string, any>;
 
+const isWeb = Platform.OS === 'web';
+
 export const fontFamilies = {
-  serif: 'CormorantGaramond_400Regular',
-  serifMedium: 'CormorantGaramond_500Medium',
-  serifSemibold: 'CormorantGaramond_600SemiBold',
-  serifItalic: 'CormorantGaramond_400Regular_Italic',
-  sans: 'Inter_400Regular',
-  sansMedium: 'Inter_500Medium',
-  sansSemibold: 'Inter_600SemiBold',
+  serif: isWeb ? '"Cormorant Garamond", Georgia, serif' : 'CormorantGaramond_400Regular',
+  serifMedium: isWeb ? '"Cormorant Garamond", Georgia, serif' : 'CormorantGaramond_500Medium',
+  serifSemibold: isWeb ? '"Cormorant Garamond", Georgia, serif' : 'CormorantGaramond_600SemiBold',
+  serifItalic: isWeb ? '"Cormorant Garamond", Georgia, serif' : 'CormorantGaramond_400Regular_Italic',
+  sans: isWeb ? '"Inter", -apple-system, BlinkMacSystemFont, sans-serif' : 'Inter_400Regular',
+  sansMedium: isWeb ? '"Inter", -apple-system, BlinkMacSystemFont, sans-serif' : 'Inter_500Medium',
+  sansSemibold: isWeb ? '"Inter", -apple-system, BlinkMacSystemFont, sans-serif' : 'Inter_600SemiBold',
 } as const;
 
 export type FontFamily = keyof typeof fontFamilies;
+
+/**
+ * Helper for font weights on web only: on Android native, pairing `fontWeight`
+ * with a weight-specific `@expo-google-fonts` family name (like `Inter_600SemiBold`)
+ * can cause Android to ignore the custom font and fall back to Roboto.
+ */
+export function webFontWeight(
+  weight: '400' | '500' | '600' | '700'
+): { fontWeight?: '400' | '500' | '600' | '700' } {
+  return isWeb ? { fontWeight: weight } : {};
+}
 
 /** Serif body/quote text. */
 export const serifText: TextStyle = {
@@ -38,6 +54,7 @@ export const serifText: TextStyle = {
 /** Scripture and saint quotes — serif italic to mark quoted, living text. */
 export const serifQuote: TextStyle = {
   fontFamily: fontFamilies.serifItalic,
+  fontStyle: 'italic',
   fontSize: 19,
   lineHeight: 30,
   color: undefined,
@@ -63,6 +80,7 @@ export const metadataText: TextStyle = {
 /** Screen title in the header. */
 export const headerTitle: TextStyle = {
   fontFamily: fontFamilies.serifSemibold,
+  ...webFontWeight('600'),
   fontSize: 22,
   letterSpacing: 0.4,
   color: undefined,
