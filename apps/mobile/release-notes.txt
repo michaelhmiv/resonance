@@ -1,3 +1,6 @@
+Resonance Android Preview — Simpler Settings & Developer Options:
+• Streamlined Consumer Settings: Settings now opens with a clean Offline (On-Device) vs. Resonance Cloud switch, Credit Packs, and Light / Balanced / Deep quality tiers — no AI model names, API key prompts, or vector diagnostics cluttering everyday use.
+• Opt-In Developer Options: power users and testers can flip the quiet "Developer Options" switch at the bottom of Settings to unlock OpenRouter BYOK keys, individual model pickers, routing modes, internal pipeline toggles, and local engine diagnostics.
 Resonance Android Preview — Online Echo Architecture v2 (DeepSeek F3 + Gemini Decision 2 Multimodal):
 • Smarter, Calmer Text Echoes (DeepSeek Flash F3): journal text entries now run parallel canonical Bible recall (resolved verbatim in local SQLite) and local Voyage-4-Nano Top-30 witness selection under strict Zero Data Retention, with a 3x hub cooldown so favorite passages don't repeat endlessly and a silence flag for mundane logistics notes.
 • Multimodal Photo, Video & Voice Echoes (Gemini Decision 2): diary photos, video frames, and voice notes are now judged directly with raw media attachments and a calibrated silence gate (staying quiet when no strong echo fits).

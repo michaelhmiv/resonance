@@ -46,6 +46,7 @@ import {
   isMonthlyBudgetExceeded,
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
+import { useSettingsStore } from '../settings/settingsStore';
 import {
   fetchOpenRouterCatalog,
   verifyOpenRouterKey,
@@ -138,6 +139,7 @@ export function OpenRouterSettingsSection({
   } = useOpenRouterStore();
 
   const reembed = useReembedStore();
+  const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
 
   const [keyDraft, setKeyDraft] = useState('');
   const [editingKey, setEditingKey] = useState(false);
@@ -432,7 +434,9 @@ export function OpenRouterSettingsSection({
             <View style={{ flex: 1, paddingRight: spacing.sm }}>
               <Text style={styles.label}>Resonance Cloud (optional)</Text>
               <Text style={styles.hint}>
-                Prepaid credit packs or OpenRouter key · Voice, photos, OCR &amp; deeper echoes
+                {developerOptionsEnabled
+                  ? 'Prepaid credit packs or OpenRouter key · Voice, photos, OCR & deeper echoes'
+                  : 'Prepaid credit packs · Deeper echoes, voice notes, photos & videos'}
               </Text>
             </View>
             <Feather name="chevron-down" size={16} color={colors.textTertiary} />
@@ -441,7 +445,11 @@ export function OpenRouterSettingsSection({
           <View style={styles.block}>
             <View style={styles.keyHeaderRow}>
               <Text style={styles.label}>
-                {editingKey ? 'Update OpenRouter Key' : 'Choose Cloud Option'}
+                {editingKey
+                  ? 'Update OpenRouter Key'
+                  : developerOptionsEnabled
+                    ? 'Choose Cloud Option'
+                    : 'Resonance Cloud Credits'}
               </Text>
               {!hasKey ? (
                 <Pressable onPress={() => setSetupOpen(false)} hitSlop={8}>
@@ -456,44 +464,46 @@ export function OpenRouterSettingsSection({
                   Local-first by default. Zero ads, no account required, and zero journal data
                   stored on Resonance servers.
                 </Text>
-                <View style={styles.pillGroup}>
-                  <Pressable
-                    onPress={() => setSetupTab('credits')}
-                    style={[
-                      styles.modePill,
-                      setupTab === 'credits' && styles.modePillActive,
-                    ]}
-                  >
-                    <Text
+                {developerOptionsEnabled ? (
+                  <View style={styles.pillGroup}>
+                    <Pressable
+                      onPress={() => setSetupTab('credits')}
                       style={[
-                        styles.modePillText,
-                        setupTab === 'credits' && styles.modePillTextActive,
+                        styles.modePill,
+                        setupTab === 'credits' && styles.modePillActive,
                       ]}
                     >
-                      Resonance Credits
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setSetupTab('byok')}
-                    style={[
-                      styles.modePill,
-                      setupTab === 'byok' && styles.modePillActive,
-                    ]}
-                  >
-                    <Text
+                      <Text
+                        style={[
+                          styles.modePillText,
+                          setupTab === 'credits' && styles.modePillTextActive,
+                        ]}
+                      >
+                        Resonance Credits
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setSetupTab('byok')}
                       style={[
-                        styles.modePillText,
-                        setupTab === 'byok' && styles.modePillTextActive,
+                        styles.modePill,
+                        setupTab === 'byok' && styles.modePillActive,
                       ]}
                     >
-                      Bring Your Own Key
-                    </Text>
-                  </Pressable>
-                </View>
+                      <Text
+                        style={[
+                          styles.modePillText,
+                          setupTab === 'byok' && styles.modePillTextActive,
+                        ]}
+                      >
+                        Bring Your Own Key
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </>
             ) : null}
 
-            {!editingKey && setupTab === 'credits' ? (
+            {!editingKey && (!developerOptionsEnabled || setupTab === 'credits') ? (
               <View style={styles.creditsPreviewWrap}>
                 <Text style={styles.hint}>
                   Prepaid credit packs — no subscription, no API keys to configure. Your writing
@@ -746,103 +756,134 @@ export function OpenRouterSettingsSection({
 
             <View style={styles.divider} />
 
-            {/* 2. Packaged 100%-Cloud Quality Tiers (Light / Balanced / Deep) */}
+            {/* 2. Simple Offline vs. Cloud Switch & Quality Tier (Light / Balanced / Deep) */}
             <View style={styles.block}>
               <View style={styles.keyHeaderRow}>
-                <Text style={styles.label}>Cloud Quality &amp; Spend</Text>
+                <Text style={styles.label}>Mode</Text>
                 {routingMode === 'local_only' ? (
                   <View style={styles.badge}>
-                    <Text style={styles.badgeText}>Paused · On-Device</Text>
+                    <Text style={styles.badgeText}>Offline</Text>
                   </View>
-                ) : qualityTier === 'custom' ? (
+                ) : qualityTier === 'custom' && developerOptionsEnabled ? (
                   <View style={styles.badge}>
                     <Text style={styles.badgeText}>Custom</Text>
                   </View>
                 ) : null}
               </View>
-              <Text style={styles.hint}>
-                All three tiers run 100% in the cloud — no local model download required.
-              </Text>
-
-              <View style={styles.presetList}>
-                {CLOUD_QUALITY_PRESETS.map((preset) => {
-                  const selected =
-                    routingMode === 'cloud_with_fallback' && qualityTier === preset.id;
-                  return (
-                    <Pressable
-                      key={preset.id}
-                      onPress={() => handleSelectPreset(preset.id)}
-                      style={[
-                        styles.presetCard,
-                        selected && styles.presetCardSelected,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <View style={styles.presetTopRow}>
-                        <View style={styles.presetTitleWrap}>
-                          <View
-                            style={[
-                              styles.presetRadio,
-                              selected && styles.presetRadioSelected,
-                            ]}
-                          >
-                            {selected ? <View style={styles.presetRadioDot} /> : null}
-                          </View>
-                          <Text style={styles.presetTitle}>{preset.label}</Text>
-                          {preset.badge ? (
-                            <View style={styles.badge}>
-                              <Text style={styles.badgeText}>{preset.badge}</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                      </View>
-                      <Text style={styles.presetDesc}>{preset.tagline}</Text>
-                      <View style={styles.presetMetaRow}>
-                        <Text style={styles.presetMetaText}>
-                          {preset.approxCreditsPerEntry}
-                        </Text>
-                        <Text style={styles.presetMetaDivider}>·</Text>
-                        <Text style={styles.presetMetaText}>
-                          {preset.requiresLibraryReembed
-                            ? 'One-time library index'
-                            : 'Instant · no re-index'}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {/* Quick pause / resume toggle to stay On-Device anytime */}
-              <View style={styles.pauseRow}>
+              <View style={styles.pillGroup}>
                 <Pressable
                   onPress={() => {
-                    const nextMode: OpenRouterRoutingMode =
-                      routingMode === 'local_only'
-                        ? 'cloud_with_fallback'
-                        : 'local_only';
-                    setRoutingMode(nextMode);
-                    clearLibraryVectors();
-                    clearHighlightVectors();
+                    if (routingMode !== 'local_only') {
+                      setRoutingMode('local_only');
+                      clearLibraryVectors();
+                      clearHighlightVectors();
+                    }
                   }}
-                  style={styles.pauseBtn}
+                  style={[
+                    styles.modePill,
+                    routingMode === 'local_only' && styles.modePillActive,
+                  ]}
+                  accessibilityRole="button"
                 >
-                  <Feather
-                    name={routingMode === 'local_only' ? 'cloud' : 'smartphone'}
-                    size={13}
-                    color={colors.accent}
-                  />
-                  <Text style={styles.linkText}>
-                    {routingMode === 'local_only'
-                      ? 'Resume Resonance Cloud'
-                      : 'Pause cloud & run strictly on-device'}
+                  <Text
+                    style={[
+                      styles.modePillText,
+                      routingMode === 'local_only' && styles.modePillTextActive,
+                    ]}
+                  >
+                    Offline (On-Device)
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    if (routingMode === 'local_only') {
+                      setRoutingMode('cloud_with_fallback');
+                      clearLibraryVectors();
+                      clearHighlightVectors();
+                    }
+                  }}
+                  style={[
+                    styles.modePill,
+                    routingMode !== 'local_only' && styles.modePillActive,
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <Text
+                    style={[
+                      styles.modePillText,
+                      routingMode !== 'local_only' && styles.modePillTextActive,
+                    ]}
+                  >
+                    Resonance Cloud
                   </Text>
                 </Pressable>
               </View>
+
+              {routingMode !== 'local_only' ? (
+                <>
+                  <Text style={[styles.label, { marginTop: spacing.xs }]}>
+                    Cloud Quality &amp; Spend
+                  </Text>
+                  <Text style={styles.hint}>
+                    Choose how deeply Resonance searches when online. Automatically falls back to
+                    your device when offline.
+                  </Text>
+
+                  <View style={styles.presetList}>
+                    {CLOUD_QUALITY_PRESETS.map((preset) => {
+                      const selected =
+                        routingMode === 'cloud_with_fallback' && qualityTier === preset.id;
+                      return (
+                        <Pressable
+                          key={preset.id}
+                          onPress={() => handleSelectPreset(preset.id)}
+                          style={[
+                            styles.presetCard,
+                            selected && styles.presetCardSelected,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <View style={styles.presetTopRow}>
+                            <View style={styles.presetTitleWrap}>
+                              <View
+                                style={[
+                                  styles.presetRadio,
+                                  selected && styles.presetRadioSelected,
+                                ]}
+                              >
+                                {selected ? <View style={styles.presetRadioDot} /> : null}
+                              </View>
+                              <Text style={styles.presetTitle}>{preset.label}</Text>
+                              {preset.badge ? (
+                                <View style={styles.badge}>
+                                  <Text style={styles.badgeText}>{preset.badge}</Text>
+                                </View>
+                              ) : null}
+                            </View>
+                          </View>
+                          <Text style={styles.presetDesc}>{preset.tagline}</Text>
+                          <View style={styles.presetMetaRow}>
+                            <Text style={styles.presetMetaText}>
+                              {preset.approxCreditsPerEntry}
+                            </Text>
+                            <Text style={styles.presetMetaDivider}>·</Text>
+                            <Text style={styles.presetMetaText}>Instant · no re-index</Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              ) : (
+                <Text style={styles.hint}>
+                  Cloud is paused. Echoes run strictly on your device until you switch back to
+                  Resonance Cloud.
+                </Text>
+              )}
             </View>
 
-            {/* 3. Collapsible Power-User Drawer: Customize Individual Models & Routing */}
-            {routingMode !== 'local_only' ? (
+            {/* 3. Developer Options Drawers: Individual Models, Routing & Internal Flags */}
+            {developerOptionsEnabled && routingMode !== 'local_only' ? (
               <>
                 <View style={styles.divider} />
 
