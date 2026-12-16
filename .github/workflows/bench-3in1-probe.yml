@@ -1,11 +1,6 @@
 name: 3-in-1 Architecture Probe (Multimodal, Cost/Silence, F3 Cooldown)
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "scripts/bakeoff/bench_3in1_probe.py"
-      - ".github/workflows/bench-3in1-probe.yml"
   workflow_dispatch:
 
 permissions:
@@ -43,22 +38,6 @@ jobs:
             --out-json probe-3in1-scorecard.json \
             --out-md probe-3in1-scorecard.md 2>&1 | tee probe-3in1.log
           cat probe-3in1-scorecard.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Post scorecard comment on PR
-        if: ${{ success() && github.event_name == 'pull_request' }}
-        run: |
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --body-file probe-3in1-scorecard.md
-      - name: Post failure diagnostics on PR
-        if: ${{ failure() && github.event_name == 'pull_request' }}
-        run: |
-          {
-            echo "## 3-in-1 Architecture Probe — Failure Diagnostics"
-            echo ""
-            echo '```'
-            tail -n 80 probe-3in1.log
-            echo '```'
-          } > probe-3in1-fail.md
-          gh pr comment "${{ github.event.pull_request.number }}" --body-file probe-3in1-fail.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:
