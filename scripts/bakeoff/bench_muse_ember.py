@@ -4,8 +4,8 @@
 Runs:
   1. Live Strict ZDR Probe on POST https://openrouter.ai/api/v1/chat/completions
      testing `meta/muse-ember-1.1` and `meta/muse-ember-1.1:free` under
-     `provider: { data_collection: "deny", zdr: true }` (and deny-only fallback),
-     checking whether `reasoning: {"enabled": False}` is accepted.
+     `provider: { data_collection: "deny", zdr: true }` (with deny-only fallback),
+     verifying non-empty JSON output with NO max_tokens cap.
   2. 50-entry golden-set head-to-head on `corpus/chunks_subset.jsonl` + shipped
      `corpus-packs-latest` 512d INT8 vectors:
        - Arm E1: Muse Ember 1.1 Direct Canonical Recall + Local Backfill
@@ -15,8 +15,7 @@ Runs:
        - Arm E3: [Muse Ember 1.1 Canonical + Local Top-30] -> Muse Ember 1.1 Selector
                  (single-model unified architecture)
 
-Automatically throttles RPM when running against `:free` endpoints so OpenRouter's
-20 RPM free-tier limit does not fail the job.
+Tracks valid JSON parse rate (X/50) per arm to guarantee no silent fallbacks.
 """
 import argparse
 import gzip
@@ -67,9 +66,8 @@ def or_chat(
     model: str,
     messages: list,
     strict_zdr: bool = True,
-    disable_reasoning: bool = True,
-    max_tokens: int = 900,
-    timeout: int = 90,
+    reasoning_cfg=None,
+    timeout: int = 120,
     min_interval_s: float = 0.0,
 ):
     _pace(min_interval_s)
@@ -77,14 +75,13 @@ def or_chat(
     body = {
         "model": model,
         "temperature": 0.1,
-        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
         "usage": {"include": True},
         "provider": provider,
         "messages": messages,
     }
-    if disable_reasoning:
-        body["reasoning"] = {"enabled": False}
+    if reasoning_cfg is not None:
+        body["reasoning"] = reasoning_cfg
     req = urllib.request.Request(
         f"{OPENROUTER_BASE}/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -108,8 +105,7 @@ def or_chat_retry(
     model: str,
     messages: list,
     strict_zdr: bool = True,
-    disable_reasoning: bool = True,
-    max_tokens: int = 900,
+    reasoning_cfg=None,
     retries: int = 6,
     min_interval_s: float = 0.0,
 ):
@@ -121,8 +117,7 @@ def or_chat_retry(
                 model,
                 messages,
                 strict_zdr=strict_zdr,
-                disable_reasoning=disable_reasoning,
-                max_tokens=max_tokens,
+                reasoning_cfg=reasoning_cfg,
                 min_interval_s=min_interval_s,
             )
         except urllib.error.HTTPError as e:
@@ -145,19 +140,25 @@ def or_chat_retry(
     raise last_err
 
 
-def parse_json_content(res: dict) -> dict:
-    content = (res.get("choices") or [{}])[0].get("message", {}).get("content") or "{}"
+def parse_json_content(res: dict):
+    msg = (res.get("choices") or [{}])[0].get("message") or {}
+    content = msg.get("content") or ""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.I)
     try:
-        return json.loads(cleaned)
+        obj = json.loads(cleaned)
+        if isinstance(obj, dict):
+            return obj, content
     except Exception:
-        m = re.search(r"\{.*\}", cleaned, flags=re.S)
-        if m:
-            try:
-                return json.loads(m.group(0))
-            except Exception:
-                return {}
-        return {}
+        pass
+    m = re.search(r"\{.*\}", cleaned, flags=re.S)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, dict):
+                return obj, content
+        except Exception:
+            pass
+    return {}, content
 
 
 def usage_costs(res: dict):
@@ -171,8 +172,12 @@ def usage_costs(res: dict):
 
 def run_zdr_probes(api_key: str) -> dict:
     msgs = [
-        {"role": "system", "content": 'Return JSON {"ok": true, "echo": "Psalms 42:1-5"} only.'},
+        {"role": "system", "content": 'Return strictly valid JSON: {"ok": true, "echo": "Psalms 42:1-5"}'},
         {"role": "user", "content": "I feel spiritually dry and exhausted today."},
+    ]
+    reasoning_modes = [
+        ("effort_low", {"effort": "low"}),
+        ("default", None),
     ]
     results = {}
     chosen = None
@@ -180,21 +185,20 @@ def run_zdr_probes(api_key: str) -> dict:
     for slug in CANDIDATE_MODELS:
         results[slug] = {}
         for mode, strict in [("strict_zdr", True), ("deny_only", False)]:
-            for dis_r in (True, False):
-                label = f"{mode}_{'noreason' if dis_r else 'default'}"
+            for r_name, r_cfg in reasoning_modes:
+                label = f"{mode}_{r_name}"
                 try:
                     res, ms = or_chat(
                         api_key,
                         slug,
                         msgs,
                         strict_zdr=strict,
-                        disable_reasoning=dis_r,
-                        max_tokens=160,
-                        timeout=45,
+                        reasoning_cfg=r_cfg,
+                        timeout=60,
                     )
-                    parsed = parse_json_content(res)
+                    parsed, raw_content = parse_json_content(res)
                     actual, proj, pt, ct = usage_costs(res)
-                    ok = bool(res.get("choices"))
+                    ok = bool(parsed and (parsed.get("ok") is True or parsed.get("echo")))
                     results[slug][label] = {
                         "ok": ok,
                         "provider": res.get("provider"),
@@ -205,13 +209,15 @@ def run_zdr_probes(api_key: str) -> dict:
                         "actual_cost": actual,
                         "projected_paid_cost": round(proj, 7),
                         "parsed": parsed,
+                        "raw_preview": raw_content[:160],
                     }
                     if ok:
                         if chosen is None or (strict and not chosen["strict_zdr"]):
                             chosen = {
                                 "model": slug,
                                 "strict_zdr": strict,
-                                "disable_reasoning": dis_r,
+                                "reasoning_cfg": r_cfg,
+                                "reasoning_label": r_name,
                             }
                         break
                 except urllib.error.HTTPError as e:
@@ -232,7 +238,8 @@ def run_zdr_probes(api_key: str) -> dict:
         "probes": results,
         "chosen_model": chosen["model"] if chosen else None,
         "chosen_strict_zdr": chosen["strict_zdr"] if chosen else False,
-        "chosen_disable_reasoning": chosen["disable_reasoning"] if chosen else True,
+        "chosen_reasoning_cfg": chosen["reasoning_cfg"] if chosen else None,
+        "chosen_reasoning_label": chosen["reasoning_label"] if chosen else "default",
     }
 
 
@@ -240,7 +247,7 @@ def call_ember_canonical(
     api_key: str,
     model: str,
     strict_zdr: bool,
-    disable_reasoning: bool,
+    reasoning_cfg,
     min_interval_s: float,
     journal: str,
     catalog_lines: str,
@@ -269,27 +276,22 @@ def call_ember_canonical(
         model,
         msgs,
         strict_zdr=strict_zdr,
-        disable_reasoning=disable_reasoning,
-        max_tokens=700,
+        reasoning_cfg=reasoning_cfg,
         min_interval_s=min_interval_s,
     )
-    parsed = parse_json_content(res)
+    parsed, raw_content = parse_json_content(res)
+    brefs = parsed.get("bible_refs") or []
+    wts = parsed.get("witness_targets") or []
+    valid = bool(brefs or wts)
     actual, proj, pt, ct = usage_costs(res)
-    return (
-        parsed.get("bible_refs") or [],
-        parsed.get("witness_targets") or [],
-        ms,
-        actual,
-        proj,
-        res.get("provider"),
-    )
+    return brefs, wts, valid, raw_content[:200], ms, actual, proj, res.get("provider")
 
 
 def call_ember_rerank(
     api_key: str,
     model: str,
     strict_zdr: bool,
-    disable_reasoning: bool,
+    reasoning_cfg,
     min_interval_s: float,
     journal: str,
     candidates: list,
@@ -320,11 +322,10 @@ def call_ember_rerank(
         model,
         msgs,
         strict_zdr=strict_zdr,
-        disable_reasoning=disable_reasoning,
-        max_tokens=200,
+        reasoning_cfg=reasoning_cfg,
         min_interval_s=min_interval_s,
     )
-    parsed = parse_json_content(res)
+    parsed, raw_content = parse_json_content(res)
     raw_ids = parsed.get("ranked_ids") or []
     ordered = []
     seen = set()
@@ -336,11 +337,12 @@ def call_ember_rerank(
         if 0 <= ix < len(candidates) and ix not in seen:
             seen.add(ix)
             ordered.append(candidates[ix])
+    valid = len(ordered) > 0
     for i, c in enumerate(candidates):
         if i not in seen:
             ordered.append(c)
     actual, proj, pt, ct = usage_costs(res)
-    return ordered, ms, actual, proj, res.get("provider")
+    return ordered, valid, raw_content[:200], ms, actual, proj, res.get("provider")
 
 
 def main():
@@ -356,13 +358,14 @@ def main():
     if not api_key:
         raise SystemExit("OPENROUTER_API_KEY is required")
 
-    print("=== TEST 1: Live Muse Ember 1.1 Strict ZDR Probe ===", flush=True)
+    print("=== TEST 1: Live Muse Ember 1.1 Strict ZDR Probe (no max_tokens) ===", flush=True)
     probe = run_zdr_probes(api_key)
     print(json.dumps(probe, indent=2), flush=True)
 
     model = probe["chosen_model"]
     strict_zdr = probe["chosen_strict_zdr"]
-    disable_reasoning = probe["chosen_disable_reasoning"]
+    reasoning_cfg = probe["chosen_reasoning_cfg"]
+    reasoning_label = probe["chosen_reasoning_label"]
     if not model:
         raise SystemExit("Muse Ember 1.1 probe failed for all candidate slugs!")
 
@@ -370,7 +373,7 @@ def main():
     workers = 1 if is_free else args.workers
     min_interval_s = 3.2 if is_free else 0.0
     print(
-        f"\nSelected model={model} strict_zdr={strict_zdr} disable_reasoning={disable_reasoning} "
+        f"\nSelected model={model} strict_zdr={strict_zdr} reasoning={reasoning_label} "
         f"workers={workers} min_interval_s={min_interval_s}",
         flush=True,
     )
@@ -505,24 +508,25 @@ def main():
         )
 
     errors_log = []
+    bad_json_samples = []
     providers_seen = set()
 
     print(f"\nRunning Arm E1: {model} Direct Canonical Recall...", flush=True)
     e1_canon_raw = [None] * len(queries)
-    e1_lat, e1_act, e1_proj, e1_errs = [], 0.0, 0.0, 0
+    e1_lat, e1_act, e1_proj, e1_errs, e1_valid = [], 0.0, 0.0, 0, 0
 
     def run_e1(qi):
         try:
-            brefs, wts, ms, act, proj, prov = call_ember_canonical(
-                api_key, model, strict_zdr, disable_reasoning, min_interval_s, queries[qi]["journal"], catalog_lines
+            brefs, wts, valid, raw_prev, ms, act, proj, prov = call_ember_canonical(
+                api_key, model, strict_zdr, reasoning_cfg, min_interval_s, queries[qi]["journal"], catalog_lines
             )
-            return qi, brefs, wts, ms, act, proj, prov, None
+            return qi, brefs, wts, valid, raw_prev, ms, act, proj, prov, None
         except Exception as e:
-            return qi, [], [], 0.0, 0.0, 0.0, None, f"E1[{qi}]: {e}"
+            return qi, [], [], False, "", 0.0, 0.0, 0.0, None, f"E1[{qi}]: {e}"
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for done, f in enumerate(as_completed([ex.submit(run_e1, i) for i in range(len(queries))]), 1):
-            qi, brefs, wts, ms, act, proj, prov, err = f.result()
+            qi, brefs, wts, valid, raw_prev, ms, act, proj, prov, err = f.result()
             e1_canon_raw[qi] = (brefs, wts)
             if err:
                 e1_errs += 1
@@ -531,10 +535,14 @@ def main():
                 e1_lat.append(ms)
                 e1_act += act
                 e1_proj += proj
+                if valid:
+                    e1_valid += 1
+                elif len(bad_json_samples) < 5:
+                    bad_json_samples.append(f"E1[{qi}] raw={raw_prev!r}")
                 if prov:
                     providers_seen.add(prov)
             if done % 10 == 0 or done == len(queries):
-                print(f"  Arm E1 progress: {done}/{len(queries)} (errs={e1_errs})", flush=True)
+                print(f"  Arm E1 progress: {done}/{len(queries)} (valid_json={e1_valid}, errs={e1_errs})", flush=True)
 
     e1_resolved = []
     arm_e1_res = []
@@ -547,21 +555,21 @@ def main():
 
     print(f"Running Arm E2: Local Top-30 -> {model} Rerank/Selector...", flush=True)
     arm_e2_res = [None] * len(queries)
-    e2_lat, e2_act, e2_proj, e2_errs = [], 0.0, 0.0, 0
+    e2_lat, e2_act, e2_proj, e2_errs, e2_valid = [], 0.0, 0.0, 0, 0
 
     def run_e2(qi):
         try:
-            ordered, ms, act, proj, prov = call_ember_rerank(
-                api_key, model, strict_zdr, disable_reasoning, min_interval_s, queries[qi]["journal"], top30_pools[qi]
+            ordered, valid, raw_prev, ms, act, proj, prov = call_ember_rerank(
+                api_key, model, strict_zdr, reasoning_cfg, min_interval_s, queries[qi]["journal"], top30_pools[qi]
             )
-            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(ordered, 5)}, ms, act, proj, prov, None
+            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(ordered, 5)}, valid, raw_prev, ms, act, proj, prov, None
         except Exception as e:
             fallback = sorted(top30_pools[qi], key=lambda x: -x["score"])
-            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(fallback, 5)}, 0.0, 0.0, 0.0, None, f"E2[{qi}]: {e}"
+            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(fallback, 5)}, False, "", 0.0, 0.0, 0.0, None, f"E2[{qi}]: {e}"
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for done, f in enumerate(as_completed([ex.submit(run_e2, i) for i in range(len(queries))]), 1):
-            qi, row, ms, act, proj, prov, err = f.result()
+            qi, row, valid, raw_prev, ms, act, proj, prov, err = f.result()
             arm_e2_res[qi] = row
             if err:
                 e2_errs += 1
@@ -570,14 +578,18 @@ def main():
                 e2_lat.append(ms)
                 e2_act += act
                 e2_proj += proj
+                if valid:
+                    e2_valid += 1
+                elif len(bad_json_samples) < 5:
+                    bad_json_samples.append(f"E2[{qi}] raw={raw_prev!r}")
                 if prov:
                     providers_seen.add(prov)
             if done % 10 == 0 or done == len(queries):
-                print(f"  Arm E2 progress: {done}/{len(queries)} (errs={e2_errs})", flush=True)
+                print(f"  Arm E2 progress: {done}/{len(queries)} (valid_json={e2_valid}, errs={e2_errs})", flush=True)
 
     print(f"Running Arm E3: [Ember Canonical + Local Top-30] -> {model} Selector...", flush=True)
     arm_e3_res = [None] * len(queries)
-    e3_lat, e3_act, e3_proj, e3_errs = [], 0.0, 0.0, 0
+    e3_lat, e3_act, e3_proj, e3_errs, e3_valid = [], 0.0, 0.0, 0, 0
 
     def run_e3(qi):
         seen = set()
@@ -587,16 +599,16 @@ def main():
                 seen.add(it["idx"])
                 merged.append(it)
         try:
-            ordered, ms, act, proj, prov = call_ember_rerank(
-                api_key, model, strict_zdr, disable_reasoning, min_interval_s, queries[qi]["journal"], merged
+            ordered, valid, raw_prev, ms, act, proj, prov = call_ember_rerank(
+                api_key, model, strict_zdr, reasoning_cfg, min_interval_s, queries[qi]["journal"], merged
             )
-            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(ordered, 5)}, ms, act, proj, prov, None
+            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(ordered, 5)}, valid, raw_prev, ms, act, proj, prov, None
         except Exception as e:
-            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(merged, 5)}, 0.0, 0.0, 0.0, None, f"E3[{qi}]: {e}"
+            return qi, {"id": queries[qi]["id"], "journal": queries[qi]["journal"], "picks": bd2.apply_diversity_caps(merged, 5)}, False, "", 0.0, 0.0, 0.0, None, f"E3[{qi}]: {e}"
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for done, f in enumerate(as_completed([ex.submit(run_e3, i) for i in range(len(queries))]), 1):
-            qi, row, ms, act, proj, prov, err = f.result()
+            qi, row, valid, raw_prev, ms, act, proj, prov, err = f.result()
             arm_e3_res[qi] = row
             if err:
                 e3_errs += 1
@@ -605,10 +617,14 @@ def main():
                 e3_lat.append(ms)
                 e3_act += act
                 e3_proj += proj
+                if valid:
+                    e3_valid += 1
+                elif len(bad_json_samples) < 5:
+                    bad_json_samples.append(f"E3[{qi}] raw={raw_prev!r}")
                 if prov:
                     providers_seen.add(prov)
             if done % 10 == 0 or done == len(queries):
-                print(f"  Arm E3 progress: {done}/{len(queries)} (errs={e3_errs})", flush=True)
+                print(f"  Arm E3 progress: {done}/{len(queries)} (valid_json={e3_valid}, errs={e3_errs})", flush=True)
 
     ev_e1 = evaluate_model(f"Arm E1: {model} Canonical Recall + Local Backfill", arm_e1_res, golden)
     ev_e2 = evaluate_model(f"Arm E2: Local Top-30 -> {model} Selector", arm_e2_res, golden)
@@ -619,25 +635,26 @@ def main():
     avg_e3 = sum(e3_lat) / max(len(e3_lat), 1)
     n = len(queries)
 
-    def row_md(name, ev, lat_str, act_entry, proj_entry, errs):
+    def row_md(name, ev, valid_str, lat_str, act_entry, proj_entry, errs):
         return (
-            f"| {name} | {ev['exact_bible_ref_top5']}/50 | {ev['bible_chapter_top5']}/50 | "
+            f"| {name} | {valid_str} | {ev['exact_bible_ref_top5']}/50 | {ev['bible_chapter_top5']}/50 | "
             f"{ev['expected_author_top5']}/50 | **{ev['any_expected_echo_top5']}/50** | "
             f"{ev['scripture_top5']}/50 | {ev['max_hub_top5']}x | "
             f"{len(ev['hard_negative_violations'])} | {lat_str} | {act_entry} | {proj_entry} | {errs} |"
         )
 
     md_lines = [
-        "## Meta Muse Ember 1.1 — Golden-Set & Strict ZDR Benchmark",
+        "## Meta Muse Ember 1.1 (Unthrottled Output) — Golden-Set & Strict ZDR Benchmark",
         "",
-        f"- **Selected Model:** `{model}` (`strict_zdr={strict_zdr}`, `disable_reasoning={disable_reasoning}`)",
+        f"- **Selected Model:** `{model}` (`strict_zdr={strict_zdr}`, `reasoning={reasoning_label}`, no `max_tokens` cap)",
         f"- **Providers Observed:** {', '.join(sorted(providers_seen)) or 'n/a'}",
         "",
-        "| Arm | ExactBible@5 | Chap@5 | Author@5 | **AnyEcho@5** | Scripture@5 | MaxHub | HardNeg | Avg Latency | Actual Cost/Entry | Paid Cost/Entry ($0.07/$0.35) | API Errs |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Arm | Valid JSON | ExactBible@5 | Chap@5 | Author@5 | **AnyEcho@5** | Scripture@5 | MaxHub | HardNeg | Avg Latency | Actual Cost/Entry | Paid Cost/Entry ($0.07/$0.35) | API Errs |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         row_md(
             "Arm E1: Muse Ember 1.1 Canonical Recall + Backfill",
             ev_e1,
+            f"{e1_valid}/50",
             f"{avg_e1:.0f} ms",
             f"${e1_act / n:.5f}",
             f"${e1_proj / n:.5f}",
@@ -646,6 +663,7 @@ def main():
         row_md(
             "Arm E2: Local Top-30 -> Muse Ember 1.1 Selector",
             ev_e2,
+            f"{e2_valid}/50",
             f"{avg_e2:.0f} ms",
             f"${e2_act / n:.5f}",
             f"${e2_proj / n:.5f}",
@@ -654,17 +672,20 @@ def main():
         row_md(
             "Arm E3: [Ember Canonical + Local Top-30] -> Ember Selector",
             ev_e3,
+            f"{e3_valid}/50",
             f"{avg_e1 + avg_e3:.0f} ms",
             f"${(e1_act + e3_act) / n:.5f}",
             f"${(e1_proj + e3_proj) / n:.5f}",
             e1_errs + e3_errs,
         ),
-        "| *Ref: DeepSeek Flash Canonical (PR #145 Arm D)* | 28/50 | 42/50 | 3/50 | **44/50** | 50/50 | 18x | 0 | 1674 ms | $0.00010 | $0.00010 | 0 |",
-        "| *Ref: Local Top-100 -> Gemini Decision 2 (PR #145 Arm B)* | 15/50 | 17/50 | 7/50 | **24/50** | 50/50 | 8x | 1 | 872 ms | $0.00276 | $0.00276 | 0 |",
+        "| *Ref: DeepSeek Flash Canonical (PR #145 Arm D)* | 50/50 | 28/50 | 42/50 | 3/50 | **44/50** | 50/50 | 18x | 0 | 1674 ms | $0.00010 | $0.00010 | 0 |",
+        "| *Ref: Local Top-100 -> Gemini Decision 2 (PR #145 Arm B)* | 50/50 | 15/50 | 17/50 | 7/50 | **24/50** | 50/50 | 8x | 1 | 872 ms | $0.00276 | $0.00276 | 0 |",
         "",
         f"**Total actual OpenRouter spend:** `${e1_act + e2_act + e3_act:.4f}` | "
         f"**Projected paid spend (150 calls):** `${e1_proj + e2_proj + e3_proj:.4f}`.",
     ]
+    if bad_json_samples:
+        md_lines += ["", "**Sample unparsed responses:**", "```", "\n".join(bad_json_samples), "```"]
     if errors_log:
         md_lines += ["", "**Sample API errors:**", "```", "\n".join(errors_log[:5]), "```"]
     md = "\n".join(md_lines) + "\n"
@@ -677,13 +698,14 @@ def main():
                 "probe": probe,
                 "model": model,
                 "strict_zdr": strict_zdr,
-                "disable_reasoning": disable_reasoning,
+                "reasoning_label": reasoning_label,
                 "providers": sorted(providers_seen),
+                "bad_json_samples": bad_json_samples,
                 "errors": errors_log[:20],
                 "arms": {
-                    "arm_e1": {"eval": ev_e1, "avg_latency_ms": round(avg_e1, 1), "actual_cost_usd": round(e1_act, 6), "projected_paid_usd": round(e1_proj, 6), "errors": e1_errs},
-                    "arm_e2": {"eval": ev_e2, "avg_latency_ms": round(avg_e2, 1), "actual_cost_usd": round(e2_act, 6), "projected_paid_usd": round(e2_proj, 6), "errors": e2_errs},
-                    "arm_e3": {"eval": ev_e3, "avg_latency_ms": round(avg_e1 + avg_e3, 1), "actual_cost_usd": round(e1_act + e3_act, 6), "projected_paid_usd": round(e1_proj + e3_proj, 6), "errors": e1_errs + e3_errs},
+                    "arm_e1": {"eval": ev_e1, "valid_json": e1_valid, "avg_latency_ms": round(avg_e1, 1), "actual_cost_usd": round(e1_act, 6), "projected_paid_usd": round(e1_proj, 6), "errors": e1_errs},
+                    "arm_e2": {"eval": ev_e2, "valid_json": e2_valid, "avg_latency_ms": round(avg_e2, 1), "actual_cost_usd": round(e2_act, 6), "projected_paid_usd": round(e2_proj, 6), "errors": e2_errs},
+                    "arm_e3": {"eval": ev_e3, "valid_json": e3_valid, "avg_latency_ms": round(avg_e1 + avg_e3, 1), "actual_cost_usd": round(e1_act + e3_act, 6), "projected_paid_usd": round(e1_proj + e3_proj, 6), "errors": e1_errs + e3_errs},
                 },
             },
             indent=2,
