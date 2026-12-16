@@ -485,8 +485,11 @@ export class MobileDataLayer implements DataLayer {
     return saveReadingProgress(progress);
   }
 
-  async findResonance(journalText: string): Promise<ResonanceResult | null> {
-    return findResonance(journalText) as Promise<ResonanceResult | null>;
+  async findResonance(
+    journalText: string,
+    segmentId?: string
+  ): Promise<ResonanceResult | null> {
+    return findResonance(journalText, segmentId) as Promise<ResonanceResult | null>;
   }
 
   async findPassageEchoes(

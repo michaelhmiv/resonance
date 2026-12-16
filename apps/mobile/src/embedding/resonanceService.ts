@@ -15,25 +15,35 @@
 
 import * as FileSystem from 'expo-file-system/legacy';
 import {
+  DECISION_2_SILENCE_THRESHOLD,
+  DEFAULT_HUB_COOLDOWN_CAP,
   DEFAULT_LOCAL_EMBEDDING_MODEL,
   EMBEDDING_DIM,
   OFFLINE_ENGINE_MANIFEST,
   VOYAGE4_SHARED_SPACE_MODELS,
   base64ToBytes,
   blobToVector,
+  buildDecision2MultimodalRequest,
   cosineSimilarity,
   diversityWorkKey,
   dotProductFloat32Int8,
   extractBibleBookKey,
   getVectorSpaceId,
   isVoyage4SharedSpace,
+  mergeAndApplyHubCooldown,
+  parseDecision2Response,
   parseRvec,
   parseScriptureReference,
   perLibraryZScoreFuse,
   quantizeVectorInt8,
   resolveBibleBookName,
+  selectOnlineEchoRoute,
   splitJournalQueryFacets,
+  type EchoCandidate,
   type FusionCandidate,
+  type JournalSegmentKind,
+  type MultimodalAttachment,
+  type MultimodalEntryInput,
   type ResonanceCard,
   type ResonanceResult,
 } from '@resonance/core';
@@ -55,10 +65,13 @@ import {
 import {
   getActiveEmbeddingModelId,
   isOpenRouterEnabledForFeature,
+  useOpenRouterStore,
 } from '../openrouter/openrouterStore';
 import {
+  callOpenRouterDecisions,
   distillQueryEssenceViaOpenRouter,
   recallCanonicalEchoesViaOpenRouter,
+  runDeepSeekF3Parallel,
   selectEchoesViaOpenRouterLibrarian,
   type CanonicalWitnessTarget,
   type InstalledCanonicalWork,
@@ -1161,266 +1174,556 @@ async function resolveDualSpaceBatch(
   };
 }
 
+// ── Online Echo Architecture v2 Helpers (Hub Cooldown + Multimodal Context) ─
+
+export interface FindResonanceOptions {
+  segmentId?: string;
+  segmentType?: JournalSegmentKind;
+  attachments?: MultimodalAttachment[];
+}
+
+interface EnrichedEchoCandidate extends EchoCandidate {
+  passageId: number;
+  bookId: string;
+  sourceLabel: string;
+  translation: string | null;
+  provenance: string | null;
+}
+
+/**
+ * Loads recent shown passage counts from SQLite `resonance_history` to back the
+ * Hard Cap <= 3x local hub cooldown (`mergeAndApplyHubCooldown`).
+ */
+async function loadRecentShownPassageCounts(windowDays = 30): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  const db = getDatabase();
+  if (!db) return counts;
+  const cutoff = Date.now() - windowDays * 86_400_000;
+  try {
+    const rows = await db.getAllAsync<{ passage_id: number; cnt: number }>(
+      `SELECT passage_id, COUNT(*) AS cnt
+       FROM resonance_history
+       WHERE surfaced_at >= ?
+         AND passage_id IS NOT NULL
+       GROUP BY passage_id;`,
+      [cutoff]
+    );
+    for (const r of rows) {
+      if (r.passage_id > 0 && r.cnt > 0) {
+        counts.set(String(r.passage_id), r.cnt);
+      }
+    }
+  } catch {
+    // Non-fatal: table may be empty or pre-init
+  }
+  return counts;
+}
+
+/** Records surfaced Scripture & Voice passages in SQLite `resonance_history` for hub cooldown. */
+async function recordShownPassages(
+  segmentId: string | null,
+  cards: ResonanceCard[]
+): Promise<void> {
+  const db = getDatabase();
+  if (!db || cards.length === 0) return;
+  const now = Date.now();
+  try {
+    for (const card of cards) {
+      if (!card.passageId || card.passageId <= 0) continue;
+      const id = `rh_${now.toString(36)}_${card.passageId}_${Math.random().toString(36).slice(2, 6)}`;
+      await db.runAsync(
+        `INSERT INTO resonance_history (id, segment_id, passage_id, surfaced_at)
+         VALUES (?, ?, ?, ?);`,
+        [id, segmentId, card.passageId, now]
+      );
+    }
+  } catch {
+    // Non-fatal history write
+  }
+}
+
+function inferAudioFormat(
+  uri: string | null | undefined,
+  mimeType: string | null | undefined
+): 'wav' | 'mp3' | 'm4a' | 'ogg' {
+  const lower = `${mimeType ?? ''} ${uri ?? ''}`.toLowerCase();
+  if (lower.includes('wav')) return 'wav';
+  if (lower.includes('mp3') || lower.includes('mpeg')) return 'mp3';
+  if (lower.includes('ogg') || lower.includes('opus')) return 'ogg';
+  return 'm4a';
+}
+
+async function loadSegmentMultimodalContext(segmentId: string): Promise<{
+  segmentType: JournalSegmentKind;
+  captionOrTranscript: string;
+  attachments: MultimodalAttachment[];
+}> {
+  const db = getDatabase();
+  if (!db) {
+    return { segmentType: 'text', captionOrTranscript: '', attachments: [] };
+  }
+
+  try {
+    const seg = await db.getFirstAsync<{
+      segment_type: string;
+      text: string | null;
+    }>(`SELECT segment_type, text FROM journal_segments WHERE id = ?;`, [segmentId]);
+
+    const rawType = seg?.segment_type ?? 'text';
+    const segmentType: JournalSegmentKind =
+      rawType === 'photo' || rawType === 'video' || rawType === 'voice' ? rawType : 'text';
+
+    if (segmentType === 'text') {
+      return {
+        segmentType: 'text',
+        captionOrTranscript: seg?.text?.trim() ?? '',
+        attachments: [],
+      };
+    }
+
+    const media = await db.getFirstAsync<{
+      kind: string;
+      local_uri: string | null;
+      thumbnail_uri: string | null;
+      mime_type: string | null;
+      caption: string | null;
+      transcript: string | null;
+      ai_summary: string | null;
+      ai_ocr_text: string | null;
+    }>(
+      `SELECT kind, local_uri, thumbnail_uri, mime_type, caption, transcript, ai_summary, ai_ocr_text
+       FROM diary_media
+       WHERE segment_id = ?
+       LIMIT 1;`,
+      [segmentId]
+    );
+
+    const captionOrTranscript = [
+      media?.caption?.trim(),
+      media?.transcript?.trim(),
+      media?.ai_summary?.trim(),
+      media?.ai_ocr_text?.trim(),
+      seg?.text?.trim(),
+    ]
+      .filter((s): s is string => Boolean(s && s.length > 0))
+      .join('\n');
+
+    const attachments: MultimodalAttachment[] = [];
+    if (media) {
+      if (segmentType === 'photo' && media.local_uri) {
+        const info = await FileSystem.getInfoAsync(media.local_uri);
+        if (info.exists) {
+          const b64 = await FileSystem.readAsStringAsync(media.local_uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          const mime = media.mime_type?.trim() || 'image/jpeg';
+          attachments.push({ kind: 'image', dataUrl: `data:${mime};base64,${b64}` });
+        }
+      } else if (segmentType === 'video' && (media.thumbnail_uri || media.local_uri)) {
+        const uri = media.thumbnail_uri ?? media.local_uri!;
+        const info = await FileSystem.getInfoAsync(uri);
+        if (info.exists && media.thumbnail_uri) {
+          const b64 = await FileSystem.readAsStringAsync(media.thumbnail_uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          attachments.push({ kind: 'image', dataUrl: `data:image/jpeg;base64,${b64}` });
+        }
+      } else if (segmentType === 'voice' && media.local_uri) {
+        const info = await FileSystem.getInfoAsync(media.local_uri);
+        if (info.exists) {
+          const b64 = await FileSystem.readAsStringAsync(media.local_uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          attachments.push({
+            kind: 'audio',
+            base64Data: b64,
+            format: inferAudioFormat(media.local_uri, media.mime_type),
+          });
+        }
+      }
+    }
+
+    return { segmentType, captionOrTranscript, attachments };
+  } catch {
+    return { segmentType: 'text', captionOrTranscript: '', attachments: [] };
+  }
+}
+
+function scoreLocalMatricesToCandidates(
+  matrices: PackedVectorMatrix[],
+  queryVec: Float32Array | null,
+  subFacetVecs: Float32Array[],
+  highlightedRefs: Set<string>,
+  recentBooks: Map<string, number>,
+  options: { maxScripture: number; maxWitness: number }
+): {
+  topScripture: EnrichedEchoCandidate[];
+  topWitness: EnrichedEchoCandidate[];
+} {
+  if (!queryVec) {
+    return { topScripture: [], topWitness: [] };
+  }
+
+  const scriptureCands: EnrichedEchoCandidate[] = [];
+  const witnessCands: EnrichedEchoCandidate[] = [];
+
+  for (const mat of matrices) {
+    if (mat.dim !== queryVec.length) continue;
+    for (let i = 0; i < mat.count; i++) {
+      const offset = i * mat.dim;
+      const scale = mat.scales[i];
+      const fullSim = dotProductFloat32Int8(queryVec, mat.vectors, offset, scale, mat.dim);
+      let sim = fullSim;
+      if (subFacetVecs.length > 0) {
+        let maxSub = fullSim;
+        for (let f = 0; f < subFacetVecs.length; f++) {
+          const s = dotProductFloat32Int8(subFacetVecs[f], mat.vectors, offset, scale, mat.dim);
+          if (s > maxSub) maxSub = s;
+        }
+        sim = 0.65 * fullSim + 0.35 * maxSub;
+      }
+      if (sim < MIN_SIMILARITY) continue;
+
+      const m = mat.meta[i];
+      let provenance: string | null = null;
+      let boost = 0;
+
+      if (sim >= HIGHLIGHT_AFFINITY_THRESHOLD && highlightedRefs.size > 0) {
+        const sourceBase = m.source.replace(/\s*\([A-Z]+\)\s*$/, '');
+        if (
+          highlightedRefs.has(normAnchor(String(m.passageId))) ||
+          highlightedRefs.has(normAnchor(sourceBase))
+        ) {
+          boost += HIGHLIGHT_AFFINITY_BOOST;
+          provenance = 'A passage you highlighted';
+        }
+      }
+      if (recentBooks.size > 0) {
+        const bookKey = m.bookId.toLowerCase();
+        const canonicalBook = m.bookId.replace(/^[A-Za-z]+_/, '').replace(/_/g, ' ').toLowerCase();
+        const recBoost = recentBooks.get(bookKey) ?? recentBooks.get(canonicalBook) ?? 0;
+        if (recBoost > 0 && sim >= 0.22) {
+          boost += recBoost;
+          if (!provenance) provenance = 'From your recent reading';
+        }
+      }
+      if (!provenance && mat.library === 'personal') {
+        provenance = 'From your personal library';
+      }
+
+      const cand: EnrichedEchoCandidate = {
+        id: String(m.passageId),
+        source: mat.library === 'scripture' ? 'bible' : mat.library,
+        workId: m.workId,
+        ref: mat.library === 'scripture' ? m.source.replace(/\s*\([A-Z]+\)\s*$/, '') : null,
+        bibleBook: mat.library === 'scripture' ? extractBibleBookKey(m.source) : null,
+        text: m.text,
+        localScore: sim + boost,
+        passageId: m.passageId,
+        bookId: m.bookId,
+        sourceLabel: m.source,
+        translation: m.translation,
+        provenance,
+      };
+
+      if (mat.library === 'scripture') {
+        scriptureCands.push(cand);
+      } else {
+        witnessCands.push(cand);
+      }
+    }
+  }
+
+  scriptureCands.sort((a, b) => b.localScore - a.localScore);
+  witnessCands.sort((a, b) => b.localScore - a.localScore);
+
+  return {
+    topScripture: scriptureCands.slice(0, options.maxScripture),
+    topWitness: witnessCands.slice(0, options.maxWitness),
+  };
+}
+
+function enrichedCandidatesToCards(
+  picks: EnrichedEchoCandidate[],
+  maxPerCategory: number,
+  overrideScores?: ReadonlyMap<string, number>
+): { scripture: ResonanceCard[]; voices: ResonanceCard[] } {
+  const scripture: ResonanceCard[] = [];
+  const voices: ResonanceCard[] = [];
+
+  for (let i = 0; i < picks.length; i++) {
+    const c = picks[i];
+    const override = overrideScores?.get(c.id);
+    const calibrated = override ?? Math.min(0.96, Math.max(c.localScore, 0.90 - i * 0.04));
+    const card: ResonanceCard = {
+      passageId: c.passageId,
+      bookId: c.bookId,
+      text: c.text,
+      source: c.sourceLabel,
+      translation: c.translation,
+      similarity: calibrated,
+      kind: c.source === 'bible' ? 'scripture' : 'voice',
+      provenance: c.provenance,
+    };
+
+    if (card.kind === 'scripture' && scripture.length < maxPerCategory) {
+      scripture.push(card);
+    } else if (card.kind === 'voice' && voices.length < maxPerCategory) {
+      voices.push(card);
+    }
+  }
+
+  return { scripture, voices };
+}
+
 export async function findResonance(
-  journalText: string
+  journalText: string,
+  options?: FindResonanceOptions | string
 ): Promise<ResonanceResult | null> {
-  const trimmed = journalText.trim();
-  if (trimmed.length < MIN_TEXT_LENGTH) return null;
+  const opts: FindResonanceOptions =
+    typeof options === 'string' ? { segmentId: options } : (options ?? {});
+  const segmentId = opts.segmentId ?? null;
 
+  let segmentType: JournalSegmentKind = opts.segmentType ?? 'text';
+  let attachments: MultimodalAttachment[] = opts.attachments ?? [];
+  let effectiveText = journalText.trim();
+
+  if (segmentId && (!opts.segmentType || attachments.length === 0)) {
+    const ctx = await loadSegmentMultimodalContext(segmentId);
+    if (!opts.segmentType) segmentType = ctx.segmentType;
+    if (attachments.length === 0 && ctx.attachments.length > 0) {
+      attachments = ctx.attachments;
+    }
+    if (!effectiveText && ctx.captionOrTranscript) {
+      effectiveText = ctx.captionOrTranscript;
+    }
+  }
+
+  const trimmed = effectiveText.trim();
+  if (trimmed.length < MIN_TEXT_LENGTH && attachments.length === 0) return null;
+
+  const route = selectOnlineEchoRoute(segmentType);
   const canonicalRecallEnabled = isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
+  const multimodalOnlineEnabled =
+    route === 'decision2-multimodal' &&
+    (canonicalRecallEnabled ||
+      isOpenRouterEnabledForFeature(
+        segmentType === 'voice' ? 'voice' : 'photosAndVideos',
+        'journal'
+      ));
   const embeddingReady = await ensureEmbeddingReady('journal');
-  if (!embeddingReady && !canonicalRecallEnabled) return null;
+  if (!embeddingReady && !canonicalRecallEnabled && !multimodalOnlineEnabled) return null;
 
-  const localFacets = splitJournalQueryFacets(trimmed, 4);
+  const localFacets = trimmed.length > 0 ? splitJournalQueryFacets(trimmed, 4) : [];
 
-  // ── Parallel 2-Track Direct Canonical Recall (BYOK Cloud, Strict ZDR) ────
-  // Track A: 1 fast ZDR call (~1.7s, ~$0.00022) returning verified Scripture +
-  //          targeted installed Church works (proven 43/50 AnyEcho@5 vs 14/50).
-  // Track B: Parallel local/BYOK vector search for Past-Self, Highlights,
-  //          Personal Library books, and graceful backfill if fewer works installed.
-  if (canonicalRecallEnabled) {
+  // ── Online Echo Architecture v2: Route by Segment Type ───────────────────
+  // 1. Text (`text`) -> DeepSeek Flash Parallel 2-Track (Arm F3) + Hard Cap <= 3x Hub Cooldown + Silence Flag
+  // 2. Multimodal (`photo` | `video` | `voice`) -> Gemini Decision 2 (Top-30, rubric-once, top_score < 1.5 silence gate)
+  // 3. Offline / Timeout / No Credits -> Automatic fallback to local Voyage-4-Nano 512d + reranker below.
+  if (route === 'deepseek-f3' && canonicalRecallEnabled && trimmed.length >= MIN_TEXT_LENGTH) {
     try {
-      const preLib = await loadEffectiveLibraryMatrices();
-      const installedWorks = getInstalledCanonicalWorks(preLib.matrices);
-      const [recallRes, dualBatch, recentBooks] = await Promise.all([
-        recallCanonicalEchoesViaOpenRouter(trimmed, installedWorks, {
-          contextKind: 'journal',
-        }).catch((err) => {
-          console.warn('[resonanceService] Direct Canonical Recall fallback:', err);
-          return null;
-        }),
-        embeddingReady
-          ? resolveDualSpaceBatch(localFacets, 'journal').catch(() => null)
-          : Promise.resolve(null),
-        loadRecentBookBoostMap(),
+      const [localMatrices, localVecs, recentBooks, recentShownCounts, hlBundle] =
+        await Promise.all([
+          loadLibraryVectors(DEFAULT_LOCAL_EMBEDDING_MODEL),
+          embeddingReady && localFacets.length > 0
+            ? (isLocalEmbedderAvailable()
+                ? embedQueriesBatchLocalOnly(localFacets)
+                : resolveDualSpaceBatch(localFacets, 'journal').then((b) => b.libraryVectors)
+              ).catch(() => [] as Array<Float32Array | null>)
+            : Promise.resolve([] as Array<Float32Array | null>),
+          loadRecentBookBoostMap(),
+          loadRecentShownPassageCounts(),
+          loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL),
+        ]);
+
+      const libQueryVec = localVecs[0] ?? null;
+      const libSubFacetVecs = localVecs
+        .slice(1)
+        .filter((v): v is Float32Array => v !== null && libQueryVec !== null && v.length === libQueryVec.length);
+
+      const { topWitness } = scoreLocalMatricesToCandidates(
+        localMatrices,
+        libQueryVec,
+        libSubFacetVecs,
+        hlBundle.highlightedRefs,
+        recentBooks,
+        { maxScripture: 0, maxWitness: 30 }
+      );
+
+      const installedWorkIds = getInstalledCanonicalWorks(localMatrices).map((w) => w.workId);
+
+      // Run DeepSeek F3 Track A (canonical Bible) + Track B (Top-30 witnesses) in parallel
+      // alongside past-journal echoes.
+      const [f3Res, pastEntries] = await Promise.all([
+        runDeepSeekF3Parallel(trimmed, topWitness, installedWorkIds),
+        libQueryVec
+          ? findResonantPastEntries(
+              libQueryVec,
+              segmentId,
+              libSubFacetVecs,
+              DEFAULT_LOCAL_EMBEDDING_MODEL
+            )
+          : Promise.resolve([]),
       ]);
 
-      const matrices = dualBatch?.libraryMatrices ?? preLib.matrices;
-      const libQueryVec = dualBatch?.libraryVectors[0] ?? null;
-      const libSubFacetVecs: Float32Array[] = [];
-      if (dualBatch && libQueryVec) {
-        for (let i = 1; i < dualBatch.libraryVectors.length; i++) {
-          const v = dualBatch.libraryVectors[i];
-          if (v && v.length === libQueryVec.length) libSubFacetVecs.push(v);
-        }
+      const highlightEchoes = libQueryVec
+        ? searchHighlightMatrix(libQueryVec, hlBundle.matrix, null, 2, libSubFacetVecs)
+        : [];
+
+      // Honor the JSON `silent` flag (mundane logistics / no spiritual resonance)
+      const trackASilent = f3Res.trackA.validJson && f3Res.trackA.silent;
+      const trackBSilent =
+        topWitness.length === 0 || (f3Res.trackB.validJson && f3Res.trackB.silent);
+      if (trackASilent && trackBSilent) {
+        return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
       }
 
-      const personalModelId = dualBatch?.primaryModelId ?? getActiveEmbeddingModelId('search');
-      const personalQueryVec = dualBatch?.primaryVectors[0] ?? null;
-      const personalSubFacetVecs: Float32Array[] = [];
-      if (dualBatch && personalQueryVec) {
-        for (let i = 1; i < dualBatch.primaryVectors.length; i++) {
-          const v = dualBatch.primaryVectors[i];
-          if (v && v.length === personalQueryVec.length) personalSubFacetVecs.push(v);
+      if (f3Res.trackA.validJson || f3Res.trackB.validJson) {
+        // Resolve Track A canonical Bible refs deterministically in local SQLite / matrices
+        const resolvedBibleCards =
+          !trackASilent && f3Res.trackA.bibleRefs.length > 0
+            ? await resolveCanonicalBibleRefs(f3Res.trackA.bibleRefs, localMatrices, libQueryVec, {
+                maxCards: 5,
+                highlightedRefs: hlBundle.highlightedRefs,
+                recentBooks,
+              })
+            : [];
+
+        const canonBibleCandidates: EnrichedEchoCandidate[] = resolvedBibleCards.map((card) => ({
+          id: String(card.passageId),
+          source: 'bible',
+          workId: 'web',
+          ref: card.source.replace(/\s*\([A-Z]+\)\s*$/, ''),
+          bibleBook: extractBibleBookKey(card.source),
+          text: card.text,
+          localScore: card.similarity,
+          passageId: card.passageId,
+          bookId: card.bookId,
+          sourceLabel: card.source,
+          translation: card.translation,
+          provenance: card.provenance ?? null,
+        }));
+
+        const witnessOrdered: EnrichedEchoCandidate[] =
+          !trackBSilent && f3Res.trackB.ordered.length > 0 ? f3Res.trackB.ordered : [];
+
+        if (canonBibleCandidates.length === 0 && witnessOrdered.length === 0) {
+          return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
         }
+
+        const merged = mergeAndApplyHubCooldown(
+          canonBibleCandidates,
+          witnessOrdered,
+          recentShownCounts,
+          { maxPicks: 5, hubCap: DEFAULT_HUB_COOLDOWN_CAP, perGroupCap: 2 }
+        );
+
+        const { scripture, voices } = enrichedCandidatesToCards(merged, MAX_PER_CATEGORY);
+        void recordShownPassages(segmentId, [...scripture, ...voices]);
+        return { scripture, voices, pastEntries, highlights: highlightEchoes };
       }
+    } catch (err) {
+      console.warn('[resonanceService] DeepSeek F3 fallback to local Voyage-4-Nano pipeline:', err);
+    }
+  } else if (route === 'decision2-multimodal' && multimodalOnlineEnabled) {
+    try {
+      const [localMatrices, localVecs, recentBooks, recentShownCounts, hlBundle] =
+        await Promise.all([
+          loadLibraryVectors(DEFAULT_LOCAL_EMBEDDING_MODEL),
+          embeddingReady && localFacets.length > 0
+            ? (isLocalEmbedderAvailable()
+                ? embedQueriesBatchLocalOnly(localFacets)
+                : resolveDualSpaceBatch(localFacets, 'journal').then((b) => b.libraryVectors)
+              ).catch(() => [] as Array<Float32Array | null>)
+            : Promise.resolve([] as Array<Float32Array | null>),
+          loadRecentBookBoostMap(),
+          loadRecentShownPassageCounts(),
+          loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL),
+        ]);
 
-      const hlBundle = await loadHighlightVectors(personalModelId);
+      const libQueryVec = localVecs[0] ?? null;
+      const libSubFacetVecs = localVecs
+        .slice(1)
+        .filter((v): v is Float32Array => v !== null && libQueryVec !== null && v.length === libQueryVec.length);
 
-      if (recallRes && (recallRes.bibleRefs.length > 0 || recallRes.witnessTargets.length > 0)) {
-        const [canonicalScripture, canonicalWitnesses, primaryPastEntries] = await Promise.all([
-          resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, libQueryVec, {
-            maxCards: MAX_PER_CATEGORY,
-            highlightedRefs: hlBundle.highlightedRefs,
-            recentBooks,
-          }),
-          resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, libQueryVec, {
-            maxCards: MAX_PER_CATEGORY,
-            highlightedRefs: hlBundle.highlightedRefs,
-            recentBooks,
-          }),
-          personalQueryVec
+      const { topScripture, topWitness } = scoreLocalMatricesToCandidates(
+        localMatrices,
+        libQueryVec,
+        libSubFacetVecs,
+        hlBundle.highlightedRefs,
+        recentBooks,
+        { maxScripture: 15, maxWitness: 15 }
+      );
+
+      const top30Candidates: EnrichedEchoCandidate[] = [...topScripture, ...topWitness].slice(0, 30);
+
+      if (top30Candidates.length > 0) {
+        const entryInput: MultimodalEntryInput = {
+          captionOrTranscript: trimmed || undefined,
+          attachments,
+        };
+        const decisionPayload = buildDecision2MultimodalRequest(entryInput, top30Candidates);
+        const apiKey = useOpenRouterStore.getState().apiKey;
+
+        const [decisionJson, pastEntries] = await Promise.all([
+          callOpenRouterDecisions(apiKey, decisionPayload),
+          libQueryVec
             ? findResonantPastEntries(
-                personalQueryVec,
-                null,
-                personalSubFacetVecs,
-                personalModelId
+                libQueryVec,
+                segmentId,
+                libSubFacetVecs,
+                DEFAULT_LOCAL_EMBEDDING_MODEL
               )
             : Promise.resolve([]),
         ]);
 
-        let pastEntries = primaryPastEntries;
-        let highlightEchoes = personalQueryVec
-          ? searchHighlightMatrix(personalQueryVec, hlBundle.matrix, null, 2, personalSubFacetVecs)
+        const highlightEchoes = libQueryVec
+          ? searchHighlightMatrix(libQueryVec, hlBundle.matrix, null, 2, libSubFacetVecs)
           : [];
 
-        // If on a non-Voyage cloud space before journal/highlights are re-embedded,
-        // seamlessly check local Voyage-4-Nano rows so past memories stay visible.
-        if (
-          !isVoyage4SharedSpace(personalModelId) &&
-          (pastEntries.length === 0 || highlightEchoes.length === 0) &&
-          isLocalEmbedderAvailable()
-        ) {
-          const localVecs =
-            dualBatch?.fellBackToLocalLibrary && dualBatch.libraryVectors[0]
-              ? dualBatch.libraryVectors
-              : await embedQueriesBatchLocalOnly(localFacets);
-          const localQ = localVecs[0] ?? null;
-          if (localQ) {
-            const localSubs = localVecs
-              .slice(1)
-              .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
-            if (pastEntries.length === 0) {
-              pastEntries = await findResonantPastEntries(
-                localQ,
-                null,
-                localSubs,
-                DEFAULT_LOCAL_EMBEDDING_MODEL
-              );
-            }
-            if (highlightEchoes.length === 0) {
-              const localHl = await loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL);
-              highlightEchoes = searchHighlightMatrix(localQ, localHl.matrix, null, 2, localSubs);
-            }
+        const parsed = parseDecision2Response(decisionJson, top30Candidates, {
+          silenceScoreThreshold: DECISION_2_SILENCE_THRESHOLD,
+        });
+
+        // Silence gate: stay silent when topScore < 1.5
+        if (parsed.silent) {
+          return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
+        }
+
+        const scoreById = new Map<string, number>();
+        const rankedBible: EnrichedEchoCandidate[] = [];
+        const rankedWitness: EnrichedEchoCandidate[] = [];
+        for (const item of parsed.ranked) {
+          // Normalize Decision 2 score (0-3) to [0, 0.96] display similarity
+          scoreById.set(item.candidate.id, Math.min(0.96, Math.max(0.1, item.decisionScore / 3)));
+          if (item.candidate.source === 'bible') {
+            rankedBible.push(item.candidate);
+          } else {
+            rankedWitness.push(item.candidate);
           }
         }
 
-        if (canonicalScripture.length > 0 || canonicalWitnesses.length > 0) {
-          const scripture = [...canonicalScripture];
-          const voices = [...canonicalWitnesses];
+        const merged = mergeAndApplyHubCooldown(
+          rankedBible,
+          rankedWitness,
+          recentShownCounts,
+          { maxPicks: 5, hubCap: DEFAULT_HUB_COOLDOWN_CAP, perGroupCap: 2 }
+        );
 
-          // Score Personal Library books (and backfill Scripture/Witness if needed) using Track B vectors
-          if (libQueryVec) {
-            const personalHits: RawHit[] = [];
-            const fallbackScriptureHits: RawHit[] = [];
-            const fallbackWitnessHits: RawHit[] = [];
-            const needScriptureBackfill = scripture.length < MAX_PER_CATEGORY;
-            const needWitnessBackfill = voices.length < MAX_PER_CATEGORY;
-
-            for (const mat of matrices) {
-              if (mat.dim !== libQueryVec.length) continue;
-              if (
-                mat.library === 'scripture' && !needScriptureBackfill
-              ) continue;
-              if (
-                mat.library === 'witness' && !needWitnessBackfill
-              ) continue;
-
-              for (let i = 0; i < mat.count; i++) {
-                const offset = i * mat.dim;
-                const scale = mat.scales[i];
-                const fullSim = dotProductFloat32Int8(libQueryVec, mat.vectors, offset, scale, mat.dim);
-                let sim = fullSim;
-                if (libSubFacetVecs.length > 0) {
-                  let maxSub = fullSim;
-                  for (let f = 0; f < libSubFacetVecs.length; f++) {
-                    const s = dotProductFloat32Int8(libSubFacetVecs[f], mat.vectors, offset, scale, mat.dim);
-                    if (s > maxSub) maxSub = s;
-                  }
-                  sim = 0.65 * fullSim + 0.35 * maxSub;
-                }
-                if (sim < MIN_SIMILARITY) continue;
-                const m = mat.meta[i];
-                const hit: RawHit = {
-                  library: mat.library,
-                  passageId: m.passageId,
-                  bookId: m.bookId,
-                  workId: m.workId,
-                  source: m.source,
-                  text: m.text,
-                  translation: m.translation,
-                  denseScore: sim,
-                };
-                if (mat.library === 'personal') personalHits.push(hit);
-                else if (mat.library === 'scripture') fallbackScriptureHits.push(hit);
-                else fallbackWitnessHits.push(hit);
-              }
-            }
-
-            // Weave up to 1 strong Personal Library echo into voices so uploaded user books always shine
-            personalHits.sort((a, b) => b.denseScore - a.denseScore);
-            const seenIds = new Set<number>([
-              ...scripture.map((c) => c.passageId),
-              ...voices.map((c) => c.passageId),
-            ]);
-            const topPersonal = personalHits.find(
-              (h) => h.denseScore >= 0.42 && !seenIds.has(h.passageId)
-            );
-            if (topPersonal) {
-              const pCard: ResonanceCard = {
-                passageId: topPersonal.passageId,
-                bookId: topPersonal.bookId,
-                text: topPersonal.text,
-                source: topPersonal.source,
-                translation: null,
-                similarity: topPersonal.denseScore,
-                kind: 'voice',
-                provenance: 'From your personal library',
-              };
-              if (voices.length < MAX_PER_CATEGORY) {
-                voices.push(pCard);
-              } else {
-                voices[voices.length - 1] = pCard;
-              }
-              seenIds.add(topPersonal.passageId);
-            }
-
-            // Backfill remaining Scripture slots (max 1 per Bible book)
-            if (scripture.length < MAX_PER_CATEGORY && fallbackScriptureHits.length > 0) {
-              fallbackScriptureHits.sort((a, b) => b.denseScore - a.denseScore);
-              const usedBooks = new Set<string>(
-                scripture
-                  .map((c) => extractBibleBookKey(c.source))
-                  .filter((b): b is string => Boolean(b))
-              );
-              for (const h of fallbackScriptureHits) {
-                if (scripture.length >= MAX_PER_CATEGORY) break;
-                if (seenIds.has(h.passageId)) continue;
-                const bKey = extractBibleBookKey(h.source);
-                if (bKey && usedBooks.has(bKey)) continue;
-                if (bKey) usedBooks.add(bKey);
-                seenIds.add(h.passageId);
-                scripture.push({
-                  passageId: h.passageId,
-                  bookId: h.bookId,
-                  text: h.text,
-                  source: h.source,
-                  translation: h.translation,
-                  similarity: h.denseScore,
-                  kind: 'scripture',
-                });
-              }
-            }
-
-            // Backfill remaining Voice slots from installed Church + Personal works
-            if (voices.length < MAX_PER_CATEGORY) {
-              const combinedVoices = [...fallbackWitnessHits, ...personalHits].sort(
-                (a, b) => b.denseScore - a.denseScore
-              );
-              const workCounts = new Map<string, number>();
-              for (const v of voices) {
-                workCounts.set(v.bookId, (workCounts.get(v.bookId) ?? 0) + 1);
-              }
-              for (const h of combinedVoices) {
-                if (voices.length >= MAX_PER_CATEGORY) break;
-                if (seenIds.has(h.passageId)) continue;
-                const wCount = workCounts.get(h.workId) ?? 0;
-                if (wCount >= OFFLINE_ENGINE_MANIFEST.perWorkCap) continue;
-                workCounts.set(h.workId, wCount + 1);
-                seenIds.add(h.passageId);
-                voices.push({
-                  passageId: h.passageId,
-                  bookId: h.bookId,
-                  text: h.text,
-                  source: h.source,
-                  translation: null,
-                  similarity: h.denseScore,
-                  kind: 'voice',
-                  provenance: h.library === 'personal' ? 'From your personal library' : null,
-                });
-              }
-            }
-          }
-
-          return { scripture, voices, pastEntries, highlights: highlightEchoes };
-        }
+        const { scripture, voices } = enrichedCandidatesToCards(
+          merged,
+          MAX_PER_CATEGORY,
+          scoreById
+        );
+        void recordShownPassages(segmentId, [...scripture, ...voices]);
+        return { scripture, voices, pastEntries, highlights: highlightEchoes };
       }
     } catch (err) {
-      console.warn('[resonanceService] Canonical Recall track fallback to vector pipeline:', err);
+      console.warn('[resonanceService] Decision 2 multimodal fallback to local pipeline:', err);
     }
   }
 
-  if (!embeddingReady) return null;
+  if (!embeddingReady || trimmed.length < MIN_TEXT_LENGTH) return null;
 
   // Stage 0 (Fallback / Offline): Prepare local multi-facet queries + optional hidden Cloud Essence lenses
   const essenceEnabled = isOpenRouterEnabledForFeature('essenceSearch', 'journal');

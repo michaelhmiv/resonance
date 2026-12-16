@@ -113,6 +113,20 @@ const mockIapVerifier = {
   },
 };
 
+const proxiedCalls = [];
+const mockProxyFetch = async (url, init) => {
+  const body = init?.body ? JSON.parse(String(init.body)) : {};
+  proxiedCalls.push({ url: String(url), headers: init?.headers, body });
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      proxiedUrl: String(url),
+      answers: { has_spiritual_need: { noul: 0.88 } },
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } }
+  );
+};
+
 const store = new InMemoryCreditsStore();
 const provisioner = new MockOpenRouterProvisioner();
 const handler = createCreditsRequestHandler({
@@ -121,6 +135,7 @@ const handler = createCreditsRequestHandler({
   iapVerifier: mockIapVerifier,
   googleWebhookSecret: 'test-google-secret',
   recoverLimiter: new SlidingWindowRateLimiter(3, 60_000),
+  proxyFetch: mockProxyFetch,
 });
 
 const server = createServer((req, res) => {
@@ -277,7 +292,52 @@ try {
   assert.equal(throttled.status, 429);
   assert.ok(throttled.headers.get('retry-after'));
 
-  console.log('✓ Resonance Credits Railway API integration tests passed (8/8 suites green)');
+  // 9. Managed Credits OpenRouter proxy: allow /api/v1/decisions & /api/v1/chat/completions with strict ZDR
+  const unauthProxy = await jsonReq('POST', '/api/v1/decisions', { model: 'google/gemini-decision-2' });
+  assert.equal(unauthProxy.status, 401);
+
+  const blockedProxy = await jsonReq(
+    'POST',
+    '/api/v1/embeddings',
+    { model: 'google/gemini-embedding-2', input: 'test' },
+    { Authorization: 'Bearer sk-or-v1-test-key' }
+  );
+  assert.equal(blockedProxy.status, 403);
+
+  const decisionProxy = await jsonReq(
+    'POST',
+    '/api/v1/decisions',
+    {
+      model: 'google/gemini-decision-2',
+      state: [{ type: 'text', text: 'test' }],
+      questions: { has_spiritual_need: { type: 'noul', instructions: 'test' } },
+      // Attempt to weaken ZDR — proxy must overwrite with strict ZDR
+      provider: { data_collection: 'allow', zdr: false },
+    },
+    { Authorization: 'Bearer sk-or-v1-test-key' }
+  );
+  assert.equal(decisionProxy.status, 200);
+  assert.equal(decisionProxy.data.answers.has_spiritual_need.noul, 0.88);
+  assert.equal(proxiedCalls.length, 1);
+  assert.equal(proxiedCalls[0].url, 'https://openrouter.ai/api/v1/decisions');
+  assert.deepEqual(proxiedCalls[0].body.provider, { data_collection: 'deny', zdr: true });
+
+  const chatProxy = await jsonReq(
+    'POST',
+    '/api/v1/chat/completions',
+    {
+      model: '~deepseek/deepseek-flash-latest',
+      reasoning: { enabled: false },
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+    { Authorization: 'Bearer sk-or-v1-test-key' }
+  );
+  assert.equal(chatProxy.status, 200);
+  assert.equal(proxiedCalls.length, 2);
+  assert.equal(proxiedCalls[1].url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.deepEqual(proxiedCalls[1].body.provider, { data_collection: 'deny', zdr: true });
+
+  console.log('✓ Resonance Credits Railway API integration tests passed (9/9 suites green)');
 } finally {
   server.close();
 }

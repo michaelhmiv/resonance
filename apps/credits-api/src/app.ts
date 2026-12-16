@@ -20,7 +20,11 @@ import {
 } from './crypto';
 import type { CreditsStore } from './db';
 import type { IapPlatform, IapVerifier } from './iap-verifier';
-import type { OpenRouterProvisioner } from './openrouter';
+import {
+  isAllowedOpenRouterProxyPath,
+  proxyOpenRouterRequest,
+  type OpenRouterProvisioner,
+} from './openrouter';
 import { SlidingWindowRateLimiter } from './ratelimit';
 
 export interface CreditsAppDeps {
@@ -30,17 +34,22 @@ export interface CreditsAppDeps {
   googleWebhookSecret?: string | null;
   redeemLimiter?: SlidingWindowRateLimiter;
   recoverLimiter?: SlidingWindowRateLimiter;
+  proxyFetch?: typeof fetch;
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_PROXY_BODY_BYTES = 10 * 1024 * 1024;
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonBody(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY_BYTES
+): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : (chunk as Buffer);
     total += buf.length;
-    if (total > MAX_BODY_BYTES) {
+    if (total > maxBytes) {
       throw new HttpError(413, 'Request body too large');
     }
     chunks.push(buf);
@@ -399,6 +408,30 @@ export function createCreditsRequestHandler(deps: CreditsAppDeps) {
         }
 
         sendJson(res, 200, { ok: true, ignored: true });
+        return;
+      }
+
+      // ── POST /api/v1/chat/completions | /api/v1/decisions (strict-ZDR proxy) ─
+      if (method === 'POST' && pathname.startsWith('/api/v1/')) {
+        if (!isAllowedOpenRouterProxyPath(pathname)) {
+          throw new HttpError(403, `OpenRouter proxy path not allowed: ${pathname}`);
+        }
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+        const match = authHeader.match(/^Bearer\s+(.+)$/i);
+        const apiKey = match?.[1]?.trim() ?? '';
+        if (!apiKey) {
+          throw new HttpError(401, 'Missing Bearer OpenRouter API key');
+        }
+
+        const body = await readJsonBody(req, MAX_PROXY_BODY_BYTES);
+        const proxied = await proxyOpenRouterRequest({
+          path: pathname,
+          apiKey,
+          body,
+          fetchImpl: deps.proxyFetch,
+        });
+        sendJson(res, proxied.status, proxied.body);
         return;
       }
 

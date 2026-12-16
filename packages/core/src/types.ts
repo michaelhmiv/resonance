@@ -884,6 +884,7 @@ export type OpenRouterTaskKind =
   | 'canonical_recall'
   | 'essence_distill'
   | 'librarian'
+  | 'decisions'
   | 'transcription'
   | 'vision'
   | 'video'
