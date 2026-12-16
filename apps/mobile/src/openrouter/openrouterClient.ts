@@ -9,6 +9,7 @@
  */
 
 import {
+  DEEPSEEK_FLASH_MODEL,
   DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
   DEFAULT_OPENROUTER_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_ESSENCE_MODEL,
@@ -16,13 +17,20 @@ import {
   DEFAULT_OPENROUTER_RERANKER_MODEL,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_OPENROUTER_VISION_MODEL,
+  GEMINI_DECISION_2_MODEL,
   QWEN3_RERANKER_INSTRUCTION,
+  STRICT_ZDR_PROVIDER,
+  buildDeepSeekCanonicalRequest,
+  buildDeepSeekWitnessSelectorRequest,
   estimateTokenCostUsd,
   getCanonicalModelRequestTuning,
   getPreferredOpenRouterEmbedDim,
   l2Normalize,
   modelSupportsContextualEmbeddings,
   modelSupportsInputType,
+  parseDeepSeekCanonicalResponse,
+  parseDeepSeekSelectorResponse,
+  type EchoCandidate,
   type OpenRouterKeyStatus,
   type OpenRouterModelCatalogEntry,
   type OpenRouterTaskKind,
@@ -56,20 +64,6 @@ export class OpenRouterApiError extends Error {
 
 export const RECOMMENDED_EMBEDDING_MODELS: readonly OpenRouterModelCatalogEntry[] = [
   {
-    id: 'google/gemini-embedding-2',
-    name: 'Gemini Embedding 2',
-    description:
-      '1024d unified multimodal (text, photos, voice, highlights, Scripture & books in one space · #1 overall · automatic local Voyage-4-Nano offline fallback)',
-    contextLength: 8192,
-    promptPricePerMillion: 0.2,
-    completionPricePerMillion: 0,
-    supportsImageInput: true,
-    supportsVideoInput: true,
-    supportsAudioInput: true,
-    recommended: true,
-    badge: 'Default · Best Overall',
-  },
-  {
     id: 'mongodb/voyage-4-large',
     name: 'Voyage 4 Large',
     description: 'Frontier text retrieval · Same 512d vector space as on-device Voyage-4-Nano (zero re-embed)',
@@ -80,7 +74,7 @@ export const RECOMMENDED_EMBEDDING_MODELS: readonly OpenRouterModelCatalogEntry[
     supportsVideoInput: false,
     supportsAudioInput: false,
     recommended: true,
-    badge: 'Zero Re-embed',
+    badge: 'Default · Zero Re-embed',
   },
   {
     id: 'qwen/qwen3-embedding-8b',
@@ -1456,4 +1450,144 @@ export async function recallCanonicalEchoesViaOpenRouter(
   if (bibleRefs.length === 0 && witnessTargets.length === 0) return null;
   return { bibleRefs, witnessTargets, modelUsed: modelId };
 }
+
+// ── 8. Online Echo Architecture v2 (DeepSeek F3 Parallel + Decision 2 Multimodal) ──
+
+export interface OpenRouterDecisionsResponse {
+  id?: string;
+  model?: string;
+  answers?: Record<string, Record<string, unknown>>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    cost?: number;
+  };
+  [key: string]: unknown;
+}
+
+/**
+ * Posts a Gemini Decision 2 request to `https://openrouter.ai/api/v1/decisions`
+ * with strict Zero Data Retention (`provider: { data_collection: "deny", zdr: true }`).
+ */
+export async function callOpenRouterDecisions(
+  apiKey: string | null | undefined,
+  payload: Record<string, unknown>
+): Promise<OpenRouterDecisionsResponse> {
+  const modelId =
+    typeof payload.model === 'string' && payload.model.trim()
+      ? payload.model.trim()
+      : GEMINI_DECISION_2_MODEL;
+
+  const body: Record<string, unknown> = {
+    ...payload,
+    model: modelId,
+    provider: STRICT_ZDR_PROVIDER,
+  };
+
+  const res = await openRouterFetch<OpenRouterDecisionsResponse>('/decisions', {
+    method: 'POST',
+    body,
+    apiKeyOverride: apiKey?.trim() || undefined,
+    maxRetries: 1,
+    strictZdr: true,
+  });
+
+  await logUsage('decisions', modelId, res.usage);
+  return res;
+}
+
+export interface DeepSeekF3ParallelResult<T extends EchoCandidate> {
+  trackA: {
+    silent: boolean;
+    bibleRefs: string[];
+    witnessTargets: Array<{ workId: string; themeQuery: string }>;
+    validJson: boolean;
+  };
+  trackB: {
+    silent: boolean;
+    ordered: T[];
+    validJson: boolean;
+  };
+  modelUsed: string;
+}
+
+/**
+ * Executes DeepSeek Flash Parallel 2-Track (Arm F3) via `Promise.all`:
+ *   - Track A: Canonical Bible reference recall + silence flag (`buildDeepSeekCanonicalRequest`)
+ *   - Track B: Local Voyage-4-Nano Top-30 Witness selector + silence flag (`buildDeepSeekWitnessSelectorRequest`)
+ * Always uses `~deepseek/deepseek-flash-latest` with `reasoning: { enabled: false }` and strict ZDR.
+ */
+export async function runDeepSeekF3Parallel<T extends EchoCandidate>(
+  journalText: string,
+  witnessCandidates: T[],
+  installedWorkIds: string[] = [],
+  options?: { apiKeyOverride?: string }
+): Promise<DeepSeekF3ParallelResult<T>> {
+  const trackAPayload: Record<string, unknown> = {
+    ...buildDeepSeekCanonicalRequest(journalText, installedWorkIds),
+    model: DEEPSEEK_FLASH_MODEL,
+    reasoning: { enabled: false },
+    provider: STRICT_ZDR_PROVIDER,
+  };
+
+  const trackBPayload: Record<string, unknown> | null =
+    witnessCandidates.length > 0
+      ? {
+          ...buildDeepSeekWitnessSelectorRequest(journalText, witnessCandidates),
+          model: DEEPSEEK_FLASH_MODEL,
+          reasoning: { enabled: false },
+          provider: STRICT_ZDR_PROVIDER,
+        }
+      : null;
+
+  type ChatResp = {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost?: number };
+  };
+
+  const [trackARes, trackBRes] = await Promise.all([
+    openRouterFetch<ChatResp>('/chat/completions', {
+      method: 'POST',
+      body: trackAPayload,
+      apiKeyOverride: options?.apiKeyOverride,
+      maxRetries: 1,
+      strictZdr: true,
+    }),
+    trackBPayload
+      ? openRouterFetch<ChatResp>('/chat/completions', {
+          method: 'POST',
+          body: trackBPayload,
+          apiKeyOverride: options?.apiKeyOverride,
+          maxRetries: 1,
+          strictZdr: true,
+        })
+      : Promise.resolve<ChatResp | null>(null),
+  ]);
+
+  await Promise.all([
+    logUsage('canonical_recall', DEEPSEEK_FLASH_MODEL, trackARes.usage),
+    trackBRes
+      ? logUsage('librarian', DEEPSEEK_FLASH_MODEL, trackBRes.usage)
+      : Promise.resolve(),
+  ]);
+
+  const trackAContent = trackARes.choices?.[0]?.message?.content ?? '';
+  const trackA = parseDeepSeekCanonicalResponse(trackAContent);
+
+  const trackB =
+    trackBRes !== null
+      ? parseDeepSeekSelectorResponse(
+          trackBRes.choices?.[0]?.message?.content ?? '',
+          witnessCandidates
+        )
+      : { silent: false, ordered: [] as T[], validJson: true };
+
+  return {
+    trackA,
+    trackB,
+    modelUsed: DEEPSEEK_FLASH_MODEL,
+  };
+}
+
 

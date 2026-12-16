@@ -150,3 +150,97 @@ export class HttpOpenRouterProvisioner implements OpenRouterProvisioner {
     });
   }
 }
+
+// ── Managed Credits OpenRouter Proxy (strict ZDR allowlist) ──────────────────
+
+const OPENROUTER_ORIGIN = 'https://openrouter.ai';
+
+export const ALLOWED_OPENROUTER_PROXY_PATHS = [
+  '/api/v1/chat/completions',
+  '/api/v1/decisions',
+] as const;
+
+export type AllowedOpenRouterProxyPath = (typeof ALLOWED_OPENROUTER_PROXY_PATHS)[number];
+
+export const STRICT_ZDR_PROXY_PROVIDER = {
+  data_collection: 'deny' as const,
+  zdr: true as const,
+};
+
+export function isAllowedOpenRouterProxyPath(path: string): path is AllowedOpenRouterProxyPath {
+  return (ALLOWED_OPENROUTER_PROXY_PATHS as readonly string[]).includes(path);
+}
+
+/**
+ * Enforces strict Zero Data Retention (`provider: { data_collection: "deny", zdr: true }`)
+ * on every proxied OpenRouter request payload.
+ */
+export function enforceStrictZdrPayload(
+  payload: Record<string, unknown>
+): Record<string, unknown> {
+  const existingProvider =
+    payload.provider && typeof payload.provider === 'object' && !Array.isArray(payload.provider)
+      ? (payload.provider as Record<string, unknown>)
+      : {};
+
+  return {
+    ...payload,
+    provider: {
+      ...existingProvider,
+      ...STRICT_ZDR_PROXY_PROVIDER,
+    },
+  };
+}
+
+export interface OpenRouterProxyResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Proxies an allowlisted OpenRouter request (`/api/v1/chat/completions` or
+ * `/api/v1/decisions`) while unconditionally enforcing strict ZDR.
+ */
+export async function proxyOpenRouterRequest(params: {
+  path: string;
+  apiKey: string;
+  body: Record<string, unknown>;
+  fetchImpl?: typeof fetch;
+}): Promise<OpenRouterProxyResult> {
+  if (!isAllowedOpenRouterProxyPath(params.path)) {
+    throw new Error(`Disallowed OpenRouter proxy path: ${params.path}`);
+  }
+  const key = params.apiKey.trim();
+  if (!key) {
+    throw new Error('Missing OpenRouter API key');
+  }
+
+  const fetchFn = params.fetchImpl ?? fetch;
+  const strictPayload = enforceStrictZdrPayload(params.body);
+
+  const resp = await fetchFn(`${OPENROUTER_ORIGIN}${params.path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': 'https://resonance.app',
+      'X-Title': 'Resonance',
+    },
+    body: JSON.stringify(strictPayload),
+  });
+
+  const text = await resp.text();
+  let parsed: Record<string, unknown> = {};
+  try {
+    const raw = text ? (JSON.parse(text) as unknown) : {};
+    parsed =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : { data: raw };
+  } catch {
+    parsed = { error: text || `Upstream HTTP ${resp.status}` };
+  }
+
+  return { status: resp.status, body: parsed };
+}
+

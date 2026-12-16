@@ -915,32 +915,16 @@ export function OpenRouterSettingsSection({
                     </View>
 
                     <View style={styles.divider} />
-                    <ModelPickerRow
-                      label="Embedding model"
-                      value={embeddingModel}
-                      badge={
-                        isVoyage4
-                          ? 'Zero re-embed'
-                          : modelSupportsMultimodalEmbeddings(embeddingModel)
-                            ? 'Pixel + Text'
-                            : 'Custom space'
-                      }
-                      onPress={() => void openModelPicker('embedding')}
-                    />
-                    <Pressable
-                      onPress={() => void openReembedSheet(embeddingModel)}
-                      style={styles.reembedCallout}
-                    >
-                      <Feather name="layers" size={14} color={colors.accent} />
-                      <Text style={styles.reembedCalloutText}>
-                        {reembed.running
-                          ? `Re-embedding (${reembed.completed}/${reembed.total})…`
-                          : isVoyage4
-                            ? 'Re-embed or inspect library vectors'
-                            : 'Re-embed libraries for this model'}
+                    <View style={{ gap: spacing.xs, paddingVertical: spacing.xs }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={styles.label}>Vector space</Text>
+                        <Text style={styles.hint}>Single space · Zero re-embed</Text>
+                      </View>
+                      <Text style={styles.hint}>
+                        Local Voyage-4-Nano 512d for all Scripture, library &amp; diary candidate recall.
+                        Text echoes route via DeepSeek Flash F3; photos, videos &amp; voice route via Gemini Decision 2.
                       </Text>
-                      <Feather name="chevron-right" size={15} color={colors.accent} />
-                    </Pressable>
+                    </View>
 
                     <View style={styles.divider} />
                     <ModelPickerRow

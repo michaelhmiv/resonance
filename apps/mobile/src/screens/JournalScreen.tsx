@@ -641,17 +641,23 @@ export function JournalScreen(): ReactNode {
     [navigation]
   );
 
-  const handleTriggerEchoes = useCallback(async (queryText: string) => {
-    setEchoModalOpen(true);
-    setEchoLoading(true);
-    setEchoResult(null);
-    try {
-      const res = await findResonance(queryText);
-      setEchoResult(res);
-    } finally {
-      setEchoLoading(false);
-    }
-  }, []);
+  const handleTriggerEchoes = useCallback(
+    async (
+      queryText: string,
+      meta?: { segmentId?: string; segmentType?: 'text' | 'voice' | 'photo' | 'video' }
+    ) => {
+      setEchoModalOpen(true);
+      setEchoLoading(true);
+      setEchoResult(null);
+      try {
+        const res = await findResonance(queryText, meta);
+        setEchoResult(res);
+      } finally {
+        setEchoLoading(false);
+      }
+    },
+    []
+  );
 
   const [pendingScrollSegmentId, setPendingScrollSegmentId] = useState<string | null>(null);
 
@@ -1108,7 +1114,12 @@ export function JournalScreen(): ReactNode {
                           setFilterPerson(p);
                           setSearchVisible(true);
                         }}
-                        onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
+                        onTriggerEchoes={(txt) =>
+                          void handleTriggerEchoes(txt, {
+                            segmentId: seg.id,
+                            segmentType: mediaItem.kind,
+                          })
+                        }
                         onLongPress={() => enterSelectionMode(seg.id)}
                         selectionMode={selectionMode}
                         onToggleSelect={() => toggleSelectSegment(seg.id)}

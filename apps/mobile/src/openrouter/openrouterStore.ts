@@ -55,7 +55,7 @@ const SETTINGS_KEYS = {
 } as const;
 
 export const DEFAULT_OPENROUTER_FEATURES: OpenRouterFeatureFlags = {
-  embeddings: true,
+  embeddings: false,
   reranking: true,
   canonicalRecall: true,
   essenceSearch: true,
@@ -64,6 +64,20 @@ export const DEFAULT_OPENROUTER_FEATURES: OpenRouterFeatureFlags = {
   photosAndVideos: true,
   scannedPdfOcr: true,
 };
+
+/**
+ * Online Echo Architecture v2 runs on a single local Voyage-4-Nano 512d vector
+ * space (media captions/transcripts stored locally for candidate recall, raw
+ * media judged by Gemini Decision 2). Retire legacy `google/gemini-embedding-2`
+ * secondary cloud re-embedding selections transparently.
+ */
+function normalizeSingleSpaceEmbeddingModel(modelId: string): string {
+  const cleaned = modelId.trim();
+  if (!cleaned || cleaned.toLowerCase().includes('gemini-embedding-2')) {
+    return DEFAULT_LOCAL_EMBEDDING_MODEL;
+  }
+  return cleaned;
+}
 
 const EMPTY_USAGE: OpenRouterUsageSummary = {
   totalPromptTokens: 0,
@@ -313,7 +327,9 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
         }
 
         if (map.get(SETTINGS_KEYS.embeddingModel)) {
-          embeddingModel = map.get(SETTINGS_KEYS.embeddingModel)!.trim();
+          embeddingModel = normalizeSingleSpaceEmbeddingModel(
+            map.get(SETTINGS_KEYS.embeddingModel)!
+          );
         }
         if (map.get(SETTINGS_KEYS.rerankerModel)) {
           rerankerModel = map.get(SETTINGS_KEYS.rerankerModel)!.trim();
@@ -344,6 +360,8 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
       if (storedCreditKey) fundingSource = 'resonance_credits';
       else if (storedByokKey) fundingSource = 'byok';
     }
+
+    embeddingModel = normalizeSingleSpaceEmbeddingModel(embeddingModel);
 
     // Never leave hybrid_books_only active if user moved to a non-Voyage space
     if (routingMode === 'hybrid_books_only' && !isVoyage4SharedSpace(embeddingModel)) {
@@ -555,11 +573,12 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
     const nextMode: OpenRouterRoutingMode = get().hasKey
       ? 'cloud_with_fallback'
       : 'local_only';
+    const nextEmbeddingModel = normalizeSingleSpaceEmbeddingModel(preset.models.embedding);
 
     persistSetting(SETTINGS_KEYS.qualityTier, preset.id);
     persistSetting(SETTINGS_KEYS.routingMode, nextMode);
     persistSetting(SETTINGS_KEYS.features, JSON.stringify(nextFeatures));
-    persistSetting(SETTINGS_KEYS.embeddingModel, preset.models.embedding);
+    persistSetting(SETTINGS_KEYS.embeddingModel, nextEmbeddingModel);
     persistSetting(SETTINGS_KEYS.rerankerModel, preset.models.reranker);
     persistSetting(SETTINGS_KEYS.canonicalModel, preset.models.canonical);
     persistSetting(SETTINGS_KEYS.transcriptionModel, preset.models.transcription);
@@ -569,7 +588,7 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
       qualityTier: preset.id,
       routingMode: nextMode,
       features: nextFeatures,
-      embeddingModel: preset.models.embedding,
+      embeddingModel: nextEmbeddingModel,
       rerankerModel: preset.models.reranker,
       canonicalModel: preset.models.canonical,
       transcriptionModel: preset.models.transcription,
@@ -644,7 +663,9 @@ export const useOpenRouterStore = create<OpenRouterStoreState>((set, get) => ({
 
   setEmbeddingModel(modelId) {
     const s = get();
-    const cleaned = modelId.trim() || DEFAULT_OPENROUTER_EMBEDDING_MODEL;
+    const cleaned = normalizeSingleSpaceEmbeddingModel(
+      modelId.trim() || DEFAULT_LOCAL_EMBEDDING_MODEL
+    );
     persistSetting(SETTINGS_KEYS.embeddingModel, cleaned);
     const currentMode = s.routingMode;
     const nextMode: OpenRouterRoutingMode =
@@ -875,10 +896,11 @@ export function getActiveEmbeddingModelId(
 ): string {
   const s = useOpenRouterStore.getState();
   if (s.hasKey && s.routingMode !== 'local_only' && s.features.embeddings) {
+    const normalized = normalizeSingleSpaceEmbeddingModel(s.embeddingModel);
     if (s.routingMode === 'hybrid_books_only') {
-      return scope === 'books' ? s.embeddingModel : DEFAULT_LOCAL_EMBEDDING_MODEL;
+      return scope === 'books' ? normalized : DEFAULT_LOCAL_EMBEDDING_MODEL;
     }
-    return s.embeddingModel;
+    return normalized;
   }
   return DEFAULT_LOCAL_EMBEDDING_MODEL;
 }
