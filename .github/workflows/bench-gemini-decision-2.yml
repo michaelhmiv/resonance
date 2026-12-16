@@ -1,12 +1,6 @@
 name: Benchmark Gemini Decision 2 (ZDR + Golden Set + Optional GutenBench)
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "scripts/bakeoff/bench_gemini_decision2.py"
-      - "scripts/gutenbench/decide_ceiling.py"
-      - ".github/workflows/bench-gemini-decision-2.yml"
   workflow_dispatch:
     inputs:
       run_gutenbench:
@@ -52,11 +46,6 @@ jobs:
             --out-json decision2-golden-scorecard.json \
             --out-md decision2-golden-scorecard.md
           cat decision2-golden-scorecard.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Post scorecard comment on PR
-        if: ${{ github.event_name == 'pull_request' }}
-        run: |
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --body-file decision2-golden-scorecard.md
       - uses: actions/upload-artifact@v4
         with:
           name: gemini-decision-2-golden-scorecard
