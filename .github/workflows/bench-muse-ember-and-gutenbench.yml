@@ -1,11 +1,6 @@
 name: Benchmark Muse Ember 1.1 + GutenBench Ceiling
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "scripts/bakeoff/bench_muse_ember.py"
-      - ".github/workflows/bench-muse-ember-and-gutenbench.yml"
   workflow_dispatch:
     inputs:
       run_gutenbench:
@@ -52,22 +47,6 @@ jobs:
             --out-json muse-ember-golden-scorecard.json \
             --out-md muse-ember-golden-scorecard.md 2>&1 | tee muse-ember.log
           cat muse-ember-golden-scorecard.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Post Muse Ember scorecard comment on PR
-        if: ${{ success() && github.event_name == 'pull_request' }}
-        run: |
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --body-file muse-ember-golden-scorecard.md
-      - name: Post failure diagnostics on PR
-        if: ${{ failure() && github.event_name == 'pull_request' }}
-        run: |
-          {
-            echo "## Muse Ember 1.1 Benchmark — Failure Diagnostics"
-            echo ""
-            echo '```'
-            tail -n 80 muse-ember.log
-            echo '```'
-          } > muse-ember-fail.md
-          gh pr comment "${{ github.event.pull_request.number }}" --body-file muse-ember-fail.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:

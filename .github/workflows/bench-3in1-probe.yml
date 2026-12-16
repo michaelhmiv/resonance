@@ -1,0 +1,69 @@
+name: 3-in-1 Architecture Probe (Multimodal, Cost/Silence, F3 Cooldown)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/bakeoff/bench_3in1_probe.py"
+      - ".github/workflows/bench-3in1-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  probe-3in1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: pip install --quiet --no-cache-dir onnxruntime transformers numpy huggingface_hub
+      - name: Build canonical subset & download shipped corpus packs
+        run: |
+          python3 scripts/corpus/build_units.py
+          python3 scripts/corpus/chunk_v3.py
+          python3 scripts/bakeoff/make_subset.py
+          mkdir -p /tmp/packs
+          gh release download corpus-packs-latest --dir /tmp/packs
+      - name: Run 3-in-1 Architecture Probe
+        run: |
+          set -o pipefail
+          python3 scripts/bakeoff/bench_3in1_probe.py \
+            --packs-dir /tmp/packs \
+            --pool corpus/chunks_subset.jsonl \
+            --workers 8 \
+            --out-json probe-3in1-scorecard.json \
+            --out-md probe-3in1-scorecard.md 2>&1 | tee probe-3in1.log
+          cat probe-3in1-scorecard.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post scorecard comment on PR
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --body-file probe-3in1-scorecard.md
+      - name: Post failure diagnostics on PR
+        if: ${{ failure() && github.event_name == 'pull_request' }}
+        run: |
+          {
+            echo "## 3-in-1 Architecture Probe — Failure Diagnostics"
+            echo ""
+            echo '```'
+            tail -n 80 probe-3in1.log
+            echo '```'
+          } > probe-3in1-fail.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file probe-3in1-fail.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-3in1-scorecard
+          path: |
+            probe-3in1.log
+            probe-3in1-scorecard.md
+            probe-3in1-scorecard.json

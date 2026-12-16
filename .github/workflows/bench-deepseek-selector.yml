@@ -1,11 +1,6 @@
 name: Benchmark DeepSeek Flash Single-Model Stack
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "scripts/bakeoff/bench_deepseek_selector.py"
-      - ".github/workflows/bench-deepseek-selector.yml"
   workflow_dispatch:
 
 permissions:
@@ -43,22 +38,6 @@ jobs:
             --out-json deepseek-selector-scorecard.json \
             --out-md deepseek-selector-scorecard.md 2>&1 | tee deepseek-selector.log
           cat deepseek-selector-scorecard.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Post scorecard comment on PR
-        if: ${{ success() && github.event_name == 'pull_request' }}
-        run: |
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --body-file deepseek-selector-scorecard.md
-      - name: Post failure diagnostics on PR
-        if: ${{ failure() && github.event_name == 'pull_request' }}
-        run: |
-          {
-            echo "## DeepSeek Single-Model Benchmark — Failure Diagnostics"
-            echo ""
-            echo '```'
-            tail -n 60 deepseek-selector.log
-            echo '```'
-          } > deepseek-fail.md
-          gh pr comment "${{ github.event.pull_request.number }}" --body-file deepseek-fail.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:
