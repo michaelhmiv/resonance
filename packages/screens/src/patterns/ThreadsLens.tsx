@@ -7,7 +7,7 @@
  *   3. "Trails Across Days" multi-hop timelines
  */
 
-import { useState, useCallback, type ReactNode } from 'react';
+import { useState, useCallback, useMemo, type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -21,6 +21,12 @@ import {
   type PatternTrail,
   type PatternsSummary,
 } from '@resonance/core';
+import {
+  fontFamilies,
+  useThemeColors,
+  webFontWeight,
+  type ThemeColors,
+} from '@resonance/theme';
 
 interface ThreadsLensProps {
   summary: PatternsSummary | null;
@@ -45,6 +51,8 @@ export function ThreadsLens({
   onFeedback,
   onNavigateToBook,
 }: ThreadsLensProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [keptIds, setKeptIds] = useState<Set<string>>(new Set());
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
@@ -144,13 +152,19 @@ export function ThreadsLens({
             const kept = keptIds.has(item.id);
             return (
               <View key={item.id} style={styles.card}>
-                <View style={styles.fyHeader}>
+                <Pressable
+                  onPress={() => toggleExpand(item)}
+                  style={({ pressed }) => [styles.fyHeader, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded }}
+                  accessibilityLabel={`${item.ref}. ${expanded ? 'Hide evidence' : 'Show evidence'}`}
+                >
                   <View style={styles.fyTitleWrap}>
                     <View style={styles.fyTitleRow}>
                       <View
                         style={[
                           styles.kindDot,
-                          { backgroundColor: item.kind === 'scripture' ? '#c9a25a' : '#6f8fb8' },
+                          { backgroundColor: item.kind === 'scripture' ? colors.resonance : '#6f8fb8' },
                         ]}
                       />
                       <Text style={styles.fyRef}>{item.ref}</Text>
@@ -162,15 +176,20 @@ export function ThreadsLens({
                     </View>
                     <Text style={styles.fySpan}>{item.span}</Text>
                   </View>
-                  <Pressable onPress={() => toggleExpand(item)} style={styles.evidenceBtn}>
+                  <View style={styles.evidenceBtn}>
                     <Text style={styles.evidenceBtnText}>{expanded ? 'Hide' : 'Evidence'}</Text>
-                  </Pressable>
-                </View>
+                  </View>
+                </Pressable>
 
                 {item.excerpt ? (
-                  <Text style={styles.fyExcerpt} numberOfLines={expanded ? undefined : 3}>
-                    “{item.excerpt}”
-                  </Text>
+                  <Pressable
+                    onPress={() => toggleExpand(item)}
+                    style={({ pressed }) => pressed && styles.pressed}
+                  >
+                    <Text style={styles.fyExcerpt} numberOfLines={expanded ? undefined : 3}>
+                      “{item.excerpt}”
+                    </Text>
+                  </Pressable>
                 ) : null}
 
                 {expanded ? (
@@ -189,6 +208,8 @@ export function ThreadsLens({
                         <Pressable
                           onPress={() => handleOpenPassage(item.ref, item.bookId, item.bookName)}
                           hitSlop={8}
+                          style={({ pressed }) => [styles.openLinkBtn, pressed && styles.pressed]}
+                          accessibilityRole="button"
                         >
                           <Text style={styles.openLink}>Open in Word →</Text>
                         </Pressable>
@@ -198,13 +219,23 @@ export function ThreadsLens({
                       <View style={styles.feedbackRow}>
                         <Pressable
                           onPress={() => handleKeep(item)}
-                          style={[styles.feedbackBtn, kept && styles.feedbackBtnKept]}
+                          style={({ pressed }) => [
+                            styles.feedbackBtn,
+                            kept && styles.feedbackBtnKept,
+                            pressed && styles.pressed,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: kept }}
                         >
                           <Text style={[styles.feedbackBtnText, kept && styles.feedbackBtnTextKept]}>
                             {kept ? 'Kept ✓' : 'Keep'}
                           </Text>
                         </Pressable>
-                        <Pressable onPress={() => handleDismiss(item)} style={styles.feedbackBtn}>
+                        <Pressable
+                          onPress={() => handleDismiss(item)}
+                          style={({ pressed }) => [styles.feedbackBtn, pressed && styles.pressed]}
+                          accessibilityRole="button"
+                        >
                           <Text style={styles.dismissText}>Not quite</Text>
                         </Pressable>
                       </View>
@@ -228,7 +259,13 @@ export function ThreadsLens({
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Trails Across Days</Text>
           {trails.map((trail) => (
-            <TrailCard key={trail.id} trail={trail} onOpenPassage={handleOpenPassage} />
+            <TrailCard
+              key={trail.id}
+              trail={trail}
+              styles={styles}
+              canOpenWord={Boolean(onNavigateToBook)}
+              onOpenPassage={handleOpenPassage}
+            />
           ))}
         </View>
       ) : null}
@@ -248,16 +285,19 @@ export function ThreadsLens({
           </View>
         </View>
       ) : null}
-
     </View>
   );
 }
 
 function TrailCard({
   trail,
+  styles,
+  canOpenWord,
   onOpenPassage,
 }: {
   trail: PatternTrail;
+  styles: ReturnType<typeof createStyles>;
+  canOpenWord: boolean;
   onOpenPassage: (ref: string, bookId?: string | null) => void;
 }): ReactNode {
   const steps = trail.steps ?? [];
@@ -269,31 +309,41 @@ function TrailCard({
       </View>
       {steps.length > 0 ? (
         <View style={styles.stepsList}>
-          {steps.map((step, idx) => (
-            <View key={`${trail.id}-${idx}`} style={styles.stepRow}>
-              <View style={styles.stepRail}>
-                <View
-                  style={[
-                    styles.stepDot,
-                    { backgroundColor: STEP_COLORS[step.type] ?? '#8b7355' },
+          {steps.map((step, idx) => {
+            const tappable = canOpenWord && step.type !== 'journal';
+            return (
+              <View key={`${trail.id}-${idx}`} style={styles.stepRow}>
+                <View style={styles.stepRail}>
+                  <View
+                    style={[
+                      styles.stepDot,
+                      { backgroundColor: STEP_COLORS[step.type] ?? '#8b7355' },
+                    ]}
+                  />
+                  {idx < steps.length - 1 ? <View style={styles.stepConnector} /> : null}
+                </View>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.stepContent,
+                    tappable && pressed && styles.pressed,
                   ]}
-                />
-                {idx < steps.length - 1 ? <View style={styles.stepConnector} /> : null}
+                  disabled={!tappable}
+                  onPress={() => onOpenPassage(step.ref, step.bookId)}
+                  accessibilityRole={tappable ? 'button' : 'text'}
+                >
+                  <View style={styles.stepMetaRow}>
+                    <Text style={styles.stepMeta}>
+                      {step.date} · {step.ref}
+                    </Text>
+                    {tappable ? <Text style={styles.stepChevron}>›</Text> : null}
+                  </View>
+                  <Text style={styles.stepText} numberOfLines={3}>
+                    {step.text}
+                  </Text>
+                </Pressable>
               </View>
-              <Pressable
-                style={styles.stepContent}
-                disabled={step.type === 'journal'}
-                onPress={() => onOpenPassage(step.ref, step.bookId)}
-              >
-                <Text style={styles.stepMeta}>
-                  {step.date} · {step.ref}
-                </Text>
-                <Text style={styles.stepText} numberOfLines={3}>
-                  {step.text}
-                </Text>
-              </Pressable>
-            </View>
-          ))}
+            );
+          })}
         </View>
       ) : (
         <Text style={styles.hint}>{trail.summary}</Text>
@@ -302,267 +352,294 @@ function TrailCard({
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: 16,
-  },
-  section: {
-    gap: 10,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  sectionLabel: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
-    color: '#9a9388',
-  },
-  sectionSub: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#8b7355',
-  },
-  card: {
-    borderWidth: 1,
-    borderColor: '#e8e5e0',
-    backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 15,
-    gap: 10,
-  },
-  recentlyText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 16.5,
-    lineHeight: 24,
-    color: '#3a3530',
-  },
-  hint: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11.5,
-    color: '#9a9388',
-    lineHeight: 17,
-  },
-  emptyItalic: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 15,
-    lineHeight: 22,
-    color: '#7a7368',
-  },
-  fyHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  fyTitleWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  fyTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  kindDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  fyRef: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 17.5,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  unreadPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: '#fbf5e9',
-    borderWidth: 1,
-    borderColor: '#ead9b7',
-  },
-  unreadPillText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    color: '#8b7355',
-  },
-  fySpan: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#9a9388',
-  },
-  evidenceBtn: {
-    borderWidth: 1,
-    borderColor: '#e8e5e0',
-    backgroundColor: '#faf9f6',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  evidenceBtnText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    fontWeight: '500',
-    color: '#8b7355',
-  },
-  fyExcerpt: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 15,
-    lineHeight: 22,
-    color: '#5c554c',
-  },
-  evidencePanel: {
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#f0eee9',
-    gap: 8,
-  },
-  evidenceHeading: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    color: '#9a9388',
-  },
-  traceRow: {
-    paddingLeft: 10,
-    borderLeftWidth: 1.5,
-    borderLeftColor: '#c9a25a',
-    gap: 2,
-  },
-  traceDate: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    color: '#9a9388',
-  },
-  traceText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 14.5,
-    lineHeight: 20,
-    color: '#3a3530',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 4,
-    gap: 8,
-  },
-  openLink: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#8b7355',
-  },
-  feedbackRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  feedbackBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#e8e5e0',
-    backgroundColor: '#ffffff',
-  },
-  feedbackBtnKept: {
-    borderColor: '#8b7355',
-    backgroundColor: '#8b7355',
-  },
-  feedbackBtnText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#7a7368',
-  },
-  feedbackBtnTextKept: {
-    color: '#faf9f6',
-    fontWeight: '500',
-  },
-  dismissText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#9a9388',
-  },
-  trailHeader: {
-    gap: 2,
-  },
-  trailTitle: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 17.5,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  stepsList: {
-    gap: 2,
-    paddingLeft: 2,
-  },
-  stepRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  stepRail: {
-    alignItems: 'center',
-    width: 10,
-  },
-  stepDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    marginTop: 5,
-  },
-  stepConnector: {
-    flex: 1,
-    width: 1,
-    backgroundColor: '#e8e5e0',
-    marginVertical: 3,
-  },
-  stepContent: {
-    flex: 1,
-    paddingBottom: 10,
-    gap: 2,
-  },
-  stepMeta: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-    color: '#9a9388',
-  },
-  stepText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 15,
-    lineHeight: 21,
-    color: '#3a3530',
-  },
-  themeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  themePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#e8e5e0',
-    backgroundColor: '#faf9f6',
-  },
-  themePillText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 12,
-    color: '#3a3530',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.65,
+    },
+    root: {
+      gap: 16,
+    },
+    section: {
+      gap: 10,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    sectionLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 11,
+      letterSpacing: 0.7,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    sectionSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    card: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      padding: 15,
+      gap: 10,
+    },
+    recentlyText: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 17,
+      lineHeight: 24,
+      color: colors.textPrimary,
+    },
+    hint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+      lineHeight: 17,
+    },
+    emptyItalic: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15.5,
+      lineHeight: 22,
+      color: colors.textSecondary,
+    },
+    fyHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    fyTitleWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    fyTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    kindDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    fyRef: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 18,
+      color: colors.textPrimary,
+    },
+    unreadPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    unreadPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 10,
+      color: colors.accent,
+    },
+    fySpan: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    evidenceBtn: {
+      minHeight: 32,
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      borderRadius: 999,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+    },
+    evidenceBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    fyExcerpt: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15.5,
+      lineHeight: 22,
+      color: colors.textSecondary,
+    },
+    evidencePanel: {
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      gap: 8,
+    },
+    evidenceHeading: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 10,
+      letterSpacing: 0.6,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    traceRow: {
+      paddingLeft: 10,
+      borderLeftWidth: 1.5,
+      borderLeftColor: colors.resonance,
+      gap: 2,
+    },
+    traceDate: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 10,
+      color: colors.textTertiary,
+    },
+    traceText: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 15,
+      lineHeight: 21,
+      color: colors.textPrimary,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: 4,
+      gap: 8,
+    },
+    openLinkBtn: {
+      minHeight: 34,
+      justifyContent: 'center',
+      paddingVertical: 4,
+    },
+    openLink: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 12,
+      color: colors.accent,
+    },
+    feedbackRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    feedbackBtn: {
+      minHeight: 34,
+      justifyContent: 'center',
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    feedbackBtnKept: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accent,
+    },
+    feedbackBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.textSecondary,
+    },
+    feedbackBtnTextKept: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      color: colors.surface,
+    },
+    dismissText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+    },
+    trailHeader: {
+      gap: 2,
+    },
+    trailTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 18,
+      color: colors.textPrimary,
+    },
+    stepsList: {
+      gap: 2,
+      paddingLeft: 2,
+    },
+    stepRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    stepRail: {
+      alignItems: 'center',
+      width: 10,
+    },
+    stepDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      marginTop: 5,
+    },
+    stepConnector: {
+      flex: 1,
+      width: 1,
+      backgroundColor: colors.border,
+      marginVertical: 3,
+    },
+    stepContent: {
+      flex: 1,
+      paddingBottom: 10,
+      gap: 2,
+    },
+    stepMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    stepMeta: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 10.5,
+      letterSpacing: 0.4,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+      flex: 1,
+    },
+    stepChevron: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      color: colors.accent,
+      lineHeight: 16,
+    },
+    stepText: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 15.5,
+      lineHeight: 21,
+      color: colors.textPrimary,
+    },
+    themeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    themePill: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    themePillText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textPrimary,
+    },
+  });

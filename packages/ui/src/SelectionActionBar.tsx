@@ -49,6 +49,8 @@ export interface SelectionActionBarProps {
   onDismiss: () => void;
   copiedFeedback?: boolean;
   journalSentFeedback?: boolean;
+  /** Optional bottom safe-area inset passed from mobile host. */
+  bottomInset?: number;
 }
 
 export function SelectionActionBar({
@@ -74,12 +76,17 @@ export function SelectionActionBar({
   onDismiss,
   copiedFeedback = false,
   journalSentFeedback = false,
+  bottomInset = 0,
 }: SelectionActionBarProps): ReactNode {
   return (
     <View
       style={[
         styles.container,
-        { backgroundColor: theme.surface, borderTopColor: theme.border },
+        {
+          backgroundColor: theme.surface,
+          borderTopColor: theme.border,
+          paddingBottom: spacing.sm + Math.max(0, bottomInset),
+        },
       ]}
     >
       {/* Top strip: selected snippet preview + dismiss */}
@@ -93,7 +100,7 @@ export function SelectionActionBar({
         <Pressable
           onPress={onDismiss}
           hitSlop={10}
-          style={styles.dismissBtn}
+          style={({ pressed }) => [styles.dismissBtn, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Clear selection"
         >
@@ -111,14 +118,26 @@ export function SelectionActionBar({
           <Text style={[styles.rangeLabel, { color: theme.textTertiary }]}>Start</Text>
           <Pressable
             onPress={onStepStartLeft}
-            style={[styles.rangeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.rangeChip,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
             accessibilityLabel="Expand selection start left"
           >
             <Text style={[styles.rangeChipText, { color: theme.textPrimary }]}>◀</Text>
           </Pressable>
           <Pressable
             onPress={onStepStartRight}
-            style={[styles.rangeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.rangeChip,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
             accessibilityLabel="Shrink selection start right"
           >
             <Text style={[styles.rangeChipText, { color: theme.textPrimary }]}>▶</Text>
@@ -129,14 +148,26 @@ export function SelectionActionBar({
           <Text style={[styles.rangeLabel, { color: theme.textTertiary }]}>End</Text>
           <Pressable
             onPress={onStepEndLeft}
-            style={[styles.rangeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.rangeChip,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
             accessibilityLabel="Shrink selection end left"
           >
             <Text style={[styles.rangeChipText, { color: theme.textPrimary }]}>◀</Text>
           </Pressable>
           <Pressable
             onPress={onStepEndRight}
-            style={[styles.rangeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.rangeChip,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
             accessibilityLabel="Expand selection end right"
           >
             <Text style={[styles.rangeChipText, { color: theme.textPrimary }]}>▶</Text>
@@ -146,13 +177,27 @@ export function SelectionActionBar({
 
           <Pressable
             onPress={onSelectSentence}
-            style={[styles.rangePreset, { borderColor: theme.border, backgroundColor: theme.background }]}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.rangePreset,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Select sentence"
           >
             <Text style={[styles.rangePresetText, { color: theme.textSecondary }]}>Sentence</Text>
           </Pressable>
           <Pressable
             onPress={onSelectFull}
-            style={[styles.rangePreset, { borderColor: theme.border, backgroundColor: theme.background }]}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.rangePreset,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Select full passage"
           >
             <Text style={[styles.rangePresetText, { color: theme.textSecondary }]}>Full</Text>
           </Pressable>
@@ -168,8 +213,9 @@ export function SelectionActionBar({
               <Pressable
                 key={item.color}
                 onPress={() => onSelectColor(item.color)}
-                style={styles.swatchItem}
+                style={({ pressed }) => [styles.swatchItem, pressed && styles.pressed]}
                 accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
                 accessibilityLabel={`Highlight ${item.name} (${item.meaning})`}
               >
                 <View
@@ -194,12 +240,13 @@ export function SelectionActionBar({
 
         <Pressable
           onPress={onToggleStyle}
-          style={[
+          style={({ pressed }) => [
             styles.styleToggle,
             {
               borderColor: theme.border,
               backgroundColor: theme.background,
             },
+            pressed && styles.pressed,
           ]}
           accessibilityRole="button"
           accessibilityLabel={`Switch highlight style (currently ${activeStyle})`}
@@ -226,7 +273,11 @@ export function SelectionActionBar({
       >
         <Pressable
           onPress={onAnnotate}
-          style={[styles.actionBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            { borderColor: theme.border, backgroundColor: theme.background },
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Add or edit margin note"
         >
@@ -236,7 +287,11 @@ export function SelectionActionBar({
 
         <Pressable
           onPress={onEchoes}
-          style={[styles.actionBtn, { borderColor: theme.accent, backgroundColor: theme.background }]}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            { borderColor: theme.accent, backgroundColor: theme.background },
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Find resonant passages and journal echoes"
         >
@@ -246,7 +301,11 @@ export function SelectionActionBar({
 
         <Pressable
           onPress={onSendToJournal}
-          style={[styles.actionBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            { borderColor: theme.border, backgroundColor: theme.background },
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Send passage to Journal"
         >
@@ -258,7 +317,11 @@ export function SelectionActionBar({
 
         <Pressable
           onPress={onCopyCitation}
-          style={[styles.actionBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            { borderColor: theme.border, backgroundColor: theme.background },
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Copy quote with citation"
         >
@@ -271,7 +334,11 @@ export function SelectionActionBar({
         {hasExistingHighlight && onDeleteHighlight ? (
           <Pressable
             onPress={onDeleteHighlight}
-            style={[styles.actionBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Remove highlight"
           >
@@ -285,6 +352,9 @@ export function SelectionActionBar({
 }
 
 const styles = StyleSheet.create({
+  pressed: {
+    opacity: 0.6,
+  },
   container: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.md,
@@ -305,15 +375,17 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
   },
   dismissBtn: {
-    width: 28,
-    height: 28,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
   rangeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
+    paddingVertical: 2,
   },
   rangeLabel: {
     fontFamily: fontFamilies.sansMedium,
@@ -322,8 +394,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   rangeChip: {
-    width: 28,
-    height: 26,
+    width: 36,
+    height: 34,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -331,16 +403,16 @@ const styles = StyleSheet.create({
   },
   rangeChipText: {
     fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
   },
   rangeDivider: {
     width: StyleSheet.hairlineWidth,
-    height: 16,
+    height: 18,
     marginHorizontal: 3,
   },
   rangePreset: {
-    paddingHorizontal: 9,
-    height: 26,
+    paddingHorizontal: 12,
+    height: 34,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -348,7 +420,7 @@ const styles = StyleSheet.create({
   },
   rangePresetText: {
     fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
   },
   colorRow: {
     flexDirection: 'row',
@@ -359,24 +431,29 @@ const styles = StyleSheet.create({
   swatchesGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   swatchItem: {
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'center',
+    gap: 3,
   },
   swatchCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
   },
   swatchLabel: {
     fontFamily: fontFamilies.sans,
-    fontSize: 9.5,
+    fontSize: 10,
   },
   styleToggle: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    minWidth: 46,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -389,14 +466,15 @@ const styles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs + 2,
+    gap: spacing.sm,
   },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
   },

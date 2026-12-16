@@ -19,13 +19,13 @@ import type { TextStyle } from 'react-native';
 import { getDatabase } from '../db/database';
 import type { EmbeddingModelId } from '@resonance/core';
 import type { LlmModelId } from '@resonance/core';
-import { serifText } from '@resonance/theme';
+import { serifText, useThemeColors, type ThemePreference } from '@resonance/theme';
 
 // ── Setting value types ───────────────────────────────────────────────────
 
 export type TextScale = 'small' | 'medium' | 'large' | 'extra_large';
 export type ReadingFontSize = 'small' | 'medium' | 'large';
-export type ThemeMode = 'auto' | 'light';
+export type ThemeMode = ThemePreference;
 export type TranslationPref = 'WEB' | 'KJV';
 
 export interface Settings {
@@ -39,13 +39,13 @@ export interface Settings {
   readingFontSize: ReadingFontSize;
   /** Default Scripture translation in the Word tab. */
   readingTranslation: TranslationPref;
-  /** 'auto' follows the system setting; 'light' is forced. */
+  /** 'auto' follows the system appearance; 'light' and 'dark' override it. */
   theme: ThemeMode;
   /** Accessibility: system-wide text scale. */
   textScale: TextScale;
   /** Accessibility: dampen animations to plain fades. */
   reduceMotion: boolean;
-  /** App lock (biometric) — stub for now. */
+  /** App lock (biometrics and/or 4-digit passcode). */
   appLockEnabled: boolean;
   /** Automatically embed newly added Personal Library files on-device (default on). */
   autoEmbedPersonalFiles: boolean;
@@ -153,6 +153,7 @@ const TEXT_SCALE_MULTIPLIER: Record<TextScale, number> = {
 export function useReadingTextStyle(): TextStyle {
   const readingFontSize = useSettingsStore((s) => s.readingFontSize);
   const textScale = useSettingsStore((s) => s.textScale);
+  const themeColors = useThemeColors();
 
   const base = READING_FONT_BASE[readingFontSize];
   const mult = TEXT_SCALE_MULTIPLIER[textScale];
@@ -163,7 +164,7 @@ export function useReadingTextStyle(): TextStyle {
     ...serifText,
     fontSize,
     lineHeight,
-    color: serifText.color,
+    color: themeColors.textPrimary,
   };
 }
 
@@ -210,7 +211,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         ),
         theme: coerce<ThemeMode>(
           map.get(KEYS.theme),
-          ['auto', 'light'],
+          ['auto', 'light', 'dark'],
           DEFAULT_SETTINGS.theme
         ),
         textScale: coerce<TextScale>(

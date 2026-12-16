@@ -16,7 +16,7 @@
  * (design spec §8.2, implementation plan Task 7.1)
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,9 +27,16 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, fontFamilies, layout, spacing } from '@resonance/theme';
-import { OFFLINE_ENGINE_MANIFEST } from '@resonance/core';
+import {
+  fontFamilies,
+  layout,
+  spacing,
+  useThemeColors,
+  type ThemeColors,
+} from '@resonance/theme';
+import { isVoyage4SharedSpace } from '@resonance/core';
 import { useSettingsStore } from '../settings/settingsStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
@@ -39,12 +46,19 @@ import { EmbeddingProgressCard } from '../components/EmbeddingProgressCard';
 import { OpenRouterSettingsSection } from '../components/OpenRouterSettingsSection';
 import { BackupSettingsSection } from '../components/BackupSettingsSection';
 import { ResonanceEngineOverviewCard } from '../components/ResonanceEngineOverviewCard';
+import { PasscodeSetupModal } from '../components/AppLockGate';
+import {
+  authenticateWithBiometrics,
+  clearPasscode,
+  getAppLockCapabilities,
+  useAppLockStore,
+  type AppLockCapabilities,
+} from '../security/appLockService';
 import {
   getActiveEmbeddingModelId,
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
 import { formatShortModelName } from '../openrouter/indexStatusService';
-import { isVoyage4SharedSpace } from '@resonance/core';
 import {
   getStorageInfo,
   clearAllJournalData,
@@ -67,6 +81,10 @@ import { LICENSE_GROUPS } from './settings/licenses';
 // ── Screen ────────────────────────────────────────────────────────────────
 
 export function SettingsScreen(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+
   const loaded = useSettingsStore((s) => s.loaded);
   const load = useSettingsStore((s) => s.load);
   const [reembedTrigger, setReembedTrigger] = useState<{
@@ -92,7 +110,10 @@ export function SettingsScreen(): ReactNode {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: spacing.xxl + insets.bottom },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       <ResonanceEngineOverviewCard
@@ -122,6 +143,9 @@ export function SettingsScreen(): ReactNode {
 // ── 1. Offline Resonance Engine (Voyage-4-Nano 512d + Qwen3-Reranker-0.6B) ──
 
 function OfflineEngineSection(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const {
     phase,
     rerankerPhase,
@@ -241,8 +265,12 @@ function OfflineEngineSection(): ReactNode {
       <View style={styles.collapsedSectionWrap}>
         <Pressable
           onPress={() => setOfflineExpanded(true)}
-          style={styles.collapsedCard}
+          style={({ pressed }) => [
+            styles.collapsedCard,
+            pressed && styles.collapsedCardPressed,
+          ]}
           accessibilityRole="button"
+          accessibilityLabel="Expand Offline Fallback and Library Packs"
         >
           <View style={{ flex: 1, paddingRight: spacing.sm }}>
             <Text style={styles.collapsedTitle}>Offline Fallback &amp; Library Packs</Text>
@@ -408,6 +436,9 @@ function OfflineEngineSection(): ReactNode {
 // ── 2. Personal Library Folder (EPUB, PDF, DOCX, HTML, MD, TXT) ────────────
 
 function PersonalLibrarySection(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const {
     connectedFolderLabel,
     works,
@@ -582,6 +613,7 @@ const TRANSLATION_OPTIONS = [
 const THEME_OPTIONS = [
   { value: 'auto' as const, label: 'Auto' },
   { value: 'light' as const, label: 'Light' },
+  { value: 'dark' as const, label: 'Dark' },
 ];
 
 function ReadingPreferencesSection(): ReactNode {
@@ -614,12 +646,21 @@ function ReadingPreferencesSection(): ReactNode {
         selected={theme}
         onChoose={setTheme}
       />
-      <QuietNote>Dark mode is not yet supported.</QuietNote>
+      <QuietNote>Auto follows your device appearance.</QuietNote>
     </Section>
   );
 }
 
 // ── 4. Privacy & Data ─────────────────────────────────────────────────────
+
+type PasscodeModalState =
+  | null
+  | {
+      mode: 'create' | 'verify';
+      purpose: 'enable' | 'disable' | 'set_pin' | 'change_pin';
+      title: string;
+      subtitle: string;
+    };
 
 function PrivacyDataSection(): ReactNode {
   const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
@@ -627,6 +668,19 @@ function PrivacyDataSection(): ReactNode {
 
   const [status, setStatus] = useState<string | null>(null);
   const [confirmType, setConfirmType] = useState<null | 'journal' | 'vectors'>(null);
+  const [lockCaps, setLockCaps] = useState<AppLockCapabilities | null>(null);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [passcodeModal, setPasscodeModal] = useState<PasscodeModalState>(null);
+
+  const refreshLockCaps = useCallback(async () => {
+    const caps = await getAppLockCapabilities();
+    setLockCaps(caps);
+    return caps;
+  }, []);
+
+  useEffect(() => {
+    void refreshLockCaps();
+  }, [refreshLockCaps]);
 
   const handleExport = useCallback(async () => {
     const result = await exportJournalToFile();
@@ -649,6 +703,128 @@ function PrivacyDataSection(): ReactNode {
     setStatus('Resonance vectors cleared.');
   }, []);
 
+  const handleToggleAppLock = useCallback(
+    async (next: boolean) => {
+      if (lockBusy) return;
+      setLockBusy(true);
+      setStatus(null);
+      try {
+        const caps = await refreshLockCaps();
+        if (next) {
+          if (caps.isEnrolled) {
+            const res = await authenticateWithBiometrics('Confirm to enable App Lock');
+            if (res.success) {
+              setAppLockEnabled(true);
+              setStatus(`App lock enabled (${caps.biometricLabel}).`);
+            } else if (caps.hasPasscode && res.error !== 'user_cancel') {
+              setPasscodeModal({
+                mode: 'verify',
+                purpose: 'enable',
+                title: 'Enable App Lock',
+                subtitle: 'Enter your 4-digit passcode to turn on App Lock.',
+              });
+            }
+          } else if (caps.hasPasscode) {
+            setPasscodeModal({
+              mode: 'verify',
+              purpose: 'enable',
+              title: 'Enable App Lock',
+              subtitle: 'Confirm your 4-digit passcode to turn on App Lock.',
+            });
+          } else {
+            setPasscodeModal({
+              mode: 'create',
+              purpose: 'enable',
+              title: 'Set a 4-digit passcode',
+              subtitle:
+                'No device biometrics are enrolled. Create a 4-digit passcode to enable App Lock.',
+            });
+          }
+        } else {
+          if (caps.isEnrolled) {
+            const res = await authenticateWithBiometrics('Confirm to disable App Lock');
+            if (res.success) {
+              setAppLockEnabled(false);
+              setStatus('App lock disabled.');
+            } else if (caps.hasPasscode && res.error !== 'user_cancel') {
+              setPasscodeModal({
+                mode: 'verify',
+                purpose: 'disable',
+                title: 'Disable App Lock',
+                subtitle: 'Enter your 4-digit passcode to turn off App Lock.',
+              });
+            }
+          } else if (caps.hasPasscode) {
+            setPasscodeModal({
+              mode: 'verify',
+              purpose: 'disable',
+              title: 'Disable App Lock',
+              subtitle: 'Enter your 4-digit passcode to turn off App Lock.',
+            });
+          } else {
+            setAppLockEnabled(false);
+            setStatus('App lock disabled.');
+          }
+        }
+      } finally {
+        setLockBusy(false);
+      }
+    },
+    [lockBusy, refreshLockCaps, setAppLockEnabled]
+  );
+
+  const handlePasscodeModalSuccess = useCallback(async () => {
+    const purpose = passcodeModal?.purpose;
+    setPasscodeModal(null);
+    await refreshLockCaps();
+    if (purpose === 'enable') {
+      setAppLockEnabled(true);
+      setStatus('App lock enabled.');
+    } else if (purpose === 'disable') {
+      setAppLockEnabled(false);
+      setStatus('App lock disabled.');
+    } else if (purpose === 'set_pin') {
+      setStatus('4-digit passcode saved.');
+    } else if (purpose === 'change_pin') {
+      setStatus('4-digit passcode updated.');
+    }
+  }, [passcodeModal, refreshLockCaps, setAppLockEnabled]);
+
+  const handleRemovePasscode = useCallback(() => {
+    Alert.alert(
+      'Remove 4-digit passcode?',
+      `Resonance will continue to unlock with ${lockCaps?.biometricLabel ?? 'biometrics'}.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => {
+            void clearPasscode().then(async () => {
+              await refreshLockCaps();
+              setStatus('4-digit passcode removed.');
+            });
+          },
+        },
+      ]
+    );
+  }, [lockCaps, refreshLockCaps]);
+
+  const appLockHint = useMemo(() => {
+    if (!lockCaps) {
+      return 'Protect your journal with biometrics or a 4-digit passcode.';
+    }
+    if (lockCaps.isEnrolled) {
+      return lockCaps.hasPasscode
+        ? `Uses ${lockCaps.biometricLabel} or your 4-digit passcode.`
+        : `Uses ${lockCaps.biometricLabel} (locks after 5s in background).`;
+    }
+    if (lockCaps.hasPasscode) {
+      return 'Uses your 4-digit passcode (locks after 5s in background).';
+    }
+    return 'Protect your journal with biometrics or a 4-digit passcode.';
+  }, [lockCaps]);
+
   return (
     <Section
       title="Privacy & Data"
@@ -670,10 +846,54 @@ function PrivacyDataSection(): ReactNode {
       <RowDivider />
       <ToggleRow
         label="App lock"
-        hint="Require biometric unlock to open. (Coming soon.)"
+        hint={appLockHint}
         value={appLockEnabled}
-        onToggle={setAppLockEnabled}
+        disabled={lockBusy}
+        onToggle={(next) => void handleToggleAppLock(next)}
       />
+      {appLockEnabled ? (
+        <>
+          <RowDivider />
+          <ActionRow
+            label={
+              lockCaps?.hasPasscode
+                ? 'Change 4-digit passcode'
+                : 'Set 4-digit passcode'
+            }
+            trailing={
+              lockCaps?.hasPasscode
+                ? 'Active as backup unlock'
+                : 'Optional fallback alongside biometrics'
+            }
+            onPress={() =>
+              setPasscodeModal({
+                mode: 'create',
+                purpose: lockCaps?.hasPasscode ? 'change_pin' : 'set_pin',
+                title: lockCaps?.hasPasscode
+                  ? 'Change 4-digit passcode'
+                  : 'Set a 4-digit passcode',
+                subtitle:
+                  'Choose a 4-digit passcode stored locally in your device keychain.',
+              })
+            }
+          />
+          {lockCaps?.hasPasscode && lockCaps?.isEnrolled ? (
+            <>
+              <RowDivider />
+              <ActionRow
+                label="Remove 4-digit passcode"
+                destructive
+                onPress={handleRemovePasscode}
+              />
+            </>
+          ) : null}
+          <RowDivider />
+          <ActionRow
+            label="Lock app now"
+            onPress={() => useAppLockStore.getState().lockNow()}
+          />
+        </>
+      ) : null}
       {status ? <QuietNote>{status}</QuietNote> : null}
 
       <ConfirmModal
@@ -689,6 +909,15 @@ function PrivacyDataSection(): ReactNode {
         onConfirm={confirmType === 'journal' ? confirmClearJournal : confirmClearVectors}
         onCancel={() => setConfirmType(null)}
       />
+
+      <PasscodeSetupModal
+        visible={passcodeModal !== null}
+        mode={passcodeModal?.mode ?? 'create'}
+        title={passcodeModal?.title}
+        subtitle={passcodeModal?.subtitle}
+        onCancel={() => setPasscodeModal(null)}
+        onSuccess={() => void handlePasscodeModalSuccess()}
+      />
     </Section>
   );
 }
@@ -696,6 +925,9 @@ function PrivacyDataSection(): ReactNode {
 // ── 5. Storage ────────────────────────────────────────────────────────────
 
 function StorageSection(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [info, setInfo] = useState<StorageInfo | null>(null);
 
   useEffect(() => {
@@ -759,6 +991,9 @@ const TEXT_SCALE_OPTIONS = [
 ];
 
 function AccessibilitySection(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const textScale = useSettingsStore((s) => s.textScale);
   const reduceMotion = useSettingsStore((s) => s.reduceMotion);
   const setTextScale = useSettingsStore((s) => s.setTextScale);
@@ -801,6 +1036,9 @@ function AccessibilitySection(): ReactNode {
 // ── 7. Licenses & Acknowledgments ─────────────────────────────────────────
 
 function LicensesSection(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <Section
       title="Licenses & Acknowledgments"
@@ -846,17 +1084,42 @@ function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={onCancel}
+    >
       <Pressable style={styles.modalOverlay} onPress={onCancel}>
         <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
           <Text style={styles.modalTitle}>{title}</Text>
           <Text style={styles.modalBody}>{body}</Text>
           <View style={styles.modalActions}>
-            <Pressable style={styles.modalAction} onPress={onCancel} hitSlop={8}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.modalAction,
+                pressed && styles.modalActionPressed,
+              ]}
+              onPress={onCancel}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
               <Text style={styles.modalActionText}>Cancel</Text>
             </Pressable>
-            <Pressable style={styles.modalAction} onPress={onConfirm} hitSlop={8}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.modalAction,
+                pressed && styles.modalActionPressed,
+              ]}
+              onPress={onConfirm}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
               <Text
                 style={[
                   styles.modalActionText,
@@ -875,172 +1138,182 @@ function ConfirmModal({
 
 // ── Styles ─────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  content: {
-    paddingHorizontal: layout.screenPaddingX,
-    paddingVertical: spacing.xl,
-    paddingBottom: spacing.xxl,
-  },
-  center: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingInline: {
-    paddingVertical: spacing.sm,
-    alignItems: 'center',
-  },
-  subBlock: {
-    gap: 0,
-  },
-  previewText: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    color: colors.textSecondary,
-    marginTop: spacing.sm,
-    marginLeft: spacing.xs,
-  },
-  footer: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textTertiary,
-    textAlign: 'center',
-    marginTop: spacing.xxl,
-    marginBottom: spacing.xl,
-  },
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    content: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingVertical: spacing.xl,
+      paddingBottom: spacing.xxl,
+    },
+    center: {
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    loadingInline: {
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+    },
+    subBlock: {
+      gap: 0,
+    },
+    previewText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      color: colors.textSecondary,
+      marginTop: spacing.sm,
+      marginLeft: spacing.xs,
+    },
+    footer: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textTertiary,
+      textAlign: 'center',
+      marginTop: spacing.xxl,
+      marginBottom: spacing.xl,
+    },
 
-  // Storage package rows
-  packageRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-    gap: spacing.md,
-  },
-  packageLabel: {
-    flex: 1,
-  },
-  packageText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  packageMeta: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    color: colors.textTertiary,
-  },
+    // Storage package rows
+    packageRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingVertical: spacing.sm,
+      gap: spacing.md,
+    },
+    packageLabel: {
+      flex: 1,
+    },
+    packageText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    packageMeta: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      color: colors.textTertiary,
+    },
 
-  // Licenses
-  licenseGroup: {
-    marginTop: spacing.md,
-  },
-  licenseGroupTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 12.5,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    color: colors.accentMuted,
-    marginBottom: spacing.xs,
-  },
-  licenseEntry: {
-    paddingVertical: spacing.xs - 1,
-  },
-  licenseName: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 14.5,
-    lineHeight: 20,
-    color: colors.textPrimary,
-  },
-  licenseMeta: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textTertiary,
-  },
+    // Licenses
+    licenseGroup: {
+      marginTop: spacing.md,
+    },
+    licenseGroupTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12.5,
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      color: colors.accentMuted,
+      marginBottom: spacing.xs,
+    },
+    licenseEntry: {
+      paddingVertical: spacing.xs - 1,
+    },
+    licenseName: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 14.5,
+      lineHeight: 20,
+      color: colors.textPrimary,
+    },
+    licenseMeta: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textTertiary,
+    },
 
-  // Modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.xxl,
-  },
-  modalCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: spacing.xl,
-    width: '100%',
-    maxWidth: 340,
-  },
-  modalTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 18,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
-  },
-  modalBody: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.textSecondary,
-    marginBottom: spacing.lg,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: spacing.lg,
-  },
-  modalAction: {
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-  },
-  modalActionText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  modalActionDestructive: {
-    color: '#a85c5c',
-  },
-  embeddingCard: {
-    marginTop: spacing.sm,
-  },
-  collapsedSectionWrap: {
-    marginBottom: spacing.xl,
-  },
-  collapsedCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 13,
-  },
-  collapsedTitle: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  collapsedSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
-  collapsedChevron: {
-    fontSize: 14,
-    color: colors.textTertiary,
-  },
-});
+    // Modal
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: colors.overlayBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: spacing.xxl,
+    },
+    modalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.xl,
+      width: '100%',
+      maxWidth: 340,
+    },
+    modalTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 18,
+      color: colors.textPrimary,
+      marginBottom: spacing.sm,
+    },
+    modalBody: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 15,
+      lineHeight: 22,
+      color: colors.textSecondary,
+      marginBottom: spacing.lg,
+    },
+    modalActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      gap: spacing.lg,
+    },
+    modalAction: {
+      minHeight: 38,
+      justifyContent: 'center',
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+    },
+    modalActionPressed: {
+      opacity: 0.55,
+    },
+    modalActionText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    modalActionDestructive: {
+      color: colors.danger,
+    },
+    embeddingCard: {
+      marginTop: spacing.sm,
+    },
+    collapsedSectionWrap: {
+      marginBottom: spacing.xl,
+    },
+    collapsedCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 13,
+    },
+    collapsedCardPressed: {
+      opacity: 0.65,
+    },
+    collapsedTitle: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    collapsedSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    collapsedChevron: {
+      fontSize: 14,
+      color: colors.textTertiary,
+    },
+  });
+}

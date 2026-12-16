@@ -11,6 +11,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useThemeColors,
   type ReaderThemePalette,
 } from '@resonance/theme';
 import type {
@@ -29,6 +30,8 @@ export interface ReaderAppearanceSheetProps {
   isScripture: boolean;
   onChange: (patch: Partial<ReaderPreferences>) => void;
   onClose: () => void;
+  /** Optional bottom safe-area inset passed from mobile host. */
+  bottomInset?: number;
 }
 
 const FONT_OPTIONS: Array<{ id: ReaderFontId; label: string; sampleFamily: string }> = [
@@ -56,10 +59,12 @@ export function ReaderAppearanceSheet({
   isScripture,
   onChange,
   onClose,
+  bottomInset = 0,
 }: ReaderAppearanceSheetProps): ReactNode {
+  const themeColors = useThemeColors();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}>
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Close typography settings" />
         <View
           style={[
@@ -72,12 +77,24 @@ export function ReaderAppearanceSheet({
             <Text style={[styles.title, { color: theme.textPrimary }]}>
               Reading Typography
             </Text>
-            <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Close">
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <XIcon size={18} color={theme.textSecondary} />
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.body,
+              { paddingBottom: spacing.xxl + Math.max(0, bottomInset) },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
             {/* Font Size Stepper */}
             <View style={styles.section}>
               <View style={styles.labelRow}>
@@ -90,7 +107,11 @@ export function ReaderAppearanceSheet({
                 <Pressable
                   onPress={() => onChange({ fontSize: Math.max(14, prefs.fontSize - 1) })}
                   disabled={prefs.fontSize <= 14}
-                  style={[styles.stepBtn, prefs.fontSize <= 14 && styles.disabled]}
+                  style={({ pressed }) => [
+                    styles.stepBtn,
+                    prefs.fontSize <= 14 && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
                   accessibilityRole="button"
                   accessibilityLabel="Decrease text size"
                 >
@@ -99,7 +120,7 @@ export function ReaderAppearanceSheet({
                 <View style={[styles.stepDivider, { backgroundColor: theme.border }]} />
                 <Pressable
                   onPress={() => onChange({ fontSize: 18 })}
-                  style={styles.stepReset}
+                  style={({ pressed }) => [styles.stepReset, pressed && styles.pressed]}
                   accessibilityRole="button"
                   accessibilityLabel="Reset text size"
                 >
@@ -111,7 +132,11 @@ export function ReaderAppearanceSheet({
                 <Pressable
                   onPress={() => onChange({ fontSize: Math.min(28, prefs.fontSize + 1) })}
                   disabled={prefs.fontSize >= 28}
-                  style={[styles.stepBtn, prefs.fontSize >= 28 && styles.disabled]}
+                  style={({ pressed }) => [
+                    styles.stepBtn,
+                    prefs.fontSize >= 28 && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
                   accessibilityRole="button"
                   accessibilityLabel="Increase text size"
                 >
@@ -130,12 +155,13 @@ export function ReaderAppearanceSheet({
                     <Pressable
                       key={opt.id}
                       onPress={() => onChange({ fontFamily: opt.id })}
-                      style={[
+                      style={({ pressed }) => [
                         styles.pill,
                         {
                           backgroundColor: active ? theme.accent : theme.background,
                           borderColor: active ? theme.accent : theme.border,
                         },
+                        pressed && styles.pressed,
                       ]}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
@@ -167,12 +193,13 @@ export function ReaderAppearanceSheet({
                     <Pressable
                       key={opt.label}
                       onPress={() => onChange({ lineHeightMultiplier: opt.value })}
-                      style={[
+                      style={({ pressed }) => [
                         styles.pill,
                         {
                           backgroundColor: active ? theme.accent : theme.background,
                           borderColor: active ? theme.accent : theme.border,
                         },
+                        pressed && styles.pressed,
                       ]}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
@@ -201,12 +228,13 @@ export function ReaderAppearanceSheet({
                     <Pressable
                       key={opt.id}
                       onPress={() => onChange({ margin: opt.id })}
-                      style={[
+                      style={({ pressed }) => [
                         styles.pill,
                         {
                           backgroundColor: active ? theme.accent : theme.background,
                           borderColor: active ? theme.accent : theme.border,
                         },
+                        pressed && styles.pressed,
                       ]}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
@@ -234,12 +262,13 @@ export function ReaderAppearanceSheet({
                     <Pressable
                       key={align}
                       onPress={() => onChange({ align })}
-                      style={[
+                      style={({ pressed }) => [
                         styles.pill,
                         {
                           backgroundColor: active ? theme.accent : theme.background,
                           borderColor: active ? theme.accent : theme.border,
                         },
+                        pressed && styles.pressed,
                       ]}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
@@ -274,12 +303,13 @@ export function ReaderAppearanceSheet({
                       <Pressable
                         key={opt.id}
                         onPress={() => onChange({ scriptureMode: opt.id })}
-                        style={[
+                        style={({ pressed }) => [
                           styles.pill,
                           {
                             backgroundColor: active ? theme.accent : theme.background,
                             borderColor: active ? theme.accent : theme.border,
                           },
+                          pressed && styles.pressed,
                         ]}
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}
@@ -306,9 +336,11 @@ export function ReaderAppearanceSheet({
 }
 
 const styles = StyleSheet.create({
+  pressed: {
+    opacity: 0.65,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 18, 16, 0.42)',
     justifyContent: 'flex-end',
   },
   dismissArea: {
@@ -333,8 +365,9 @@ const styles = StyleSheet.create({
     fontSize: 19,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -370,13 +403,13 @@ const styles = StyleSheet.create({
   },
   stepBtn: {
     flex: 1,
-    paddingVertical: 11,
+    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepReset: {
     paddingHorizontal: spacing.md,
-    paddingVertical: 11,
+    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -402,6 +435,7 @@ const styles = StyleSheet.create({
   },
   pill: {
     flex: 1,
+    minHeight: 38,
     paddingVertical: 9,
     paddingHorizontal: spacing.sm,
     borderRadius: radii.sm,

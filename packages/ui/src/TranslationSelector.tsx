@@ -9,42 +9,50 @@
  * (design spec §6.1: WEB default, KJV)
  */
 
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Modal, Pressable, Text, View, StyleSheet } from 'react-native';
 import { ChevronDownIcon, CheckIcon } from './icons';
 
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useThemeColors,
+  type ThemeColors,
+} from '@resonance/theme';
 import { TRANSLATIONS } from '@resonance/core';
 import type { Translation } from '@resonance/core';
 
 interface TranslationSelectorProps {
   value: Translation;
   onChange: (next: Translation) => void;
-  /** Optional accent color for the label; defaults to the muted accent. */
+  /** Optional accent color for the label; defaults to theme accent. */
   tint?: string;
-  /** Anchor the popover near the top header or bottom reading chrome. */
+  /** Kept for backwards compatibility with callers. */
   placement?: 'top' | 'bottom';
 }
 
 export function TranslationSelector({
   value,
   onChange,
-  tint = colors.accent,
-  placement = 'top',
+  tint,
 }: TranslationSelectorProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [open, setOpen] = useState(false);
+  const resolvedTint = tint ?? colors.accent;
 
   return (
     <>
       <Pressable
         onPress={() => setOpen(true)}
         hitSlop={8}
-        style={styles.trigger}
+        style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel={`Translation: ${value}. Tap to change.`}
       >
-        <Text style={[styles.label, { color: tint }]}>{value}</Text>
-        <ChevronDownIcon size={14} color={tint} />
+        <Text style={[styles.label, { color: resolvedTint }]}>{value}</Text>
+        <ChevronDownIcon size={14} color={resolvedTint} />
       </Pressable>
 
       <Modal
@@ -53,110 +61,114 @@ export function TranslationSelector({
         animationType="fade"
         onRequestClose={() => setOpen(false)}
       >
-        <Pressable
-          style={styles.backdrop}
-          onPress={() => setOpen(false)}
-          accessibilityLabel="Close translation selector"
-        />
-        <View style={[styles.sheet, placement === 'bottom' ? styles.sheetBottom : styles.sheetTop]}>
-          <Text style={styles.title}>Translation</Text>
-          {TRANSLATIONS.map((t) => {
-            const selected = t === value;
-            return (
-              <Pressable
-                key={t}
-                onPress={() => {
-                  onChange(t);
-                  setOpen(false);
-                }}
-                style={({ pressed }) => [
-                  styles.option,
-                  pressed && styles.optionPressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-              >
-                <Text
-                  style={[
-                    styles.optionText,
-                    selected && styles.optionTextSelected,
+        <View style={styles.backdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setOpen(false)}
+            accessibilityLabel="Close translation selector"
+          />
+          <View style={styles.sheet}>
+            <Text style={styles.title}>Translation</Text>
+            {TRANSLATIONS.map((t) => {
+              const selected = t === value;
+              return (
+                <Pressable
+                  key={t}
+                  onPress={() => {
+                    onChange(t);
+                    setOpen(false);
+                  }}
+                  style={({ pressed }) => [
+                    styles.option,
+                    pressed && styles.optionPressed,
                   ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
                 >
-                  {t}
-                </Text>
-                {selected ? (
-                  <CheckIcon size={16} color={colors.accent} />
-                ) : null}
-              </Pressable>
-            );
-          })}
+                  <Text
+                    style={[
+                      styles.optionText,
+                      selected && styles.optionTextSelected,
+                    ]}
+                  >
+                    {t}
+                  </Text>
+                  {selected ? (
+                    <CheckIcon size={16} color={colors.accent} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       </Modal>
     </>
   );
 }
 
-const styles = StyleSheet.create({
-  trigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-    paddingHorizontal: 6,
-    minHeight: 36,
-  },
-  label: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    letterSpacing: 0.3,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-  },
-  sheet: {
-    position: 'absolute',
-    right: spacing.lg,
-    width: 168,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingVertical: spacing.sm,
-  },
-  sheetTop: {
-    top: 96,
-  },
-  sheetBottom: {
-    bottom: 120,
-  },
-  title: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.sm,
-  },
-  option: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.lg,
-  },
-  optionPressed: {
-    backgroundColor: colors.background,
-  },
-  optionText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 15,
-    color: colors.textPrimary,
-  },
-  optionTextSelected: {
-    fontFamily: fontFamilies.sansSemibold,
-    color: colors.accent,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.6,
+    },
+    trigger: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 3,
+      paddingHorizontal: 8,
+      minHeight: 38,
+      borderRadius: radii.sm,
+    },
+    label: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      letterSpacing: 0.3,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlayBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: spacing.xl,
+    },
+    sheet: {
+      width: '100%',
+      maxWidth: 260,
+      backgroundColor: colors.surface,
+      borderRadius: radii.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingVertical: spacing.sm,
+    },
+    title: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      letterSpacing: 0.6,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.xs + 2,
+      paddingBottom: spacing.sm,
+    },
+    option: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 46,
+      paddingVertical: spacing.sm + 2,
+      paddingHorizontal: spacing.lg,
+    },
+    optionPressed: {
+      backgroundColor: colors.surfaceElevated,
+    },
+    optionText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 15,
+      color: colors.textPrimary,
+    },
+    optionTextSelected: {
+      fontFamily: fontFamilies.sansSemibold,
+      color: colors.accent,
+    },
+  });

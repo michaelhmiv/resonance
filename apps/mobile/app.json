@@ -4,7 +4,7 @@
     "slug": "resonance",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "icon": "./assets/images/icon.png",
     "scheme": "resonance",
     "ios": {
@@ -55,6 +55,12 @@
       "./plugins/withBackgroundKeepAlive",
       "./plugins/withNoOsAutoBackup",
       "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Resonance to unlock your private journal with Face ID."
+        }
+      ],
       "expo-iap",
       [
         "expo-audio",

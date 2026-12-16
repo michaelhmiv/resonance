@@ -34,6 +34,12 @@ import {
   type BookshelfVolume,
   type PatternTimeframe,
 } from '@resonance/core';
+import {
+  fontFamilies,
+  useTheme,
+  webFontWeight,
+  type ThemeColors,
+} from '@resonance/theme';
 
 interface ExploreBookshelfLensProps {
   bookshelf: BookshelfSummary | undefined;
@@ -54,10 +60,12 @@ interface SelectedVolume {
   subtitle: string;
 }
 
-const CLOTH_STYLES: Record<
+type ClothStyleMap = Record<
   BookshelfClothState,
   { bg: string; border: string; text: string; line: string; star: string }
-> = {
+>;
+
+const LIGHT_CLOTH_STYLES: ClothStyleMap = {
   unread: {
     bg: '#f4efe5',
     border: '#d6cbb8',
@@ -82,6 +90,37 @@ const CLOTH_STYLES: Record<
   walnut: {
     bg: '#7b6247',
     border: '#523f2b',
+    text: '#faf6ee',
+    line: 'rgba(250, 244, 232, 0.24)',
+    star: '#f8e1a6',
+  },
+};
+
+const DARK_CLOTH_STYLES: ClothStyleMap = {
+  unread: {
+    bg: '#2f2a24',
+    border: '#4a4238',
+    text: '#d7cfc3',
+    line: 'rgba(237, 231, 220, 0.14)',
+    star: '#dfb973',
+  },
+  echo: {
+    bg: '#4b3c22',
+    border: '#9c7b3e',
+    text: '#f5dfb0',
+    line: 'rgba(245, 223, 176, 0.18)',
+    star: '#f5d484',
+  },
+  read: {
+    bg: '#324230',
+    border: '#5a7356',
+    text: '#d4e4ce',
+    line: 'rgba(212, 228, 206, 0.16)',
+    star: '#e7c87d',
+  },
+  walnut: {
+    bg: '#6d553d',
+    border: '#9a7c5e',
     text: '#faf6ee',
     line: 'rgba(250, 244, 232, 0.24)',
     star: '#f8e1a6',
@@ -132,6 +171,10 @@ export function ExploreBookshelfLens({
   onLoadBookBridges,
   onNavigateToBook,
 }: ExploreBookshelfLensProps): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const clothStyles = isDark ? DARK_CLOTH_STYLES : LIGHT_CLOTH_STYLES;
+
   const [grouped, setGrouped] = useState(true);
   const [openScriptureGroup, setOpenScriptureGroup] = useState<string | null>(null);
   const [openLitGroup, setOpenLitGroup] = useState<string | null>(null);
@@ -259,7 +302,11 @@ export function ExploreBookshelfLens({
         </Text>
         <Pressable
           onPress={() => setGrouped((prev) => !prev)}
-          style={[styles.groupToggle, grouped && styles.groupToggleActive]}
+          style={({ pressed }) => [
+            styles.groupToggle,
+            grouped && styles.groupToggleActive,
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: grouped }}
           accessibilityLabel="Group books by category"
@@ -293,6 +340,9 @@ export function ExploreBookshelfLens({
                   key={grp.id}
                   label={grp.label}
                   clothState={agg.clothState}
+                  clothStyles={clothStyles}
+                  activeBorderColor={colors.textPrimary}
+                  styles={styles}
                   hasEcho={agg.echoCount > 0}
                   hasHighlight={agg.highlightCount > 0}
                   hasNote={false}
@@ -321,7 +371,12 @@ export function ExploreBookshelfLens({
                   {openSGroupMeta.label}{' '}
                   <Text style={styles.drawerCount}>{openSGroupVolumes.length} books</Text>
                 </Text>
-                <Pressable onPress={() => setOpenScriptureGroup(null)} hitSlop={8}>
+                <Pressable
+                  onPress={() => setOpenScriptureGroup(null)}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.closeLinkBtn, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                >
                   <Text style={styles.closeLink}>Close</Text>
                 </Pressable>
               </View>
@@ -333,6 +388,9 @@ export function ExploreBookshelfLens({
                         key={vol.id}
                         label={vol.spineLabel}
                         clothState={vol.clothState}
+                        clothStyles={clothStyles}
+                        activeBorderColor={colors.textPrimary}
+                        styles={styles}
                         hasEcho={vol.echoCount > 0}
                         hasHighlight={vol.highlightCount > 0}
                         hasNote={vol.noteCount > 0}
@@ -371,6 +429,9 @@ export function ExploreBookshelfLens({
                       key={grp.id}
                       label={grp.label}
                       clothState={agg.clothState}
+                      clothStyles={clothStyles}
+                      activeBorderColor={colors.textPrimary}
+                      styles={styles}
                       hasEcho={agg.echoCount > 0}
                       hasHighlight={agg.highlightCount > 0}
                       hasNote={false}
@@ -398,7 +459,12 @@ export function ExploreBookshelfLens({
                       {openLGroupMeta.fullLabel}{' '}
                       <Text style={styles.drawerCount}>A–Z</Text>
                     </Text>
-                    <Pressable onPress={() => setOpenLitGroup(null)} hitSlop={8}>
+                    <Pressable
+                      onPress={() => setOpenLitGroup(null)}
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.closeLinkBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                    >
                       <Text style={styles.closeLink}>Close</Text>
                     </Pressable>
                   </View>
@@ -410,6 +476,9 @@ export function ExploreBookshelfLens({
                             key={vol.id}
                             label={vol.spineLabel}
                             clothState={vol.clothState}
+                            clothStyles={clothStyles}
+                            activeBorderColor={colors.textPrimary}
+                            styles={styles}
                             hasEcho={vol.echoCount > 0}
                             hasHighlight={vol.highlightCount > 0}
                             hasNote={vol.noteCount > 0}
@@ -451,6 +520,9 @@ export function ExploreBookshelfLens({
                       key={vol.id}
                       label={vol.spineLabel}
                       clothState={vol.clothState}
+                      clothStyles={clothStyles}
+                      activeBorderColor={colors.textPrimary}
+                      styles={styles}
                       hasEcho={vol.echoCount > 0}
                       hasHighlight={vol.highlightCount > 0}
                       hasNote={vol.noteCount > 0}
@@ -481,6 +553,9 @@ export function ExploreBookshelfLens({
                       key={vol.id}
                       label={vol.spineLabel}
                       clothState={vol.clothState}
+                      clothStyles={clothStyles}
+                      activeBorderColor={colors.textPrimary}
+                      styles={styles}
                       hasEcho={vol.echoCount > 0}
                       hasHighlight={vol.highlightCount > 0}
                       hasNote={vol.noteCount > 0}
@@ -512,6 +587,9 @@ export function ExploreBookshelfLens({
                         key={vol.id}
                         label={vol.spineLabel}
                         clothState={vol.clothState}
+                        clothStyles={clothStyles}
+                        activeBorderColor={colors.textPrimary}
+                        styles={styles}
                         hasEcho={vol.echoCount > 0}
                         hasHighlight={vol.highlightCount > 0}
                         hasNote={vol.noteCount > 0}
@@ -539,7 +617,7 @@ export function ExploreBookshelfLens({
             <View style={styles.bridgeTitleWrap}>
               <View style={styles.bridgeTitleRow}>
                 <Text style={styles.bridgeTitle}>{selected.title}</Text>
-                <BridgeStatusBadges bridge={bridge} />
+                <BridgeStatusBadges bridge={bridge} isDark={isDark} styles={styles} />
               </View>
               <Text style={styles.bridgeSubtitle} numberOfLines={1}>
                 {selected.subtitle}
@@ -549,6 +627,8 @@ export function ExploreBookshelfLens({
               <Pressable
                 onPress={() => handleJump(bridge?.bookId ?? selected.bookId, selected.title)}
                 hitSlop={8}
+                style={({ pressed }) => [styles.openLinkBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
               >
                 <Text style={styles.openLink}>Open →</Text>
               </Pressable>
@@ -563,7 +643,7 @@ export function ExploreBookshelfLens({
 
           {loadingBridge ? (
             <View style={styles.bridgeLoading}>
-              <ActivityIndicator size="small" color="#8b7355" />
+              <ActivityIndicator size="small" color={colors.accent} />
             </View>
           ) : bridge && bridge.items.length > 0 ? (
             <View style={styles.bridgeList}>
@@ -574,10 +654,19 @@ export function ExploreBookshelfLens({
                     handleJump(item.bookId ?? bridge.bookId, item.ref, item.chapter, item.verse)
                   }
                   disabled={!onNavigateToBook}
-                  style={styles.bridgeRow}
+                  style={({ pressed }) => [
+                    styles.bridgeRow,
+                    onNavigateToBook && pressed && styles.pressed,
+                  ]}
+                  accessibilityRole={onNavigateToBook ? 'button' : 'text'}
                 >
                   <View style={styles.bridgeRowLeft}>
-                    <Text style={styles.bridgeRef}>{item.ref}</Text>
+                    <View style={styles.bridgeRefRow}>
+                      <Text style={styles.bridgeRef}>{item.ref}</Text>
+                      {onNavigateToBook ? (
+                        <Text style={styles.bridgeChevron}>→</Text>
+                      ) : null}
+                    </View>
                     <Text style={styles.bridgeQuote} numberOfLines={3}>
                       “{item.quote}”
                     </Text>
@@ -603,40 +692,54 @@ export function ExploreBookshelfLens({
   );
 }
 
-function BridgeStatusBadges({ bridge }: { bridge: BookBridgeResult | null }): ReactNode {
+function BridgeStatusBadges({
+  bridge,
+  isDark,
+  styles,
+}: {
+  bridge: BookBridgeResult | null;
+  isDark: boolean;
+  styles: ReturnType<typeof createStyles>;
+}): ReactNode {
   if (!bridge) return null;
   const chips: Array<{ text: string; bg: string; fg: string; border: string }> = [];
   if (bridge.counts.read > 0) {
-    chips.push({
-      text: `${bridge.counts.read} read`,
-      bg: '#eef3ec',
-      fg: '#445c41',
-      border: '#d1decb',
-    });
+    chips.push(
+      isDark
+        ? { text: `${bridge.counts.read} read`, bg: '#223124', fg: '#a5cca2', border: '#38513a' }
+        : { text: `${bridge.counts.read} read`, bg: '#eef3ec', fg: '#445c41', border: '#d1decb' },
+    );
   }
   if (bridge.counts.highlights > 0) {
-    chips.push({
-      text: `${bridge.counts.highlights} highlighted`,
-      bg: '#fbf1e4',
-      fg: '#8b5a22',
-      border: '#ebd4b5',
-    });
+    chips.push(
+      isDark
+        ? { text: `${bridge.counts.highlights} highlighted`, bg: '#362a1d', fg: '#e5bc82', border: '#57432c' }
+        : { text: `${bridge.counts.highlights} highlighted`, bg: '#fbf1e4', fg: '#8b5a22', border: '#ebd4b5' },
+    );
   }
   if (bridge.counts.notes > 0) {
-    chips.push({
-      text: `${bridge.counts.notes} ${bridge.counts.notes === 1 ? 'note' : 'notes'}`,
-      bg: '#f1eff8',
-      fg: '#5c5085',
-      border: '#dad4ec',
-    });
+    chips.push(
+      isDark
+        ? {
+            text: `${bridge.counts.notes} ${bridge.counts.notes === 1 ? 'note' : 'notes'}`,
+            bg: '#2b2738',
+            fg: '#bdb4dc',
+            border: '#443e59',
+          }
+        : {
+            text: `${bridge.counts.notes} ${bridge.counts.notes === 1 ? 'note' : 'notes'}`,
+            bg: '#f1eff8',
+            fg: '#5c5085',
+            border: '#dad4ec',
+          },
+    );
   }
   if (chips.length === 0) {
-    chips.push({
-      text: 'Not read yet',
-      bg: '#f8edd5',
-      fg: '#7a5d29',
-      border: '#e6cfa0',
-    });
+    chips.push(
+      isDark
+        ? { text: 'Not read yet', bg: '#31291d', fg: '#d9bc86', border: '#4e412c' }
+        : { text: 'Not read yet', bg: '#f8edd5', fg: '#7a5d29', border: '#e6cfa0' },
+    );
   }
 
   return (
@@ -658,6 +761,9 @@ function BridgeStatusBadges({ bridge }: { bridge: BookBridgeResult | null }): Re
 function BookVolume({
   label,
   clothState,
+  clothStyles,
+  activeBorderColor,
+  styles,
   hasEcho,
   hasHighlight,
   hasNote,
@@ -672,6 +778,9 @@ function BookVolume({
 }: {
   label: string;
   clothState: BookshelfClothState;
+  clothStyles: ClothStyleMap;
+  activeBorderColor: string;
+  styles: ReturnType<typeof createStyles>;
   hasEcho: boolean;
   hasHighlight: boolean;
   hasNote: boolean;
@@ -684,7 +793,7 @@ function BookVolume({
   active: boolean;
   onPress: () => void;
 }): ReactNode {
-  const palette = CLOTH_STYLES[clothState];
+  const palette = clothStyles[clothState];
   const fittedSize = fitSpineFontSize(label, heightPx, baseFontSize);
   const bodySpan = Math.max(24, heightPx - 35);
 
@@ -692,12 +801,14 @@ function BookVolume({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
+      accessibilityState={{ selected: active }}
       accessibilityLabel={label}
-      style={[
+      style={({ pressed }) => [
         styles.volumeWrap,
         fixedWidth != null ? { width: fixedWidth } : null,
         flexWidth ? { flex: 1, maxWidth } : null,
         active ? styles.volumeWrapActive : null,
+        pressed && styles.pressed,
       ]}
     >
       {/* Centered silk bookmark ribbon peeking behind spine head */}
@@ -709,7 +820,7 @@ function BookVolume({
           {
             height: heightPx,
             backgroundColor: palette.bg,
-            borderColor: active ? '#3a3530' : palette.border,
+            borderColor: active ? activeBorderColor : palette.border,
             borderWidth: active ? 1.5 : 1,
           },
         ]}
@@ -749,379 +860,405 @@ function BookVolume({
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: 12,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 2,
-  },
-  subtitleText: {
-    flex: 1,
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 14.5,
-    color: '#7a7368',
-  },
-  groupToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#e0d8cc',
-    backgroundColor: '#ffffff',
-  },
-  groupToggleActive: {
-    borderColor: '#8b7355',
-    backgroundColor: '#f4ede2',
-  },
-  checkBox: {
-    width: 14,
-    height: 14,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#c6bdb0',
-    backgroundColor: '#faf8f4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkBoxChecked: {
-    borderColor: '#8b7355',
-    backgroundColor: '#8b7355',
-  },
-  checkMark: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 9,
-    fontWeight: '700',
-    color: '#faf8f4',
-    lineHeight: 11,
-  },
-  groupToggleText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#7a7368',
-  },
-  groupToggleTextActive: {
-    color: '#3a3530',
-    fontWeight: '600',
-  },
-  bookcaseFrame: {
-    backgroundColor: '#f3efe7',
-    borderWidth: 1,
-    borderColor: '#e2d9ca',
-    borderRadius: 14,
-    paddingTop: 12,
-    paddingHorizontal: 10,
-    paddingBottom: 6,
-    gap: 4,
-  },
-  ungroupedWrap: {
-    gap: 12,
-  },
-  shelfHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  shelfLabel: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    color: '#7a7064',
-  },
-  shelfMeta: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    color: '#9a9286',
-  },
-  shelfBayCentered: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    gap: 4,
-    paddingTop: 12,
-    paddingHorizontal: 4,
-  },
-  shelfBayLeft: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'flex-start',
-    gap: 4,
-    paddingTop: 12,
-    paddingHorizontal: 4,
-  },
-  shelfBayLeftTight: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'flex-start',
-    gap: 3,
-    paddingTop: 12,
-    paddingHorizontal: 3,
-  },
-  shelfWood: {
-    height: 8,
-    borderRadius: 2,
-    backgroundColor: '#cbb89d',
-    borderTopWidth: 1,
-    borderTopColor: '#e4d8c4',
-    borderBottomWidth: 2,
-    borderBottomColor: '#b59f82',
-    marginBottom: 8,
-  },
-  shelfWoodTight: {
-    marginBottom: 4,
-  },
-  drawerShelf: {
-    backgroundColor: 'rgba(255, 252, 246, 0.82)',
-    borderWidth: 1,
-    borderColor: '#dfd5c5',
-    borderRadius: 10,
-    padding: 8,
-    marginBottom: 8,
-    gap: 4,
-  },
-  drawerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  drawerTitle: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 15.5,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  drawerCount: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    fontWeight: '400',
-    color: '#9a9286',
-  },
-  closeLink: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10.5,
-    fontWeight: '500',
-    color: '#8b7355',
-  },
-  emptyShelfNote: {
-    paddingVertical: 14,
-    paddingHorizontal: 8,
-  },
-  emptyShelfText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 14,
-    color: '#8a8277',
-    textAlign: 'center',
-  },
-  // ── Fine-press spine ──────────────────────────────────────────
-  volumeWrap: {
-    alignItems: 'center',
-    position: 'relative',
-    paddingTop: 6,
-  },
-  volumeWrapActive: {
-    transform: [{ translateY: -7 }],
-    zIndex: 10,
-  },
-  bookmarkRibbon: {
-    position: 'absolute',
-    top: 0,
-    width: 6,
-    height: 8,
-    backgroundColor: '#c48342',
-    borderTopLeftRadius: 1.5,
-    borderTopRightRadius: 1.5,
-  },
-  volumeSpine: {
-    width: '100%',
-    borderTopLeftRadius: 4,
-    borderTopRightRadius: 4,
-    borderBottomLeftRadius: 1,
-    borderBottomRightRadius: 1,
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  volHead: {
-    width: '100%',
-    height: 17,
-    borderBottomWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  volBody: {
-    flex: 1,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  volLabelRotator: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    transform: [{ rotate: '-90deg' }],
-  },
-  volLabel: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  volFoot: {
-    width: '100%',
-    height: 16,
-    borderTopWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  crestStar: {
-    fontSize: 9,
-    lineHeight: 11,
-  },
-  colophonNum: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 9,
-    opacity: 0.72,
-  },
-  colophonNote: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: '#6f629e',
-  },
-  // ── Selected Book Bridge Card below shelf ─────────────────────
-  bridgeCard: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#dfd8cc',
-    borderRadius: 12,
-    padding: 15,
-    gap: 10,
-  },
-  bridgeHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  bridgeTitleWrap: {
-    flex: 1,
-    gap: 3,
-  },
-  bridgeTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  bridgeTitle: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  bridgeSubtitle: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#9a9388',
-  },
-  openLink: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#8b7355',
-    paddingTop: 4,
-  },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  badgeText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    fontWeight: '500',
-  },
-  bridgeSectionLabel: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
-    color: '#8b7355',
-  },
-  bridgeLoading: {
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  bridgeList: {
-    gap: 8,
-  },
-  bridgeRow: {
-    flexDirection: 'row',
-    gap: 10,
-    padding: 11,
-    borderRadius: 9,
-    backgroundColor: '#f8f4ec',
-    borderWidth: 1,
-    borderColor: '#ece6da',
-  },
-  bridgeRowLeft: {
-    flex: 7,
-    gap: 3,
-  },
-  bridgeRef: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  bridgeQuote: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 14.5,
-    lineHeight: 20,
-    color: '#3a3530',
-  },
-  bridgeRowRight: {
-    flex: 5,
-    paddingLeft: 10,
-    borderLeftWidth: 1,
-    borderLeftColor: '#e4ddd0',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  bridgeVia: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 9.5,
-    fontWeight: '600',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    color: '#8b7355',
-  },
-  bridgeLinkText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    lineHeight: 15.5,
-    color: '#5c554c',
-  },
-  emptyBridgeText: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontStyle: 'italic',
-    fontSize: 15,
-    lineHeight: 22,
-    color: '#7a7368',
-  },
-});
+const createStyles = (colors: ThemeColors, isDark: boolean) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.65,
+    },
+    root: {
+      gap: 12,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      paddingHorizontal: 2,
+    },
+    subtitleText: {
+      flex: 1,
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15,
+      color: colors.textSecondary,
+    },
+    groupToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 34,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    groupToggleActive: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentSoft,
+    },
+    checkBox: {
+      width: 15,
+      height: 15,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkBoxChecked: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accent,
+    },
+    checkMark: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('700'),
+      fontSize: 9.5,
+      color: colors.surface,
+      lineHeight: 11,
+    },
+    groupToggleText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.textSecondary,
+    },
+    groupToggleTextActive: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      color: colors.textPrimary,
+    },
+    bookcaseFrame: {
+      backgroundColor: isDark ? '#1e1b17' : '#f3efe7',
+      borderWidth: 1,
+      borderColor: isDark ? '#352f27' : '#e2d9ca',
+      borderRadius: 14,
+      paddingTop: 12,
+      paddingHorizontal: 10,
+      paddingBottom: 6,
+      gap: 4,
+    },
+    ungroupedWrap: {
+      gap: 12,
+    },
+    shelfHeader: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      paddingHorizontal: 2,
+    },
+    shelfLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 10,
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
+      color: colors.textSecondary,
+    },
+    shelfMeta: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 10,
+      color: colors.textTertiary,
+    },
+    shelfBayCentered: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'center',
+      gap: 4,
+      paddingTop: 12,
+      paddingHorizontal: 4,
+    },
+    shelfBayLeft: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'flex-start',
+      gap: 4,
+      paddingTop: 12,
+      paddingHorizontal: 4,
+    },
+    shelfBayLeftTight: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'flex-start',
+      gap: 3,
+      paddingTop: 12,
+      paddingHorizontal: 3,
+    },
+    shelfWood: {
+      height: 8,
+      borderRadius: 2,
+      backgroundColor: isDark ? '#4a3c2d' : '#cbb89d',
+      borderTopWidth: 1,
+      borderTopColor: isDark ? '#5d4c3a' : '#e4d8c4',
+      borderBottomWidth: 2,
+      borderBottomColor: isDark ? '#34291e' : '#b59f82',
+      marginBottom: 8,
+    },
+    shelfWoodTight: {
+      marginBottom: 4,
+    },
+    drawerShelf: {
+      backgroundColor: isDark ? 'rgba(33, 30, 26, 0.92)' : 'rgba(255, 252, 246, 0.82)',
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      padding: 8,
+      marginBottom: 8,
+      gap: 4,
+    },
+    drawerHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 2,
+    },
+    drawerTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    drawerCount: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 10,
+      color: colors.textTertiary,
+    },
+    closeLinkBtn: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingHorizontal: 6,
+    },
+    closeLink: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    emptyShelfNote: {
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+    },
+    emptyShelfText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 14.5,
+      color: colors.textTertiary,
+      textAlign: 'center',
+    },
+    // ── Fine-press spine ──────────────────────────────────────────
+    volumeWrap: {
+      alignItems: 'center',
+      position: 'relative',
+      paddingTop: 6,
+    },
+    volumeWrapActive: {
+      transform: [{ translateY: -7 }],
+      zIndex: 10,
+    },
+    bookmarkRibbon: {
+      position: 'absolute',
+      top: 0,
+      width: 6,
+      height: 8,
+      backgroundColor: '#c48342',
+      borderTopLeftRadius: 1.5,
+      borderTopRightRadius: 1.5,
+    },
+    volumeSpine: {
+      width: '100%',
+      borderTopLeftRadius: 4,
+      borderTopRightRadius: 4,
+      borderBottomLeftRadius: 1,
+      borderBottomRightRadius: 1,
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      overflow: 'hidden',
+    },
+    volHead: {
+      width: '100%',
+      height: 17,
+      borderBottomWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    volBody: {
+      flex: 1,
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    volLabelRotator: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      transform: [{ rotate: '-90deg' }],
+    },
+    volLabel: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      textAlign: 'center',
+    },
+    volFoot: {
+      width: '100%',
+      height: 16,
+      borderTopWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    crestStar: {
+      fontSize: 9,
+      lineHeight: 11,
+    },
+    colophonNum: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 9,
+      opacity: 0.72,
+    },
+    colophonNote: {
+      width: 5,
+      height: 5,
+      borderRadius: 2.5,
+      backgroundColor: isDark ? '#a598d4' : '#6f629e',
+    },
+    // ── Selected Book Bridge Card below shelf ─────────────────────
+    bridgeCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      padding: 15,
+      gap: 10,
+    },
+    bridgeHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    bridgeTitleWrap: {
+      flex: 1,
+      gap: 3,
+    },
+    bridgeTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    bridgeTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 20,
+      color: colors.textPrimary,
+    },
+    bridgeSubtitle: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    openLinkBtn: {
+      minHeight: 34,
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    openLink: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 12.5,
+      color: colors.accent,
+    },
+    badge: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    badgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 10,
+    },
+    bridgeSectionLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 10,
+      letterSpacing: 0.7,
+      textTransform: 'uppercase',
+      color: colors.accent,
+    },
+    bridgeLoading: {
+      paddingVertical: 14,
+      alignItems: 'center',
+    },
+    bridgeList: {
+      gap: 8,
+    },
+    bridgeRow: {
+      flexDirection: 'row',
+      gap: 10,
+      padding: 11,
+      borderRadius: 9,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    bridgeRowLeft: {
+      flex: 7,
+      gap: 3,
+    },
+    bridgeRefRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 4,
+    },
+    bridgeRef: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 11.5,
+      color: colors.textPrimary,
+      flexShrink: 1,
+    },
+    bridgeChevron: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    bridgeQuote: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15,
+      lineHeight: 20,
+      color: colors.textPrimary,
+    },
+    bridgeRowRight: {
+      flex: 5,
+      paddingLeft: 10,
+      borderLeftWidth: 1,
+      borderLeftColor: colors.border,
+      justifyContent: 'center',
+      gap: 3,
+    },
+    bridgeVia: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 9.5,
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      color: colors.accent,
+    },
+    bridgeLinkText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      lineHeight: 15.5,
+      color: colors.textSecondary,
+    },
+    emptyBridgeText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15.5,
+      lineHeight: 22,
+      color: colors.textSecondary,
+    },
+  });

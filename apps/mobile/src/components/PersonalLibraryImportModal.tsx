@@ -23,7 +23,14 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontFamilies, layout, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  layout,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import type { PersonalSourceFormat, PersonalWorkMetadata } from '@resonance/core';
 import {
   PERSONAL_INBOX_DIR,
@@ -96,6 +103,9 @@ function PersonalLibraryImportModalInner({
   onClose,
   onImportedBook,
 }: PersonalLibraryImportModalProps): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   // Granular Zustand selectors so unrelated background updates (e.g. embedding `works` ticks)
   // never trigger full modal re-renders while browsing files.
   const connectedFolderLabel = usePersonalLibraryStore((s) => s.connectedFolderLabel);
@@ -1054,6 +1064,7 @@ function PersonalLibraryImportModalInner({
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
+                      keyboardShouldPersistTaps="handled"
                       style={styles.pillScroll}
                       contentContainerStyle={styles.pillScrollContent}
                     >
@@ -1138,6 +1149,7 @@ function PersonalLibraryImportModalInner({
                       <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
                         style={styles.pillScroll}
                         contentContainerStyle={styles.pillScrollContent}
                       >
@@ -1214,6 +1226,7 @@ function PersonalLibraryImportModalInner({
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
+                      keyboardShouldPersistTaps="handled"
                       style={styles.pillScroll}
                       contentContainerStyle={styles.pillScrollContent}
                     >
@@ -1881,6 +1894,8 @@ function MetadataFields(props: {
   includeInResonance: boolean;
   setIncludeInResonance: (v: boolean) => void;
 }): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Work Metadata</Text>
@@ -1914,7 +1929,12 @@ function MetadataFields(props: {
             <Pressable
               key={preset}
               onPress={() => props.setEra(preset)}
-              style={[styles.chip, props.era === preset && styles.chipActive]}
+              style={({ pressed }) => [
+                styles.chip,
+                props.era === preset && styles.chipActive,
+                pressed && styles.closeBtnPressed,
+              ]}
+              accessibilityRole="button"
             >
               <Text
                 style={[
@@ -1943,10 +1963,12 @@ function MetadataFields(props: {
             <Pressable
               key={preset}
               onPress={() => props.setCollection(preset)}
-              style={[
+              style={({ pressed }) => [
                 styles.chip,
                 props.collection === preset && styles.chipActive,
+                pressed && styles.closeBtnPressed,
               ]}
+              accessibilityRole="button"
             >
               <Text
                 style={[
@@ -2003,7 +2025,13 @@ function MetadataFields(props: {
 
       <View style={styles.divider} />
 
-      <View style={styles.toggleRow}>
+      <Pressable
+        onPress={() => props.setIncludeInResonance(!props.includeInResonance)}
+        style={({ pressed }) => [styles.toggleRow, pressed && styles.closeBtnPressed]}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: props.includeInResonance }}
+        accessibilityLabel="Include in Resonance echoes"
+      >
         <View style={styles.flexOne}>
           <Text style={styles.toggleLabel}>Include in Resonance echoes</Text>
           <Text style={styles.toggleHint}>
@@ -2017,12 +2045,14 @@ function MetadataFields(props: {
           trackColor={{ false: colors.border, true: colors.accent }}
           thumbColor={colors.surface}
         />
-      </View>
+      </Pressable>
     </View>
   );
 }
 
 function StatPill({ label, value }: { label: string; value: string }): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <View style={styles.statPill}>
       <Text style={styles.statValue}>{value}</Text>
@@ -2033,729 +2063,739 @@ function StatPill({ label, value }: { label: string; value: string }): ReactNode
 
 // ── Styles ──────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingBottom: spacing.sm,
-  },
-  headerLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  closeBtnPressed: {
-    opacity: 0.65,
-  },
-  showMoreBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-  },
-  showMoreText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  headerTitle: {
-    flex: 1,
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  modeTabs: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  modeTab: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-  },
-  modeTabActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  modeTabText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13.5,
-    color: colors.textSecondary,
-  },
-  modeTabTextActive: {
-    color: colors.surface,
-  },
-  batchBanner: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.accent,
-    padding: spacing.md,
-    gap: spacing.xs + 2,
-    marginBottom: spacing.sm,
-  },
-  batchBannerTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  batchBannerTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13.5,
-    color: colors.textPrimary,
-  },
-  batchBannerSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-  batchCancelBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  batchCancelText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  batchTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.background,
-    overflow: 'hidden',
-  },
-  batchFill: {
-    height: '100%',
-    backgroundColor: colors.accent,
-  },
-  batchCounts: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-  },
-  batchFooterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  batchBgBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  batchBgBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.surface,
-  },
-  scrollBody: {
-    gap: spacing.md,
-    paddingBottom: spacing.xxl,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: layout.cardPadding,
-    gap: spacing.sm,
-  },
-  cardRowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  flexOne: {
-    flex: 1,
-  },
-  cardTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 17,
-    color: colors.textPrimary,
-  },
-  cardMeta: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textSecondary,
-  },
-  inboxNote: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-  },
-  inlineBtnRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  accentFilledBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  accentFilledText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13.5,
-    color: colors.surface,
-  },
-  accentOutlineBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    backgroundColor: colors.background,
-  },
-  accentOutlineText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  subtleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  subtleBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  formatRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  formatPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    backgroundColor: '#f3ede2',
-  },
-  formatPillText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11,
-    color: colors.accent,
-  },
-  guidanceText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: colors.textTertiary,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.xs,
-  },
-  sectionLabel: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11.5,
-    letterSpacing: 0.6,
-    color: colors.textTertiary,
-  },
-  batchLink: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  centerPad: {
-    paddingVertical: spacing.xl,
-    alignItems: 'center',
-  },
-  emptyCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: spacing.xl,
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  emptyCardTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 17,
-    color: colors.textSecondary,
-  },
-  emptyCardBody: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textTertiary,
-    textAlign: 'center',
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-  },
-  listControls: {
-    gap: spacing.xs + 2,
-  },
-  searchWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 9,
-  },
-  searchInput: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textPrimary,
-    padding: 0,
-  },
-  pillScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-  },
-  pillScrollContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 3,
-    paddingRight: spacing.md,
-  },
-  pillDivider: {
-    width: 1,
-    height: 18,
-    backgroundColor: colors.border,
-    marginHorizontal: 2,
-  },
-  filterPill: {
-    minHeight: 32,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  filterPillActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  filterPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    lineHeight: 16,
-    includeFontPadding: false,
-    color: colors.textSecondary,
-  },
-  filterPillTextActive: {
-    color: colors.surface,
-  },
-  sortPrefix: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textTertiary,
-    marginRight: 2,
-  },
-  sortPill: {
-    minHeight: 28,
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  sortPillActive: {
-    backgroundColor: '#f3ede2',
-    borderColor: colors.accent,
-  },
-  sortPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    lineHeight: 16,
-    includeFontPadding: false,
-    color: colors.textSecondary,
-  },
-  sortPillTextActive: {
-    color: colors.accent,
-  },
-  quickSelectBar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: spacing.xs + 2,
-    paddingTop: 2,
-  },
-  quickSelectBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  quickSelectBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    lineHeight: 16,
-    includeFontPadding: false,
-    color: colors.accent,
-  },
-  quickClearBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-  },
-  quickClearBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    lineHeight: 16,
-    includeFontPadding: false,
-    color: colors.textTertiary,
-  },
-  scanProgressText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    color: colors.textTertiary,
-    marginTop: spacing.sm,
-    textAlign: 'center',
-  },
-  fileRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.xs + 2,
-  },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxChecked: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  fileRowMain: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  inspectChevronBtn: {
-    padding: 4,
-  },
-  fileBadge: {
-    width: 44,
-    paddingVertical: 5,
-    borderRadius: radii.sm,
-    backgroundColor: '#f3ede2',
-    alignItems: 'center',
-  },
-  fileBadgeText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 10.5,
-    color: colors.accent,
-  },
-  fileName: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  fileSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textTertiary,
-    marginTop: 2,
-  },
-  selectionFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingTop: spacing.sm + 2,
-    paddingBottom: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  selectionFooterLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  selectionFooterCount: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13.5,
-    color: colors.textPrimary,
-  },
-  selectionFooterClear: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textTertiary,
-  },
-  selectionFooterImportBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: radii.md,
-  },
-  selectionFooterImportText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.surface,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  statPill: {
-    flex: 1,
-    backgroundColor: colors.background,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingVertical: spacing.sm,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 17,
-    color: colors.textPrimary,
-  },
-  statLabel: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11,
-    color: colors.textTertiary,
-  },
-  previewChunk: {
-    backgroundColor: colors.background,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-    gap: 4,
-  },
-  previewDivision: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11.5,
-    color: colors.accent,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  previewText: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 14.5,
-    lineHeight: 21,
-    color: colors.textPrimary,
-  },
-  fieldGroup: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.textSecondary,
-  },
-  input: {
-    backgroundColor: colors.background,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  multilineInput: {
-    minHeight: 150,
-    fontFamily: fontFamilies.serif,
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  notesInput: {
-    minHeight: 72,
-  },
-  inlineChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  chipActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  chipText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  chipTextActive: {
-    color: colors.surface,
-  },
-  tagPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#f3ede2',
-  },
-  tagPillText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    color: colors.accent,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingTop: spacing.xs,
-  },
-  toggleLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  toggleHint: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textTertiary,
-    marginTop: 2,
-  },
-  warningBox: {
-    backgroundColor: '#fdf6ea',
-    borderColor: '#e5cfa5',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  warningText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: '#7c5a20',
-  },
-  infoBox: {
-    backgroundColor: '#f4f1ea',
-    borderColor: colors.border,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  infoText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: colors.textSecondary,
-  },
-  actionStack: {
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  primaryBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: radii.md,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  disabledBtn: {
-    opacity: 0.45,
-  },
-  primaryBtnText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 15,
-    color: colors.surface,
-  },
-  secondaryBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  destructiveBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#dfb8b8',
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  destructiveBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: '#a85c5c',
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingBottom: spacing.sm,
+    },
+    headerLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    backBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    closeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    closeBtnPressed: {
+      opacity: 0.65,
+    },
+    showMoreBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 12,
+    },
+    showMoreText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    headerTitle: {
+      flex: 1,
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    modeTabs: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+    },
+    modeTab: {
+      flex: 1,
+      paddingVertical: 9,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+    },
+    modeTabActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    modeTabText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.textSecondary,
+    },
+    modeTabTextActive: {
+      color: colors.surface,
+    },
+    batchBanner: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.accent,
+      padding: spacing.md,
+      gap: spacing.xs + 2,
+      marginBottom: spacing.sm,
+    },
+    batchBannerTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    batchBannerTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13.5,
+      color: colors.textPrimary,
+    },
+    batchBannerSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    batchCancelBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    batchCancelText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    batchTrack: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.background,
+      overflow: 'hidden',
+    },
+    batchFill: {
+      height: '100%',
+      backgroundColor: colors.accent,
+    },
+    batchCounts: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+    },
+    batchFooterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    batchBgBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accent,
+    },
+    batchBgBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.surface,
+    },
+    scrollBody: {
+      gap: spacing.md,
+      paddingBottom: spacing.xxl,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: layout.cardPadding,
+      gap: spacing.sm,
+    },
+    cardRowBetween: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    flexOne: {
+      flex: 1,
+    },
+    cardTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 17,
+      color: colors.textPrimary,
+    },
+    cardMeta: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textSecondary,
+    },
+    inboxNote: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+    },
+    inlineBtnRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      marginTop: spacing.xs,
+    },
+    accentFilledBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accent,
+    },
+    accentFilledText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13.5,
+      color: colors.surface,
+    },
+    accentOutlineBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.accent,
+      backgroundColor: colors.background,
+    },
+    accentOutlineText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    subtleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    subtleBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    formatRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    formatPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      backgroundColor: colors.accentSoft,
+    },
+    formatPillText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    guidanceText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: colors.textTertiary,
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: spacing.xs,
+    },
+    sectionLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11.5,
+      letterSpacing: 0.6,
+      color: colors.textTertiary,
+    },
+    batchLink: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    centerPad: {
+      paddingVertical: spacing.xl,
+      alignItems: 'center',
+    },
+    emptyCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.xl,
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    emptyCardTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 17,
+      color: colors.textSecondary,
+    },
+    emptyCardBody: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textTertiary,
+      textAlign: 'center',
+    },
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+    },
+    listControls: {
+      gap: spacing.xs + 2,
+    },
+    searchWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 9,
+    },
+    searchInput: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textPrimary,
+      padding: 0,
+    },
+    pillScroll: {
+      flexGrow: 0,
+      flexShrink: 0,
+    },
+    pillScrollContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingVertical: 3,
+      paddingRight: spacing.md,
+    },
+    pillDivider: {
+      width: 1,
+      height: 18,
+      backgroundColor: colors.border,
+      marginHorizontal: 2,
+    },
+    filterPill: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    filterPillActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    filterPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      lineHeight: 16,
+      includeFontPadding: false,
+      color: colors.textSecondary,
+    },
+    filterPillTextActive: {
+      color: colors.surface,
+    },
+    sortPrefix: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textTertiary,
+      marginRight: 2,
+    },
+    sortPill: {
+      minHeight: 30,
+      justifyContent: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    sortPillActive: {
+      backgroundColor: colors.accentSoft,
+      borderColor: colors.accent,
+    },
+    sortPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      lineHeight: 16,
+      includeFontPadding: false,
+      color: colors.textSecondary,
+    },
+    sortPillTextActive: {
+      color: colors.accent,
+    },
+    quickSelectBar: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      paddingTop: 2,
+    },
+    quickSelectBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    quickSelectBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      lineHeight: 16,
+      includeFontPadding: false,
+      color: colors.accent,
+    },
+    quickClearBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+    },
+    quickClearBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      lineHeight: 16,
+      includeFontPadding: false,
+      color: colors.textTertiary,
+    },
+    scanProgressText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      color: colors.textTertiary,
+      marginTop: spacing.sm,
+      textAlign: 'center',
+    },
+    fileRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.xs + 2,
+    },
+    checkbox: {
+      width: 20,
+      height: 20,
+      borderRadius: 5,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkboxChecked: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    fileRowMain: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 2,
+    },
+    inspectChevronBtn: {
+      padding: 4,
+    },
+    fileBadge: {
+      width: 44,
+      paddingVertical: 5,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accentSoft,
+      alignItems: 'center',
+    },
+    fileBadgeText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 10.5,
+      color: colors.accent,
+    },
+    fileName: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    fileSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textTertiary,
+      marginTop: 2,
+    },
+    selectionFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingTop: spacing.sm + 2,
+      paddingBottom: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    selectionFooterLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 2,
+    },
+    selectionFooterCount: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13.5,
+      color: colors.textPrimary,
+    },
+    selectionFooterClear: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textTertiary,
+    },
+    selectionFooterImportBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.accent,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: radii.md,
+    },
+    selectionFooterImportText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.surface,
+    },
+    statsGrid: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    statPill: {
+      flex: 1,
+      backgroundColor: colors.background,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+    },
+    statValue: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 17,
+      color: colors.textPrimary,
+    },
+    statLabel: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    previewChunk: {
+      backgroundColor: colors.background,
+      borderRadius: radii.sm,
+      padding: spacing.md,
+      gap: 4,
+    },
+    previewDivision: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11.5,
+      color: colors.accent,
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    previewText: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 14.5,
+      lineHeight: 21,
+      color: colors.textPrimary,
+    },
+    fieldGroup: {
+      gap: 6,
+    },
+    fieldLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.textSecondary,
+    },
+    input: {
+      backgroundColor: colors.background,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    multilineInput: {
+      minHeight: 150,
+      fontFamily: fontFamilies.serif,
+      fontSize: 15,
+      lineHeight: 22,
+    },
+    notesInput: {
+      minHeight: 72,
+    },
+    inlineChipRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    chip: {
+      minHeight: 30,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+    },
+    chipActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    chipText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    chipTextActive: {
+      color: colors.surface,
+    },
+    tagPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: colors.accentSoft,
+    },
+    tagPillText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    toggleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingTop: spacing.xs,
+    },
+    toggleLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    toggleHint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textTertiary,
+      marginTop: 2,
+    },
+    warningBox: {
+      backgroundColor: colors.accentSoft,
+      borderColor: colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radii.sm,
+      padding: spacing.md,
+    },
+    warningText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: colors.textPrimary,
+    },
+    infoBox: {
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radii.sm,
+      padding: spacing.md,
+    },
+    infoText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: colors.textSecondary,
+    },
+    actionStack: {
+      gap: spacing.sm,
+      marginTop: spacing.xs,
+    },
+    primaryBtn: {
+      minHeight: 46,
+      backgroundColor: colors.accent,
+      borderRadius: radii.md,
+      paddingVertical: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    disabledBtn: {
+      opacity: 0.45,
+    },
+    primaryBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 15,
+      color: colors.surface,
+    },
+    secondaryBtn: {
+      minHeight: 44,
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingVertical: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    secondaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+    destructiveBtn: {
+      minHeight: 44,
+      backgroundColor: colors.dangerSoft,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.dangerBorder,
+      paddingVertical: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    destructiveBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.danger,
+    },
+  });
+}

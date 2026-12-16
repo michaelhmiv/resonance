@@ -1,60 +1,128 @@
 /**
- * Resonance color system.
+ * Resonance color system — Light (warm cream paper) & Dark (warm candlelit vellum).
  *
- * The palette is restrained and warm: a cream paper background, soft white
- * cards with hairline borders (no drop shadows), a single restrained-brown
- * accent for active states, and a small curated highlight palette used only
- * for text highlights in the Word tab.
+ * The palette stays restrained and warm across both appearances: cream paper /
+ * soft white cards in light mode, warm obsidian / espresso cards in dark mode,
+ * hairline borders (no heavy drop shadows), and a single restrained accent.
  *
  * See design spec §2.1.
  */
 
-export const colors = {
-  /** Background — warm cream paper. Every app surface sits on this. */
-  background: '#faf9f6',
+export type ThemePreference = 'auto' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
 
-  /** Card surface — softer white tile. */
-  surface: '#ffffff',
-
-  /** Hairline card border. No drop shadows anywhere. */
-  border: '#e8e5e0',
-
-  /** Primary accent — restrained brown. Active states, links, tab indicator. */
-  accent: '#8b7355',
-
+export interface ThemeColors {
+  /** Primary page canvas. */
+  background: string;
+  /** Card / elevated tile surface. */
+  surface: string;
+  /** Subtle secondary surface (tinted headers, nested boxes). */
+  surfaceElevated: string;
+  /** Hairline card border. */
+  border: string;
+  /** Primary accent — warm restrained brown (light) / warm parchment gold (dark). */
+  accent: string;
   /** Muted accent for secondary chrome. */
-  accentMuted: '#a89880',
+  accentMuted: string;
+  /** Soft accent tint for active pills, badges, and selected chips. */
+  accentSoft: string;
+  /** Primary ink color. */
+  textPrimary: string;
+  /** Secondary ink color. */
+  textSecondary: string;
+  /** Muted metadata ink. */
+  textTertiary: string;
+  /** Input placeholder text. */
+  placeholder: string;
 
-  /** Text on cream. */
+  // ── Highlight palette (Word tab) ──────────────────────────────
+  highlightGold: string;
+  highlightSage: string;
+  highlightRose: string;
+  highlightSlate: string;
+
+  /** Footnote / resonance mark — quiet gold. */
+  resonance: string;
+
+  // ── Semantic status colors ────────────────────────────────────
+  danger: string;
+  dangerSoft: string;
+  dangerBorder: string;
+  success: string;
+  successSoft: string;
+  successBorder: string;
+  overlayBackdrop: string;
+}
+
+export const lightColors: ThemeColors = {
+  background: '#faf9f6',
+  surface: '#ffffff',
+  surfaceElevated: '#f5f2ec',
+  border: '#e8e5e0',
+  accent: '#8b7355',
+  accentMuted: '#a89880',
+  accentSoft: '#f3ede2',
   textPrimary: '#3a3530',
   textSecondary: '#7a7368',
   textTertiary: '#9a9388',
-
-  /** Placeholder text. */
   placeholder: '#b8b0a4',
 
-  // ── Highlight palette (Word tab only) ──────────────────────────────
-  /** Warm gold. */
   highlightGold: '#d4a574',
-  /** Soft sage. */
   highlightSage: '#a8b89e',
-  /** Muted rose. */
   highlightRose: '#c9a0a0',
-  /** Cool slate blue — pairs with the warm triad for category color. */
   highlightSlate: '#7a8db0',
 
-  /** Footnote / resonance mark — quiet gold. */
   resonance: '#c9a25a',
-} as const;
 
-export type ColorToken = keyof typeof colors;
+  danger: '#a85c5c',
+  dangerSoft: '#fbf2ef',
+  dangerBorder: '#ead3cc',
+  success: '#2f603d',
+  successSoft: '#edf5ef',
+  successBorder: '#cfe2d4',
+  overlayBackdrop: 'rgba(28, 25, 21, 0.42)',
+};
+
+export const darkColors: ThemeColors = {
+  background: '#171512',
+  surface: '#211e1a',
+  surfaceElevated: '#2a2620',
+  border: '#353028',
+  accent: '#c9a97c',
+  accentMuted: '#9b8568',
+  accentSoft: '#2c261e',
+  textPrimary: '#ede7dc',
+  textSecondary: '#b4aa9c',
+  textTertiary: '#8c8274',
+  placeholder: '#6d655a',
+
+  highlightGold: '#d4a574',
+  highlightSage: '#8fa684',
+  highlightRose: '#c48f8f',
+  highlightSlate: '#7a93ba',
+
+  resonance: '#dfb973',
+
+  danger: '#d47d7d',
+  dangerSoft: '#2e2020',
+  dangerBorder: '#523434',
+  success: '#6ca87c',
+  successSoft: '#1e2b22',
+  successBorder: '#324a39',
+  overlayBackdrop: 'rgba(8, 7, 6, 0.68)',
+};
+
+/** Default static light palette kept for backwards compatibility with legacy consumers. */
+export const colors = lightColors;
+
+export type ColorToken = keyof ThemeColors;
 
 /** The curated text-highlight set, in display order. */
 export const highlightPalette = [
-  colors.highlightGold,
-  colors.highlightSage,
-  colors.highlightRose,
-  colors.highlightSlate,
+  lightColors.highlightGold,
+  lightColors.highlightSage,
+  lightColors.highlightRose,
+  lightColors.highlightSlate,
 ] as const;
 
 export type HighlightColor = (typeof highlightPalette)[number];
@@ -62,7 +130,7 @@ export type HighlightColor = (typeof highlightPalette)[number];
 /**
  * Convert a hex color (#rrggbb) to an rgba() string with the given alpha.
  * Used for highlight backgrounds — the base color is too saturated as a
- * full fill, so we render it at ~28% opacity against the cream paper.
+ * full fill, so we render it at ~28-30% opacity against paper.
  */
 export function withAlpha(hex: string, alpha: number): string {
   const m = hex.replace('#', '');
@@ -72,7 +140,7 @@ export function withAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-// ── Reader Palette (Single Signature Warm Cream Paper) ───────────────────────
+// ── Reader Palettes (Light Warm Cream Paper & Dark Candlelit Paper) ──────────
 
 export interface ReaderThemePalette {
   background: string;
@@ -91,7 +159,7 @@ export interface ReaderThemePalette {
   highlightAlpha: number;
 }
 
-export const readerPalette: ReaderThemePalette = {
+export const lightReaderPalette: ReaderThemePalette = {
   background: '#faf9f6',
   surface: '#ffffff',
   surfaceElevated: '#f5f2ec',
@@ -108,14 +176,32 @@ export const readerPalette: ReaderThemePalette = {
   highlightAlpha: 0.30,
 };
 
+export const darkReaderPalette: ReaderThemePalette = {
+  background: '#171512',
+  surface: '#211e1a',
+  surfaceElevated: '#2a2620',
+  border: '#353028',
+  textPrimary: '#ede7dc',
+  textSecondary: '#b4aa9c',
+  textTertiary: '#8c8274',
+  accent: '#c9a97c',
+  accentMuted: '#9b8568',
+  quoteBar: '#4c4337',
+  searchMatchBg: 'rgba(212, 165, 116, 0.28)',
+  searchMatchActiveBg: 'rgba(223, 185, 115, 0.52)',
+  selectionBg: 'rgba(201, 169, 124, 0.26)',
+  highlightAlpha: 0.26,
+};
+
+export const readerPalette: ReaderThemePalette = lightReaderPalette;
+
 export const highlightColorMeta: ReadonlyArray<{
   color: HighlightColor;
   name: string;
   meaning: string;
 }> = [
-  { color: colors.highlightGold, name: 'Gold', meaning: 'Insight' },
-  { color: colors.highlightSage, name: 'Sage', meaning: 'Practice' },
-  { color: colors.highlightRose, name: 'Rose', meaning: 'Question' },
-  { color: colors.highlightSlate, name: 'Slate', meaning: 'Theology' },
+  { color: lightColors.highlightGold, name: 'Gold', meaning: 'Insight' },
+  { color: lightColors.highlightSage, name: 'Sage', meaning: 'Practice' },
+  { color: lightColors.highlightRose, name: 'Rose', meaning: 'Question' },
+  { color: lightColors.highlightSlate, name: 'Slate', meaning: 'Theology' },
 ];
-

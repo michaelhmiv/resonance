@@ -13,7 +13,7 @@
  * against local SQLite while web uses the shared concordance engine via API.
  */
 
-import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -39,6 +39,12 @@ import {
   type PatternTimeframe,
   type PatternsSummary,
 } from '@resonance/core';
+import {
+  fontFamilies,
+  useThemeColors,
+  webFontWeight,
+  type ThemeColors,
+} from '@resonance/theme';
 import { ExploreBookshelfLens } from './ExploreBookshelfLens';
 import { ThreadsLens } from './ThreadsLens';
 import { ActivityLens } from './ActivityLens';
@@ -47,6 +53,8 @@ import { SpineKeyModal } from './SpineKeyModal';
 export interface PatternsScreenProps {
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
   onNavigateToJournal?: () => void;
+  /** Optional mobile banner rendered at the top of the scrollable content. */
+  headerBanner?: ReactNode;
 }
 
 type PatternsLens = 'threads' | 'explore' | 'activity';
@@ -65,7 +73,10 @@ const LENSES: readonly { id: PatternsLens; label: string }[] = [
 
 export function PatternsScreen({
   onNavigateToBook,
+  headerBanner,
 }: PatternsScreenProps = {}): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useDataLayer();
   const [lens, setLens] = useState<PatternsLens>('explore');
   const [timeframe, setTimeframe] = useState<PatternTimeframe>('30d');
@@ -185,7 +196,7 @@ export function PatternsScreen({
   if (loading && !summary) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="small" color="#8b7355" />
+        <ActivityIndicator size="small" color={colors.accent} />
       </View>
     );
   }
@@ -203,7 +214,13 @@ export function PatternsScreen({
                 <Pressable
                   key={tf.id}
                   onPress={() => setTimeframe(tf.id)}
-                  style={[styles.tfBtn, active && styles.tfBtnActive]}
+                  style={({ pressed }) => [
+                    styles.tfBtn,
+                    active && styles.tfBtnActive,
+                    pressed && !active && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                 >
                   <Text style={[styles.tfBtnText, active && styles.tfBtnTextActive]}>
                     {tf.label}
@@ -214,7 +231,7 @@ export function PatternsScreen({
           </View>
           <Pressable
             onPress={() => setSpineKeyOpen(true)}
-            style={styles.helpBtn}
+            style={({ pressed }) => [styles.helpBtn, pressed && styles.pressed]}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Bookshelf key"
@@ -232,7 +249,13 @@ export function PatternsScreen({
             <Pressable
               key={item.id}
               onPress={() => setLens(item.id)}
-              style={[styles.lensTab, active && styles.lensTabActive]}
+              style={({ pressed }) => [
+                styles.lensTab,
+                active && styles.lensTabActive,
+                pressed && !active && styles.pressed,
+              ]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
             >
               <Text style={[styles.lensTabText, active && styles.lensTabTextActive]}>
                 {item.label}
@@ -247,6 +270,7 @@ export function PatternsScreen({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+        {headerBanner}
         {lens === 'explore' ? (
           <ExploreBookshelfLens
             bookshelf={summary?.bookshelf}
@@ -441,106 +465,117 @@ function localCluster(segments: JournalSegment[]): Array<{ word: string; score: 
     .slice(0, 6);
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#faf9f6',
-  },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  controlsBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 10,
-    gap: 8,
-  },
-  controlsTitle: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 21,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  controlsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  timeframePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#e3dcd0',
-    backgroundColor: '#ffffff',
-    padding: 2,
-  },
-  tfBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  tfBtnActive: {
-    backgroundColor: '#8b7355',
-  },
-  tfBtnText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11,
-    color: '#7a7368',
-  },
-  tfBtnTextActive: {
-    color: '#faf8f4',
-    fontWeight: '600',
-  },
-  helpBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: '#e3dcd0',
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  helpBtnText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#8b7355',
-  },
-  lensBar: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e8e2d8',
-    marginBottom: 14,
-  },
-  lensTab: {
-    flex: 1,
-    paddingVertical: 9,
-    alignItems: 'center',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  lensTabActive: {
-    borderBottomColor: '#3a3530',
-  },
-  lensTabText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 12.5,
-    color: '#8c8478',
-  },
-  lensTabTextActive: {
-    color: '#3a3530',
-    fontWeight: '600',
-  },
-  container: {
-    flex: 1,
-  },
-  content: {
-    paddingBottom: 40,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.6,
+    },
+    screen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centered: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingVertical: 40,
+      backgroundColor: colors.background,
+    },
+    controlsBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: 10,
+      gap: 8,
+    },
+    controlsTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    controlsRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    timeframePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      padding: 2,
+    },
+    tfBtn: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    tfBtnActive: {
+      backgroundColor: colors.accent,
+    },
+    tfBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.textSecondary,
+    },
+    tfBtnTextActive: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      color: colors.surface,
+    },
+    helpBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    helpBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 13,
+      color: colors.accent,
+    },
+    lensBar: {
+      flexDirection: 'row',
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      marginBottom: 14,
+    },
+    lensTab: {
+      flex: 1,
+      minHeight: 40,
+      justifyContent: 'center',
+      paddingVertical: 10,
+      alignItems: 'center',
+      borderBottomWidth: 2,
+      borderBottomColor: 'transparent',
+    },
+    lensTabActive: {
+      borderBottomColor: colors.textPrimary,
+    },
+    lensTabText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textTertiary,
+    },
+    lensTabTextActive: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      color: colors.textPrimary,
+    },
+    container: {
+      flex: 1,
+    },
+    content: {
+      paddingBottom: 40,
+    },
+  });

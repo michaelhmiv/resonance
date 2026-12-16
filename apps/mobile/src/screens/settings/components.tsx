@@ -8,7 +8,7 @@
  * (design spec §8.2 — Settings layout)
  */
 
-import { type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -16,7 +16,14 @@ import {
   View,
 } from 'react-native';
 
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  useThemeColors,
+  type ThemeColors,
+} from '@resonance/theme';
 
 // ── Section ───────────────────────────────────────────────────────────────
 
@@ -26,8 +33,11 @@ interface SectionProps {
   children: ReactNode;
 }
 
-/** A white card with a serif heading and an optional quiet description. */
+/** A surface card with a serif heading and an optional quiet description. */
 export function Section({ title, description, children }: SectionProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -45,6 +55,7 @@ interface ToggleRowProps {
   onToggle: (next: boolean) => void;
   /** Optional quiet line beneath the label. */
   hint?: string;
+  disabled?: boolean;
 }
 
 export function ToggleRow({
@@ -52,15 +63,47 @@ export function ToggleRow({
   value,
   onToggle,
   hint,
+  disabled,
 }: ToggleRowProps): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const knobColor = value
+    ? isDark
+      ? colors.background
+      : '#ffffff'
+    : isDark
+      ? colors.textPrimary
+      : '#ffffff';
+
   return (
-    <View style={styles.row}>
+    <Pressable
+      onPress={() => onToggle(!value)}
+      disabled={disabled}
+      hitSlop={4}
+      style={({ pressed }) => [
+        styles.row,
+        pressed && styles.rowPressed,
+        disabled && styles.rowDisabled,
+      ]}
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
+    >
       <View style={styles.rowLabel}>
         <Text style={styles.rowLabelText}>{label}</Text>
         {hint ? <Text style={styles.rowHint}>{hint}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={onToggle} />
-    </View>
+      <View style={[styles.switchTrack, value && styles.switchTrackActive]}>
+        <View
+          style={[
+            styles.switchKnob,
+            { backgroundColor: knobColor },
+            value && styles.switchKnobActive,
+          ]}
+        />
+      </View>
+    </Pressable>
   );
 }
 
@@ -79,9 +122,12 @@ export function SegmentedRow<T extends string>({
   selected,
   onChoose,
 }: SegmentedProps<T>): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={styles.row}>
-      <Text style={styles.rowLabelText}>{label}</Text>
+      <Text style={[styles.rowLabelText, styles.segmentedLabel]}>{label}</Text>
       <View style={styles.segmented}>
         {options.map((opt) => {
           const active = opt.value === selected;
@@ -90,7 +136,11 @@ export function SegmentedRow<T extends string>({
               key={opt.value}
               onPress={() => onChoose(opt.value)}
               hitSlop={4}
-              style={[styles.segmentPill, active && styles.segmentPillActive]}
+              style={({ pressed }) => [
+                styles.segmentPill,
+                active && styles.segmentPillActive,
+                pressed && styles.segmentPillPressed,
+              ]}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
             >
@@ -125,6 +175,9 @@ export function ChoiceRow({
   selected,
   onSelect,
 }: ChoiceProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <Pressable
       onPress={onSelect}
@@ -162,6 +215,9 @@ export function ActionRow({
   destructive,
   trailing,
 }: ActionRowProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <Pressable
       onPress={onPress}
@@ -195,6 +251,9 @@ interface InfoRowProps {
 }
 
 export function InfoRow({ label, value }: InfoRowProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={styles.row}>
       <Text style={styles.rowLabelText}>{label}</Text>
@@ -206,177 +265,174 @@ export function InfoRow({ label, value }: InfoRowProps): ReactNode {
 // ── Card section divider ──────────────────────────────────────────────────
 
 export function RowDivider(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return <View style={styles.rowDivider} />;
 }
 
 // ── Quiet footer note ──────────────────────────────────────────────────────
 
 export function QuietNote({ children }: { children: ReactNode }): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return <Text style={styles.quietNote}>{children}</Text>;
-}
-
-// ── Inline switch ─────────────────────────────────────────────────────────
-// A restrained pill toggle: cream track when off, accent when on, with a
-// soft white knob. Mirrors the design spec's "simple switch, accent color".
-
-interface SwitchProps {
-  value: boolean;
-  onValueChange: (next: boolean) => void;
-}
-
-function Switch({ value, onValueChange }: SwitchProps): ReactNode {
-  return (
-    <Pressable
-      onPress={() => onValueChange(!value)}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
-      hitSlop={8}
-      style={[styles.switchTrack, value && styles.switchTrackActive]}
-    >
-      <View style={[styles.switchKnob, value && styles.switchKnobActive]} />
-    </Pressable>
-  );
 }
 
 // ── Styles ─────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  section: {
-    marginBottom: spacing.xxl,
-  },
-  sectionTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 20,
-    letterSpacing: 0.3,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
-  },
-  sectionDescription: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.textSecondary,
-    marginBottom: spacing.md,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.md,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.lg,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-    minHeight: 44,
-    gap: spacing.md,
-  },
-  rowLabel: {
-    flex: 1,
-    gap: 2,
-  },
-  rowLabelText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 15,
-    lineHeight: 20,
-    color: colors.textPrimary,
-  },
-  rowTextDestructive: {
-    color: '#a85c5c',
-  },
-  rowHint: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    lineHeight: 17,
-    color: colors.textTertiary,
-  },
-  rowPressed: {
-    opacity: 0.5,
-  },
-  infoValue: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  rowDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-    marginVertical: spacing.xs,
-  },
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    section: {
+      marginBottom: spacing.xxl,
+    },
+    sectionTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 20,
+      letterSpacing: 0.3,
+      color: colors.textPrimary,
+      marginBottom: spacing.xs,
+    },
+    sectionDescription: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 15,
+      lineHeight: 22,
+      color: colors.textSecondary,
+      marginBottom: spacing.md,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radii.md,
+      paddingVertical: spacing.xs,
+      paddingHorizontal: spacing.lg,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.md,
+      minHeight: 46,
+      gap: spacing.md,
+    },
+    rowLabel: {
+      flex: 1,
+      gap: 2,
+    },
+    rowLabelText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 15,
+      lineHeight: 20,
+      color: colors.textPrimary,
+    },
+    segmentedLabel: {
+      flexShrink: 1,
+    },
+    rowTextDestructive: {
+      color: colors.danger,
+    },
+    rowHint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 17,
+      color: colors.textTertiary,
+    },
+    rowPressed: {
+      opacity: 0.55,
+    },
+    rowDisabled: {
+      opacity: 0.45,
+    },
+    infoValue: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+    rowDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+      marginVertical: spacing.xs,
+    },
 
-  // Segmented control
-  segmented: {
-    flexDirection: 'row',
-    backgroundColor: colors.background,
-    borderRadius: radii.sm,
-    padding: 2,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  segmentPill: {
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: radii.sm,
-  },
-  segmentPillActive: {
-    backgroundColor: colors.surface,
-  },
-  segmentText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.textTertiary,
-    letterSpacing: 0.3,
-  },
-  segmentTextActive: {
-    color: colors.accent,
-  },
+    // Segmented control
+    segmented: {
+      flexDirection: 'row',
+      backgroundColor: colors.background,
+      borderRadius: radii.sm,
+      padding: 2,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    segmentPill: {
+      minHeight: 34,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingVertical: 6,
+      paddingHorizontal: 11,
+      borderRadius: radii.sm - 1,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'transparent',
+    },
+    segmentPillActive: {
+      backgroundColor: colors.accentSoft,
+      borderColor: colors.border,
+    },
+    segmentPillPressed: {
+      opacity: 0.7,
+    },
+    segmentText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.textTertiary,
+      letterSpacing: 0.3,
+    },
+    segmentTextActive: {
+      color: colors.accent,
+    },
 
-  // Radio dot
-  dot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  dotActive: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accent,
-  },
+    // Radio dot
+    dot: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    dotActive: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accent,
+    },
 
-  // Switch
-  switchTrack: {
-    width: 44,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: colors.border,
-    padding: 2,
-    justifyContent: 'center',
-  },
-  switchTrackActive: {
-    backgroundColor: colors.accent,
-  },
-  switchKnob: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.surface,
-    alignSelf: 'flex-start',
-  },
-  switchKnobActive: {
-    alignSelf: 'flex-end',
-  },
-  quietNote: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textTertiary,
-    marginTop: spacing.sm,
-    marginLeft: spacing.xs,
-  },
-});
+    // Switch
+    switchTrack: {
+      width: 46,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: colors.border,
+      padding: 3,
+      justifyContent: 'center',
+    },
+    switchTrackActive: {
+      backgroundColor: colors.accent,
+    },
+    switchKnob: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      alignSelf: 'flex-start',
+    },
+    switchKnobActive: {
+      alignSelf: 'flex-end',
+    },
+    quietNote: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textTertiary,
+      marginTop: spacing.sm,
+      marginLeft: spacing.xs,
+    },
+  });
+}

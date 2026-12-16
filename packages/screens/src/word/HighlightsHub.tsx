@@ -25,14 +25,15 @@ import {
   View,
 } from 'react-native';
 import {
-  colors,
   fontFamilies,
   highlightColorMeta,
   layout,
   listContentContainer,
   radii,
   spacing,
+  useThemeColors,
   withAlpha,
+  type ThemeColors,
 } from '@resonance/theme';
 import {
   formatHighlightsMarkdown,
@@ -48,13 +49,13 @@ export interface HighlightsHubProps {
   onOpenLibrary: (bookId: string, passageId?: number) => void;
 }
 
-const RowSep = () => <View style={styles.sep} />;
-
 export function HighlightsHub({
   onBack,
   onOpenScripture,
   onOpenLibrary,
 }: HighlightsHubProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useDataLayer();
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,6 +63,8 @@ export function HighlightsHub({
   const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [exportedFeedback, setExportedFeedback] = useState(false);
+
+  const renderSep = useCallback(() => <View style={styles.sep} />, [styles]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -170,7 +173,13 @@ export function HighlightsHub({
     <View style={styles.container}>
       {/* Top Bar */}
       <View style={styles.header}>
-        <Pressable onPress={onBack} hitSlop={8} style={styles.backBtn} accessibilityRole="button">
+        <Pressable
+          onPress={onBack}
+          hitSlop={8}
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Back to Word"
+        >
           <ChevronLeftIcon size={18} color={colors.accent} />
           <Text style={styles.backText}>Word</Text>
         </Pressable>
@@ -181,7 +190,11 @@ export function HighlightsHub({
           onPress={() => void handleExportMarkdown()}
           disabled={filtered.length === 0}
           hitSlop={8}
-          style={[styles.exportBtn, filtered.length === 0 && styles.disabled]}
+          style={({ pressed }) => [
+            styles.exportBtn,
+            filtered.length === 0 && styles.disabled,
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Export highlights as Markdown"
         >
@@ -203,7 +216,13 @@ export function HighlightsHub({
             style={styles.searchInput}
           />
           {query.length > 0 ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8}>
+            <Pressable
+              onPress={() => setQuery('')}
+              hitSlop={8}
+              style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Clear filter"
+            >
               <XIcon size={14} color={colors.textTertiary} />
             </Pressable>
           ) : null}
@@ -211,12 +230,19 @@ export function HighlightsHub({
 
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipsRow}
         >
           <Pressable
             onPress={() => setColorFilter(null)}
-            style={[styles.chip, !colorFilter && styles.chipActive]}
+            style={({ pressed }) => [
+              styles.chip,
+              !colorFilter && styles.chipActive,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: !colorFilter }}
           >
             <Text style={[styles.chipText, !colorFilter && styles.chipTextActive]}>
               All ({highlights.length})
@@ -228,13 +254,16 @@ export function HighlightsHub({
               <Pressable
                 key={c.color}
                 onPress={() => setColorFilter(active ? null : c.color)}
-                style={[
+                style={({ pressed }) => [
                   styles.chip,
                   active && {
                     borderColor: c.color,
                     backgroundColor: withAlpha(c.color, 0.25),
                   },
+                  pressed && styles.pressed,
                 ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
               >
                 <View style={[styles.dot, { backgroundColor: c.color }]} />
                 <Text style={styles.chipText}>{c.meaning}</Text>
@@ -246,6 +275,7 @@ export function HighlightsHub({
         {allTags.length > 0 ? (
           <ScrollView
             horizontal
+            keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipsRow}
           >
@@ -255,7 +285,13 @@ export function HighlightsHub({
                 <Pressable
                   key={t}
                   onPress={() => setTagFilter(active ? null : t)}
-                  style={[styles.tagChip, active && styles.chipActive]}
+                  style={({ pressed }) => [
+                    styles.tagChip,
+                    active && styles.chipActive,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                 >
                   <Text style={[styles.chipText, active && styles.chipTextActive]}>
                     #{t}
@@ -287,12 +323,19 @@ export function HighlightsHub({
         <FlatList
           data={filtered}
           keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={[listContentContainer, styles.listContent]}
-          ItemSeparatorComponent={RowSep}
+          ItemSeparatorComponent={renderSep}
           renderItem={({ item: hl }) => (
             <Pressable
               onPress={() => handleOpenHighlight(hl)}
-              style={[styles.card, { borderLeftColor: hl.color }]}
+              style={({ pressed }) => [
+                styles.card,
+                { borderLeftColor: hl.color },
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
             >
               <View style={styles.cardHeader}>
                 <Text style={styles.cardRef} numberOfLines={1}>
@@ -333,205 +376,221 @@ export function HighlightsHub({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    minWidth: 68,
-  },
-  backText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  headerTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 18.5,
-    color: colors.textPrimary,
-  },
-  exportBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  exportText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.accent,
-  },
-  disabled: {
-    opacity: 0.4,
-  },
-  filtersWrap: {
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.sm,
-    gap: spacing.xs + 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-  },
-  searchInput: {
-    flex: 1,
-    fontFamily: fontFamilies.serif,
-    fontSize: 16,
-    color: colors.textPrimary,
-    paddingVertical: 9,
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  tagChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  chipActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  chipText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  chipTextActive: {
-    color: colors.surface,
-  },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-    gap: spacing.sm,
-  },
-  emptyTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 19,
-    color: colors.textSecondary,
-    textAlign: 'center',
-  },
-  emptyBody: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 15.5,
-    lineHeight: 22,
-    color: colors.textTertiary,
-    textAlign: 'center',
-  },
-  listContent: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xxl,
-  },
-  sep: {
-    height: spacing.sm + 2,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    borderLeftWidth: 3.5,
-    padding: spacing.md,
-    gap: 8,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  cardRef: {
-    flex: 1,
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  embeddedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  embeddedText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 10.5,
-    color: colors.accent,
-  },
-  cardQuote: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 16.5,
-    lineHeight: 24,
-    color: colors.textPrimary,
-  },
-  noteBox: {
-    borderLeftWidth: 2,
-    borderLeftColor: colors.accentMuted,
-    paddingLeft: spacing.sm,
-  },
-  cardNote: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 14.5,
-    lineHeight: 20,
-    color: colors.textSecondary,
-  },
-  cardTags: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  cardTagText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.accent,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.6,
+    },
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    backBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      minWidth: 68,
+      minHeight: 38,
+    },
+    backText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    headerTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 18.5,
+      color: colors.textPrimary,
+    },
+    exportBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 36,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    exportText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.accent,
+    },
+    disabled: {
+      opacity: 0.4,
+    },
+    filtersWrap: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.sm,
+      gap: spacing.xs + 2,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    searchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      borderRadius: radii.md,
+      paddingLeft: spacing.md,
+      paddingRight: spacing.xs,
+    },
+    searchInput: {
+      flex: 1,
+      fontFamily: fontFamilies.serif,
+      fontSize: 16,
+      color: colors.textPrimary,
+      paddingVertical: 9,
+    },
+    clearBtn: {
+      width: 34,
+      height: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chipsRow: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 34,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: radii.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    tagChip: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: radii.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    chipActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    chipText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    chipTextActive: {
+      color: colors.surface,
+    },
+    dot: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: spacing.xl,
+      gap: spacing.sm,
+    },
+    emptyTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 19,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    emptyBody: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 15.5,
+      lineHeight: 22,
+      color: colors.textTertiary,
+      textAlign: 'center',
+    },
+    listContent: {
+      paddingTop: spacing.md,
+      paddingBottom: spacing.xxl,
+    },
+    sep: {
+      height: spacing.sm + 2,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      borderLeftWidth: 3.5,
+      padding: spacing.md,
+      gap: 8,
+    },
+    cardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    cardRef: {
+      flex: 1,
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    embeddedBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+    },
+    embeddedText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 10.5,
+      color: colors.accent,
+    },
+    cardQuote: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 16.5,
+      lineHeight: 24,
+      color: colors.textPrimary,
+    },
+    noteBox: {
+      borderLeftWidth: 2,
+      borderLeftColor: colors.accentMuted,
+      paddingLeft: spacing.sm,
+    },
+    cardNote: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 14.5,
+      lineHeight: 20,
+      color: colors.textSecondary,
+    },
+    cardTags: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    cardTagText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+  });

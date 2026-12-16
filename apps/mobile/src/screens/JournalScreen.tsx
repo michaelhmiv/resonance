@@ -22,6 +22,7 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   Platform,
   Pressable,
@@ -33,22 +34,26 @@ import {
 } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 
 import {
-  colors,
   fontFamilies,
   layout,
   radii,
   serifText,
   spacing,
+  useTheme,
+  type ThemeColors,
 } from '@resonance/theme';
 import { useDbStore } from '../db/dbStore';
 import {
   MAIN_JOURNAL_ID,
+  parseVerseRefParts,
   type DiaryMediaItem,
   type DiaryPerson,
   type JournalSegment,
+  type ResonanceCard,
   type ResonanceResult,
   createSegment,
   getSegmentJournalId,
@@ -60,7 +65,6 @@ import {
 import { useJournalStore, type MoveUndoSnapshot } from '../journal/journalStore';
 import { useFocusStore } from '../journal/focusManager';
 import { useReadingTextStyle } from '../settings/settingsStore';
-import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import {
   buildDiarySearchableText,
@@ -72,6 +76,12 @@ import {
 } from '../embedding/resonanceService';
 import { DiaryCaptureBar } from '../components/DiaryCaptureBar';
 import { DiaryMediaCard } from '../components/DiaryMediaCard';
+import {
+  HeaderEngineDownloadPill,
+  HeaderIconButton,
+  HeaderSettingsButton,
+  headerChromeStyles,
+} from '../components/HeaderChrome';
 import { JournalSwitcherSheet } from '../components/JournalSwitcherSheet';
 import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
 import { MoveToJournalSheet } from '../components/MoveToJournalSheet';
@@ -89,6 +99,9 @@ type DiaryFilter = 'all' | 'text' | 'voice' | 'photo' | 'video';
 // ── Component ───────────────────────────────────────────────────────────────
 
 export function JournalScreen(): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
   const { connection: db, status } = useDbStore();
   const {
     journals,
@@ -105,22 +118,19 @@ export function JournalScreen(): ReactNode {
     moveSegments,
     restoreMoveUndo,
     insertSegment,
+    deleteSegment,
   } = useJournalStore();
   const {
     activeSegmentId,
+    focusNonce,
     keyboardHeight,
     focusSegment,
     blur,
+    setCursorPosition,
     handleChangeText,
     handleBackspace,
-    handleReturn,
     initKeyboardListeners,
   } = useFocusStore();
-
-  const enginePhase = useOfflineEngineStore((s) => s.phase);
-  const downloadedBytes = useOfflineEngineStore((s) => s.downloadedBytes);
-  const totalBytes = useOfflineEngineStore((s) => s.totalBytes);
-  const setEngineSheetVisible = useOfflineEngineStore((s) => s.setSheetVisible);
 
   const hasOpenRouterKey = useOpenRouterStore((s) => s.hasKey);
   const routingMode = useOpenRouterStore((s) => s.routingMode);
@@ -132,10 +142,13 @@ export function JournalScreen(): ReactNode {
 
   const mediaBySegmentId = useDiaryMediaStore((s) => s.mediaBySegmentId);
   const allPeople = useDiaryMediaStore((s) => s.people);
+  const deleteMediaMemory = useDiaryMediaStore((s) => s.deleteMediaMemory);
 
   const navigation = useNavigation();
   const route = useRoute<RouteProp<TabParamList, 'Journal'>>();
   const listRef = useRef<FlashListRef<ListItem>>(null);
+  const selectionCollapsedRef = useRef(true);
+  const [listHeight, setListHeight] = useState(0);
 
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -358,11 +371,43 @@ export function JournalScreen(): ReactNode {
     setUndoToast(null);
   }, [undoToast, restoreMoveUndo]);
 
+  const handleDeleteSelected = useCallback(() => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const countLabel = ids.length === 1 ? '1 selected entry' : `${ids.length} selected entries`;
+    Alert.alert(
+      `Delete ${countLabel}?`,
+      'This permanently removes the selected entries from this device. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            blur();
+            setSelectedIds(new Set());
+            setMoveSheetOpen(false);
+            void (async () => {
+              for (const segId of ids) {
+                const media = mediaBySegmentId[segId];
+                if (media) {
+                  await deleteMediaMemory(media.id);
+                } else {
+                  deleteSegment(segId);
+                }
+              }
+            })();
+          },
+        },
+      ]
+    );
+  }, [selectedIds, blur, mediaBySegmentId, deleteMediaMemory, deleteSegment]);
+
+  // Ref keeps Select All always aligned with the latest filtered visibleSegments
+  const visibleSegmentsRef = useRef<JournalSegment[]>([]);
+
   // ── Wire header title switcher, settings gear, Memories & People, and search ─
   useEffect(() => {
-    const showPill = enginePhase === 'downloading' || enginePhase === 'paused';
-    const pct =
-      totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
     const headerTitleLabel = isMainJournal ? 'Resonance' : (activeJournal?.name ?? 'Resonance');
 
     if (selectionMode) {
@@ -373,15 +418,16 @@ export function JournalScreen(): ReactNode {
           </Text>
         ),
         headerRight: () => (
-          <View style={styles.headerRight}>
+          <View style={styles.selectionHeaderRight}>
             <Pressable
               onPress={() => {
-                const allIds = visibleSegments
+                const allIds = visibleSegmentsRef.current
                   .filter((s) => isTextSegment(s) || isMediaSegment(s))
                   .map((s) => s.id);
                 setSelectedIds(new Set(allIds));
               }}
               hitSlop={10}
+              style={({ pressed }) => [styles.headerTextBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Select all entries"
             >
@@ -390,6 +436,7 @@ export function JournalScreen(): ReactNode {
             <Pressable
               onPress={exitSelectionMode}
               hitSlop={10}
+              style={({ pressed }) => [styles.headerTextBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Cancel selection"
             >
@@ -409,7 +456,7 @@ export function JournalScreen(): ReactNode {
             setSwitcherOpen(true);
           }}
           hitSlop={10}
-          style={({ pressed }) => [styles.headerTitleBtn, pressed && { opacity: 0.7 }]}
+          style={({ pressed }) => [styles.headerTitleBtn, pressed && { opacity: 0.65 }]}
           accessibilityRole="button"
           accessibilityLabel={`Switch journal. Current journal: ${headerTitleLabel}`}
         >
@@ -425,34 +472,23 @@ export function JournalScreen(): ReactNode {
         </Pressable>
       ),
       headerRight: () => (
-        <View style={styles.headerRight}>
-          {showPill ? (
-            <Pressable
-              onPress={() => setEngineSheetVisible(true)}
-              hitSlop={8}
-              style={styles.downloadPill}
-              accessibilityRole="button"
-              accessibilityLabel={`Offline engine download ${pct}%`}
-            >
-              <Text style={styles.downloadPillText}>
-                {enginePhase === 'paused' ? `❚❚ ${pct}%` : `↓ ${pct}%`}
-              </Text>
-            </Pressable>
-          ) : null}
+        <View style={headerChromeStyles.headerRight}>
+          <HeaderEngineDownloadPill />
           {diaryMediaUnlocked ? (
-            <Pressable
+            <HeaderIconButton
+              icon="grid"
+              size={19}
+              accessibilityLabel="Memories and People"
               onPress={() => {
                 setMemoriesInitialTab('gallery');
                 setMemoriesSheetOpen(true);
               }}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Memories and People"
-            >
-              <Feather name="grid" size={19} color={colors.textSecondary} />
-            </Pressable>
+            />
           ) : null}
-          <Pressable
+          <HeaderIconButton
+            icon="search"
+            active={searchVisible}
+            accessibilityLabel="Search journal"
             onPress={() => {
               setSearchVisible((v) => {
                 if (v) {
@@ -462,33 +498,17 @@ export function JournalScreen(): ReactNode {
                 return !v;
               });
             }}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Search journal"
-          >
-            <Feather
-              name="search"
-              size={20}
-              color={searchVisible ? colors.accent : colors.textSecondary}
-            />
-          </Pressable>
-          <Pressable
+          />
+          <HeaderSettingsButton
             onPress={() => navigation.navigate('Settings' as never)}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-          >
-            <Feather name="settings" size={20} color={colors.textSecondary} />
-          </Pressable>
+          />
         </View>
       ),
     });
   }, [
     navigation,
-    enginePhase,
-    downloadedBytes,
-    totalBytes,
-    setEngineSheetVisible,
+    colors.textTertiary,
+    styles,
     diaryMediaUnlocked,
     searchVisible,
     isMainJournal,
@@ -600,7 +620,26 @@ export function JournalScreen(): ReactNode {
     semanticMatchIds,
   ]);
 
+  visibleSegmentsRef.current = visibleSegments;
   const items: ListItem[] = useBuildItems(visibleSegments);
+
+  const handleOpenEchoCard = useCallback(
+    (card: ResonanceCard) => {
+      if (!card.bookId || card.kind === 'past_entry') return;
+      setEchoModalOpen(false);
+      const parsed = parseVerseRefParts(card.source);
+      (navigation as { navigate: (name: string, params?: unknown) => void }).navigate(
+        'Word',
+        {
+          bookId: card.bookId,
+          chapter: parsed.chapter ?? undefined,
+          verse: parsed.verse ?? undefined,
+          passageId: card.passageId || undefined,
+        }
+      );
+    },
+    [navigation]
+  );
 
   const handleTriggerEchoes = useCallback(async (queryText: string) => {
     setEchoModalOpen(true);
@@ -846,6 +885,7 @@ export function JournalScreen(): ReactNode {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.filterPillsRow}
             >
               {(
@@ -860,10 +900,13 @@ export function JournalScreen(): ReactNode {
                 <Pressable
                   key={f.id}
                   onPress={() => setActiveFilter(f.id)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.filterPill,
                     activeFilter === f.id && styles.filterPillActive,
+                    pressed && styles.pressed,
                   ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: activeFilter === f.id }}
                 >
                   <Text
                     style={[
@@ -880,7 +923,9 @@ export function JournalScreen(): ReactNode {
                   setMemoriesInitialTab('people');
                   setMemoriesSheetOpen(true);
                 }}
-                style={styles.filterPill}
+                style={({ pressed }) => [styles.filterPill, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Filter by person"
               >
                 <Text style={styles.filterPillText}>People ▾</Text>
               </Pressable>
@@ -893,7 +938,12 @@ export function JournalScreen(): ReactNode {
               <Text style={styles.activePersonText}>
                 Showing memories with {filterPerson.name}
               </Text>
-              <Pressable onPress={() => setFilterPerson(null)} hitSlop={8}>
+              <Pressable
+                onPress={() => setFilterPerson(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Clear person filter"
+              >
                 <Feather name="x" size={15} color={colors.textSecondary} />
               </Pressable>
             </View>
@@ -901,200 +951,275 @@ export function JournalScreen(): ReactNode {
         </View>
       ) : null}
 
-      <View style={styles.listFlex}>
-        <FlashList
-          ref={listRef}
-          data={items}
-          extraData={{
-            activeSegmentId,
-            mediaBySegmentId,
-            selectedIds,
-            selectionMode,
-            isCrossJournalSearch,
-            journalNameById,
-          }}
-          keyExtractor={(item, index) => {
-            if (item.kind === 'segment') return `seg-${item.segment.id}`;
-            if (item.kind === 'verse_day') return `vod-${item.parentDate}`;
-            return `dd-${item.parentDate}-${index}`;
-          }}
-          getItemType={(item) => {
-            // Keep recycled cells homogeneous: the active TextInput must never
-            // be recycled into (or out of) a static/card row — on Android that
-            // recycling race drops the focus() call and the tap goes nowhere.
-            if (item.kind === 'date_divider') return 'date_divider';
-            if (item.kind === 'verse_day') return 'verse_day';
-            const seg = item.segment;
-            if (isMediaSegment(seg)) return 'media';
-            const isActiveSeg =
-              !selectionMode &&
-              !isCrossJournalSearch &&
-              !isActiveJournalArchived &&
-              seg.id === activeSegmentId;
-            return isActiveSeg ? 'text_active' : 'text_static';
-          }}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => {
-            if (item.kind === 'date_divider') {
-              return <DateDivider label={item.label} />;
-            }
-            if (item.kind === 'verse_day') {
-              return <VerseOfDayCard reference={item.ref} text={item.text} />;
-            }
+      {(() => {
+        const showEmptyPrompt =
+          !searchVisible &&
+          !filterPerson &&
+          (activeJournalSegments.length === 0 ||
+            (activeJournalSegments.length === 1 &&
+              isTextSegment(activeJournalSegments[0]) &&
+              (activeJournalSegments[0].text ?? '').length === 0));
+        // FlashList v2 sizes ListFooterComponent to its intrinsic height (flex: 1
+        // does not stretch to the viewport), so we compute a deterministic height
+        // from the measured container so the entire blank page — including around
+        // "Whatever is real." — is one seamless tap-to-write hitbox.
+        const footerMinHeight =
+          items.length <= 4
+            ? Math.max(300, listHeight > 0 ? listHeight - 136 : 420)
+            : 240;
+        const footerBottomPad = diaryMediaUnlocked ? 116 : 72;
 
-            const seg = item.segment;
-            const isSelected = selectedIds.has(seg.id);
-            const segJournalId = getSegmentJournalId(seg);
-            const provenanceLabel = isCrossJournalSearch
-              ? journalNameById.get(segJournalId) ?? 'Main Journal'
-              : null;
-
-            const wrapProvenance = (content: ReactElement): ReactElement => {
-              if (!provenanceLabel) return content;
-              return (
-                <View style={styles.provenanceWrap}>
-                  <Pressable
-                    onPress={() => handleJumpToSearchHit(seg)}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open in ${provenanceLabel}`}
-                  >
-                    <Text style={styles.provenanceText}>in {provenanceLabel}</Text>
-                  </Pressable>
-                  {content}
-                </View>
-              );
-            };
-
-            const wrapSelectable = (content: ReactElement): ReactElement => {
-              const withProv = wrapProvenance(content);
-              if (!selectionMode) return withProv;
-              return (
-                <View style={styles.selectableRow}>
-                  <Pressable
-                    onPress={() => toggleSelectSegment(seg.id)}
-                    hitSlop={10}
-                    style={styles.checkHit}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: isSelected }}
-                  >
-                    <View
-                      style={[
-                        styles.checkCircle,
-                        isSelected && styles.checkCircleSelected,
-                      ]}
+        return (
+          <View
+            style={styles.listFlex}
+            onLayout={(e) => {
+              const h = Math.round(e.nativeEvent.layout.height);
+              if (h > 0 && Math.abs(h - listHeight) > 4) {
+                setListHeight(h);
+              }
+            }}
+          >
+            <FlashList
+              ref={listRef}
+              data={items}
+              extraData={{
+                activeSegmentId,
+                focusNonce,
+                mediaBySegmentId,
+                selectedIds,
+                selectionMode,
+                isCrossJournalSearch,
+                journalNameById,
+                showEmptyPrompt,
+                colors,
+              }}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              keyExtractor={(item, index) => {
+                if (item.kind === 'segment') return `seg-${item.segment.id}`;
+                if (item.kind === 'verse_day') return `vod-${item.parentDate}`;
+                return `dd-${item.parentDate}-${index}`;
+              }}
+              getItemType={(item) => {
+                // Keep recycled cells homogeneous: the active TextInput must never
+                // be recycled into (or out of) a static/card row — on Android that
+                // recycling race drops the focus() call and the tap goes nowhere.
+                if (item.kind === 'date_divider') return 'date_divider';
+                if (item.kind === 'verse_day') return 'verse_day';
+                const seg = item.segment;
+                if (isMediaSegment(seg)) return 'media';
+                const isActiveSeg =
+                  !selectionMode &&
+                  !isCrossJournalSearch &&
+                  !isActiveJournalArchived &&
+                  seg.id === activeSegmentId;
+                return isActiveSeg ? 'text_active' : 'text_static';
+              }}
+              contentContainerStyle={styles.listContent}
+              renderItem={({ item }) => {
+                if (item.kind === 'date_divider') {
+                  return (
+                    <Pressable
+                      onPress={
+                        !selectionMode && !isCrossJournalSearch && !isActiveJournalArchived
+                          ? handleEmptyAreaPress
+                          : undefined
+                      }
+                      style={styles.rowHorizontalPad}
                     >
-                      {isSelected ? (
-                        <Feather name="check" size={12} color={colors.surface} />
-                      ) : null}
+                      <DateDivider label={item.label} styles={styles} />
+                    </Pressable>
+                  );
+                }
+                if (item.kind === 'verse_day') {
+                  return (
+                    <View style={styles.rowHorizontalPad}>
+                      <VerseOfDayCard
+                        reference={item.ref}
+                        text={item.text}
+                        styles={styles}
+                      />
                     </View>
+                  );
+                }
+
+                const seg = item.segment;
+                const isSelected = selectedIds.has(seg.id);
+                const segJournalId = getSegmentJournalId(seg);
+                const provenanceLabel = isCrossJournalSearch
+                  ? journalNameById.get(segJournalId) ?? 'Main Journal'
+                  : null;
+
+                const wrapProvenance = (content: ReactElement): ReactElement => {
+                  if (!provenanceLabel) return content;
+                  return (
+                    <View style={styles.provenanceWrap}>
+                      <Pressable
+                        onPress={() => handleJumpToSearchHit(seg)}
+                        hitSlop={6}
+                        style={styles.provenanceHit}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open in ${provenanceLabel}`}
+                      >
+                        <Text style={styles.provenanceText}>in {provenanceLabel}</Text>
+                      </Pressable>
+                      {content}
+                    </View>
+                  );
+                };
+
+                const wrapSelectable = (content: ReactElement): ReactElement => {
+                  const withProv = wrapProvenance(content);
+                  if (!selectionMode) return withProv;
+                  return (
+                    <View style={styles.selectableRow}>
+                      <Pressable
+                        onPress={() => toggleSelectSegment(seg.id)}
+                        hitSlop={10}
+                        style={styles.checkHit}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: isSelected }}
+                      >
+                        <View
+                          style={[
+                            styles.checkCircle,
+                            isSelected && styles.checkCircleSelected,
+                          ]}
+                        >
+                          {isSelected ? (
+                            <Feather name="check" size={12} color={colors.surface} />
+                          ) : null}
+                        </View>
+                      </Pressable>
+                      <View style={styles.selectableContent}>{withProv}</View>
+                    </View>
+                  );
+                };
+
+                // Multimodal Life Diary cards (Voice, Photo, Video)
+                if (isMediaSegment(seg)) {
+                  const mediaItem = mediaBySegmentId[seg.id];
+                  if (!mediaItem) return null;
+                  return wrapSelectable(
+                    <View style={selectionMode ? undefined : styles.rowHorizontalPad}>
+                      <DiaryMediaCard
+                        item={mediaItem}
+                        onSelectPerson={(p) => {
+                          setFilterPerson(p);
+                          setSearchVisible(true);
+                        }}
+                        onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
+                        onLongPress={() => enterSelectionMode(seg.id)}
+                        selectionMode={selectionMode}
+                        onToggleSelect={() => toggleSelectSegment(seg.id)}
+                      />
+                    </View>
+                  );
+                }
+
+                if (!isTextSegment(seg)) return null;
+
+                const isActive =
+                  !selectionMode &&
+                  !isCrossJournalSearch &&
+                  !isActiveJournalArchived &&
+                  seg.id === activeSegmentId;
+                if (isActive) {
+                  return (
+                    <View style={styles.rowHorizontalPad}>
+                      <ActiveSegmentInput
+                        segment={seg}
+                        focusNonce={focusNonce}
+                        showPlaceholder={!showEmptyPrompt}
+                        colors={colors}
+                        styles={styles}
+                        onChangeText={(text) => handleChangeText(seg.id, text)}
+                        onSelectionChange={(start, end) => {
+                          selectionCollapsedRef.current = start === end;
+                          setCursorPosition(start);
+                        }}
+                        onKeyPress={(e) => {
+                          // Only trigger boundary merge when Backspace is pressed
+                          // with a collapsed caret at offset 0. Multiline TextInput
+                          // handles Enter natively via onChangeText.
+                          if (
+                            e.nativeEvent.key === 'Backspace' &&
+                            selectionCollapsedRef.current &&
+                            useFocusStore.getState().getCursorPosition() === 0
+                          ) {
+                            handleBackspace(
+                              seg.id,
+                              useFocusStore.getState().getCursorPosition()
+                            );
+                          }
+                        }}
+                        onFocus={() => {
+                          if (useFocusStore.getState().activeSegmentId !== seg.id) {
+                            focusSegment(seg.id, undefined);
+                          }
+                        }}
+                      />
+                    </View>
+                  );
+                }
+
+                return wrapSelectable(
+                  <Pressable
+                    onPress={() => {
+                      if (selectionMode) {
+                        toggleSelectSegment(seg.id);
+                        return;
+                      }
+                      if (isCrossJournalSearch) {
+                        handleJumpToSearchHit(seg);
+                        return;
+                      }
+                      if (isActiveJournalArchived) return;
+                      focusSegment(seg.id, (seg.text ?? '').length);
+                    }}
+                    onLongPress={() => enterSelectionMode(seg.id)}
+                    delayLongPress={240}
+                    style={({ pressed }) => [
+                      styles.staticRowHit,
+                      selectionMode && styles.staticRowHitSelectable,
+                      pressed && styles.staticRowPressed,
+                    ]}
+                  >
+                    <StaticSegmentText text={seg.text ?? ''} styles={styles} />
                   </Pressable>
-                  <View style={styles.selectableContent}>{withProv}</View>
-                </View>
-              );
-            };
+                );
+              }}
+              ItemSeparatorComponent={() => <View style={{ height: spacing.xs }} />}
+              ListFooterComponent={
+                <Pressable
+                  onPress={handleEmptyAreaPress}
+                  style={[
+                    styles.footerTapArea,
+                    { minHeight: footerMinHeight, paddingBottom: footerBottomPad },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tap to write below the last entry"
+                >
+                  {lastVisibleIsMedia && !isActiveJournalArchived ? (
+                    <Text style={styles.continueWritingText}>Continue writing…</Text>
+                  ) : null}
+                </Pressable>
+              }
+            />
 
-            // Multimodal Life Diary cards (Voice, Photo, Video)
-            if (isMediaSegment(seg)) {
-              const mediaItem = mediaBySegmentId[seg.id];
-              if (!mediaItem) return null;
-              return wrapSelectable(
-                <DiaryMediaCard
-                  item={mediaItem}
-                  onSelectPerson={(p) => {
-                    setFilterPerson(p);
-                    setSearchVisible(true);
-                  }}
-                  onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
-                  onLongPress={() => enterSelectionMode(seg.id)}
-                  selectionMode={selectionMode}
-                  onToggleSelect={() => toggleSelectSegment(seg.id)}
-                />
-              );
-            }
-
-            if (!isTextSegment(seg)) return null;
-
-            const isActive =
-              !selectionMode &&
-              !isCrossJournalSearch &&
-              !isActiveJournalArchived &&
-              seg.id === activeSegmentId;
-            if (isActive) {
-              return (
-                <ActiveSegmentInput
-                  segment={seg}
-                  onChangeText={(text) => handleChangeText(seg.id, text)}
-                  onKeyPress={(e) => {
-                    if (
-                      e.nativeEvent.key === 'Backspace' &&
-                      useFocusStore.getState().getCursorPosition() === 0
-                    ) {
-                      handleBackspace(
-                        seg.id,
-                        useFocusStore.getState().getCursorPosition()
-                      );
-                    }
-                    if (e.nativeEvent.key === 'Enter') {
-                      handleReturn(
-                        seg.id,
-                        useFocusStore.getState().getCursorPosition()
-                      );
-                    }
-                  }}
-                  onFocus={() => focusSegment(seg.id, undefined)}
-                />
-              );
-            }
-
-            return wrapSelectable(
-              <Pressable
-                onPress={() => {
-                  if (selectionMode) {
-                    toggleSelectSegment(seg.id);
-                    return;
-                  }
-                  if (isCrossJournalSearch) {
-                    handleJumpToSearchHit(seg);
-                    return;
-                  }
-                  if (isActiveJournalArchived) return;
-                  focusSegment(seg.id, (seg.text ?? '').length);
-                }}
-                onLongPress={() => enterSelectionMode(seg.id)}
-                delayLongPress={240}
-              >
-                <StaticSegmentText text={seg.text ?? ''} />
-              </Pressable>
-            );
-          }}
-          ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
-          ListFooterComponent={
-            <Pressable
-              onPress={handleEmptyAreaPress}
-              style={styles.footerTapArea}
-              accessibilityRole="button"
-              accessibilityLabel="Tap to write below the last entry"
-            >
-              {lastVisibleIsMedia && !isActiveJournalArchived ? (
-                <Text style={styles.continueWritingText}>Continue writing…</Text>
-              ) : null}
-            </Pressable>
-          }
-        />
-
-        {/* ── Empty state placeholder ────────────────────────────────── */}
-        {(activeJournalSegments.length === 0 ||
-          (activeJournalSegments.length === 1 &&
-            isTextSegment(activeJournalSegments[0]) &&
-            (activeJournalSegments[0].text ?? '').length === 0)) && (
-          <View style={styles.emptyOverlay} pointerEvents="none">
-            <Text style={styles.emptyText}>
-              {isActiveJournalArchived ? 'No entries in this archived journal.' : 'Whatever is real.'}
-            </Text>
+            {/* ── Empty state placeholder (taps fall straight through to footerTapArea) */}
+            {showEmptyPrompt && (
+              <View style={styles.emptyOverlay} pointerEvents="none">
+                <Text style={styles.emptyText}>
+                  {isActiveJournalArchived
+                    ? 'No entries in this archived journal.'
+                    : 'Whatever is real.'}
+                </Text>
+              </View>
+            )}
           </View>
-        )}
-      </View>
+        );
+      })()}
 
       {/* ── Selection Mode bottom bar OR OpenRouter-gated Capture Bar ── */}
       {selectionMode ? (
@@ -1110,6 +1235,18 @@ export function JournalScreen(): ReactNode {
           >
             <Feather name="corner-up-right" size={16} color={colors.surface} />
             <Text style={styles.moveActionText}>Move to…</Text>
+          </Pressable>
+          <Pressable
+            onPress={handleDeleteSelected}
+            style={({ pressed }) => [
+              styles.deleteActionBtn,
+              pressed && { opacity: 0.72 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${selectedIds.size} selected entries`}
+          >
+            <Feather name="trash-2" size={16} color={colors.danger} />
+            <Text style={styles.deleteActionText}>Delete</Text>
           </Pressable>
         </View>
       ) : !isActiveJournalArchived ? (
@@ -1134,6 +1271,7 @@ export function JournalScreen(): ReactNode {
             <Pressable
               onPress={handleUndoMove}
               hitSlop={10}
+              style={({ pressed }) => pressed && styles.pressed}
               accessibilityRole="button"
               accessibilityLabel="Undo move"
             >
@@ -1189,7 +1327,15 @@ export function JournalScreen(): ReactNode {
         presentationStyle="pageSheet"
         onRequestClose={() => setEchoModalOpen(false)}
       >
-        <View style={styles.echoSheet}>
+        <View
+          style={[
+            styles.echoSheet,
+            {
+              paddingTop: Platform.OS === 'android' ? insets.top : 0,
+              paddingBottom: insets.bottom,
+            },
+          ]}
+        >
           <View style={styles.echoHeader}>
             <View style={{ flex: 1 }}>
               <Text style={styles.echoTitle}>✦ Echoes</Text>
@@ -1203,7 +1349,13 @@ export function JournalScreen(): ReactNode {
                   : 'On-Device · Voyage-4-Nano 512d'}
               </Text>
             </View>
-            <Pressable onPress={() => setEchoModalOpen(false)} hitSlop={10}>
+            <Pressable
+              onPress={() => setEchoModalOpen(false)}
+              hitSlop={10}
+              style={({ pressed }) => [styles.echoCloseBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Close echoes"
+            >
               <Feather name="x" size={22} color={colors.textPrimary} />
             </Pressable>
           </View>
@@ -1230,7 +1382,7 @@ export function JournalScreen(): ReactNode {
                     setEchoModalOpen(false);
                     navigation.navigate('Settings' as never);
                   }}
-                  style={styles.echoSettingsBtn}
+                  style={({ pressed }) => [styles.echoSettingsBtn, pressed && styles.pressed]}
                 >
                   <Text style={styles.echoSettingsBtnText}>
                     Check index coverage &amp; Re-embed in Settings
@@ -1239,7 +1391,12 @@ export function JournalScreen(): ReactNode {
               ) : null}
             </View>
           ) : (
-            <ScrollView contentContainerStyle={styles.echoList}>
+            <ScrollView
+              contentContainerStyle={[
+                styles.echoList,
+                { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) },
+              ]}
+            >
               {[
                 { title: 'Scripture', list: echoResult.scripture },
                 { title: 'Voices & Library', list: echoResult.voices },
@@ -1250,12 +1407,30 @@ export function JournalScreen(): ReactNode {
                 .map((group) => (
                   <View key={group.title} style={{ gap: spacing.xs }}>
                     <Text style={styles.echoGroupTitle}>{group.title}</Text>
-                    {group.list.map((card, i) => (
-                      <View key={`${card.bookId}-${i}`} style={styles.echoCard}>
-                        <Text style={styles.echoCardText}>{card.text}</Text>
-                        <Text style={styles.echoCardSource}>{card.source}</Text>
-                      </View>
-                    ))}
+                    {group.list.map((card, i) => {
+                      const canOpen = Boolean(card.bookId && card.kind !== 'past_entry');
+                      return (
+                        <View key={`${card.bookId}-${i}`} style={styles.echoCard}>
+                          <Text style={styles.echoCardText}>{card.text}</Text>
+                          <View style={styles.echoCardFooter}>
+                            <Text style={styles.echoCardSource} numberOfLines={1}>
+                              {card.source}
+                            </Text>
+                            {canOpen ? (
+                              <Pressable
+                                onPress={() => handleOpenEchoCard(card)}
+                                hitSlop={8}
+                                style={({ pressed }) => pressed && styles.pressed}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Read ${card.source} in Word`}
+                              >
+                                <Text style={styles.echoReadLink}>Read in Word →</Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        </View>
+                      );
+                    })}
                   </View>
                 ))}
             </ScrollView>
@@ -1299,16 +1474,28 @@ function formatDateLabel(parentDate: string): string {
 
 // ── Active segment input ───────────────────────────────────────────────────
 
+type JournalStyles = ReturnType<typeof createStyles>;
+
 interface ActiveSegmentInputProps {
   segment: JournalSegment;
+  focusNonce: number;
+  showPlaceholder: boolean;
+  colors: ThemeColors;
+  styles: JournalStyles;
   onChangeText: (text: string) => void;
+  onSelectionChange: (start: number, end: number) => void;
   onKeyPress: (e: { nativeEvent: { key: string } }) => void;
   onFocus: () => void;
 }
 
 function ActiveSegmentInput({
   segment,
+  focusNonce,
+  showPlaceholder,
+  colors,
+  styles,
   onChangeText,
+  onSelectionChange,
   onKeyPress,
   onFocus,
 }: ActiveSegmentInputProps): ReactNode {
@@ -1318,9 +1505,14 @@ function ActiveSegmentInput({
 
   // Focus must be reliable on Android: a freshly mounted (or FlashList-recycled)
   // TextInput silently drops a focus() call that lands before its native view
-  // is ready. Retry on mount (immediate + animation frame + short timeout) and
-  // on layout, stopping as soon as onFocus confirms the input took focus.
+  // is ready, AND dismissing the keyboard leaves `activeSegmentId` unchanged.
+  // Depending on `[segment.id, focusNonce]` retries focus (immediate + animation
+  // frame + short timeout) on every explicit tap, stopping once onFocus confirms.
   useEffect(() => {
+    if (inputRef.current?.isFocused?.()) {
+      hasFocusedRef.current = true;
+      return;
+    }
     hasFocusedRef.current = false;
     const tryFocus = () => {
       if (!hasFocusedRef.current) inputRef.current?.focus();
@@ -1332,7 +1524,7 @@ function ActiveSegmentInput({
       cancelAnimationFrame(raf);
       clearTimeout(timer);
     };
-  }, []);
+  }, [segment.id, focusNonce]);
 
   return (
     <TextInput
@@ -1343,16 +1535,26 @@ function ActiveSegmentInput({
       ]}
       value={segment.text ?? ''}
       onChangeText={onChangeText}
+      onSelectionChange={(e) => {
+        onSelectionChange(
+          e.nativeEvent.selection.start,
+          e.nativeEvent.selection.end
+        );
+      }}
       onKeyPress={onKeyPress as never}
       onFocus={() => {
         hasFocusedRef.current = true;
         onFocus();
       }}
+      onBlur={() => {
+        hasFocusedRef.current = false;
+      }}
       onLayout={() => {
         if (!hasFocusedRef.current) inputRef.current?.focus();
       }}
       multiline
-      placeholder="…"
+      textAlignVertical="top"
+      placeholder={showPlaceholder ? '…' : ''}
       placeholderTextColor={colors.placeholder}
       autoCapitalize="sentences"
       autoCorrect
@@ -1363,9 +1565,15 @@ function ActiveSegmentInput({
 
 // ── Static segment text ─────────────────────────────────────────────────────
 
-function StaticSegmentText({ text }: { text: string }): ReactNode {
+function StaticSegmentText({
+  text,
+  styles,
+}: {
+  text: string;
+  styles: JournalStyles;
+}): ReactNode {
   const readingStyle = useReadingTextStyle();
-  if (text.length === 0) return <View style={{ height: 1 }} />;
+  if (text.length === 0) return <View style={styles.emptyStaticSpacer} />;
   return (
     <Text
       style={[
@@ -1380,7 +1588,13 @@ function StaticSegmentText({ text }: { text: string }): ReactNode {
 
 // ── Date divider ────────────────────────────────────────────────────────────
 
-function DateDivider({ label }: { label: string }): ReactNode {
+function DateDivider({
+  label,
+  styles,
+}: {
+  label: string;
+  styles: JournalStyles;
+}): ReactNode {
   return (
     <View style={styles.dateDivider}>
       <View style={styles.dateDividerLine} />
@@ -1395,9 +1609,11 @@ function DateDivider({ label }: { label: string }): ReactNode {
 function VerseOfDayCard({
   reference,
   text,
+  styles,
 }: {
   reference: string;
   text: string;
+  styles: JournalStyles;
 }): ReactNode {
   return (
     <View style={styles.verseDayCard}>
@@ -1415,422 +1631,478 @@ function VerseOfDayCard({
 
 // ── Styles ──────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  listFlex: {
-    flex: 1,
-  },
-  center: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  listContent: {
-    flexGrow: 1,
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.lg,
-    paddingBottom: 78,
-  },
-  footerTapArea: {
-    flex: 1,
-    minHeight: spacing.xl,
-    paddingVertical: spacing.md,
-    paddingHorizontal: 2,
-    marginTop: spacing.xs,
-  },
-  continueWritingText: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 17,
-    color: colors.placeholder,
-  },
-  headerTitleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    maxWidth: 210,
-  },
-  headerTitleText: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    letterSpacing: 0.4,
-    color: colors.textPrimary,
-    flexShrink: 1,
-  },
-  headerChevron: {
-    marginTop: 2,
-    opacity: 0.85,
-  },
-  headerChevronSubtle: {
-    marginTop: 2,
-    opacity: 0.55,
-  },
-  archivedBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: layout.screenPaddingX,
-    paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  archivedBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  archivedBannerText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  archivedBannerAction: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginRight: spacing.md,
-  },
-  selectionHeaderTitle: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 16,
-    color: colors.textPrimary,
-  },
-  headerActionText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  headerCancelText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  selectableRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
-  checkHit: {
-    paddingTop: 5,
-  },
-  checkCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: colors.accentMuted,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCircleSelected: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accent,
-  },
-  selectableContent: {
-    flex: 1,
-  },
-  selectionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: layout.screenPaddingX,
-    paddingVertical: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  moveActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: colors.accent,
-  },
-  moveActionText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14.5,
-    color: colors.surface,
-  },
-  undoToastWrap: {
-    position: 'absolute',
-    left: layout.screenPaddingX,
-    right: layout.screenPaddingX,
-    bottom: 72,
-    alignItems: 'center',
-  },
-  undoToast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 11,
-    borderRadius: radii.md,
-    backgroundColor: colors.textPrimary,
-    width: '100%',
-    maxWidth: 420,
-  },
-  undoToastText: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 13.5,
-    color: colors.surface,
-  },
-  undoToastAction: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13.5,
-    color: colors.resonance,
-  },
-  downloadPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#f3ede2',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  downloadPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.accent,
-  },
-  searchBarWrap: {
-    paddingHorizontal: layout.screenPaddingX,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-    gap: spacing.xs,
-  },
-  searchInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textPrimary,
-    padding: 0,
-  },
-  filterPillsRow: {
-    flexDirection: 'row',
-    gap: 6,
-    paddingBottom: 2,
-  },
-  scopeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingVertical: 2,
-  },
-  provenanceWrap: {
-    gap: 2,
-  },
-  provenanceText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-    letterSpacing: 0.2,
-  },
-  filterPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  filterPillActive: {
-    backgroundColor: '#f1ece2',
-    borderColor: colors.accent,
-  },
-  filterPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  filterPillTextActive: {
-    color: colors.accent,
-  },
-  activePersonBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: '#f3ede2',
-  },
-  activePersonText: {
-    flex: 1,
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textPrimary,
-  },
-  activeInput: {
-    ...serifText,
-    fontSize: 18,
-    lineHeight: 28,
-    color: colors.textPrimary,
-    padding: 0,
-    minHeight: 28,
-    includeFontPadding: false,
-  },
-  staticText: {
-    ...serifText,
-    fontSize: 18,
-    lineHeight: 28,
-    color: colors.textPrimary,
-  },
-  dateDivider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: spacing.lg,
-    gap: spacing.md,
-  },
-  dateDividerLine: {
-    flex: 1,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-  },
-  dateDividerText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    letterSpacing: 0.4,
-    color: colors.textTertiary,
-  },
-  verseDayCard: {
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: spacing.lg,
-    marginVertical: spacing.md,
-    gap: spacing.xs,
-  },
-  verseDayText: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 16,
-    lineHeight: 24,
-    color: colors.textPrimary,
-  },
-  verseDayRef: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    letterSpacing: 0.3,
-    color: colors.textTertiary,
-    textAlign: 'right',
-  },
-  emptyOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  emptyText: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 20,
-    color: colors.placeholder,
-    textAlign: 'center',
-  },
-  echoSheet: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  echoHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  echoTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  echoEngineSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11.5,
-    color: colors.textTertiary,
-    marginTop: 2,
-  },
-  echoSettingsBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  echoSettingsBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  echoEmpty: {
-    fontFamily: fontFamilies.serifItalic,
-    fontStyle: 'italic',
-    fontSize: 16,
-    color: colors.textSecondary,
-    marginTop: spacing.sm,
-    textAlign: 'center',
-  },
-  echoList: {
-    padding: spacing.lg,
-    gap: spacing.lg,
-  },
-  echoGroupTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-  },
-  echoCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: 6,
-  },
-  echoCardText: {
-    fontFamily: fontFamilies.serif,
-    fontSize: 16,
-    lineHeight: 24,
-    color: colors.textPrimary,
-  },
-  echoCardSource: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.accent,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    listFlex: {
+      flex: 1,
+    },
+    center: {
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    pressed: {
+      opacity: 0.6,
+    },
+    listContent: {
+      flexGrow: 1,
+      paddingTop: spacing.md,
+    },
+    rowHorizontalPad: {
+      paddingHorizontal: layout.screenPaddingX,
+    },
+    staticRowHit: {
+      minHeight: 44,
+      paddingVertical: 6,
+      paddingHorizontal: layout.screenPaddingX,
+      justifyContent: 'center',
+    },
+    staticRowHitSelectable: {
+      paddingHorizontal: 0,
+    },
+    staticRowPressed: {
+      opacity: 0.7,
+    },
+    emptyStaticSpacer: {
+      minHeight: 36,
+    },
+    footerTapArea: {
+      paddingTop: spacing.md,
+      paddingHorizontal: layout.screenPaddingX,
+    },
+    continueWritingText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 17,
+      color: colors.placeholder,
+    },
+    headerTitleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      maxWidth: 210,
+      minHeight: 38,
+    },
+    headerTitleText: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      letterSpacing: 0.4,
+      color: colors.textPrimary,
+      flexShrink: 1,
+    },
+    headerChevron: {
+      marginTop: 2,
+      opacity: 0.85,
+    },
+    headerChevronSubtle: {
+      marginTop: 2,
+      opacity: 0.55,
+    },
+    archivedBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: layout.screenPaddingX,
+      paddingVertical: 10,
+      backgroundColor: colors.surface,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    archivedBannerLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    archivedBannerText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    archivedBannerAction: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    selectionHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      marginRight: spacing.md,
+    },
+    headerTextBtn: {
+      minHeight: 36,
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    selectionHeaderTitle: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    headerActionText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    headerCancelText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+    selectableRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.sm,
+      paddingHorizontal: layout.screenPaddingX,
+    },
+    checkHit: {
+      paddingTop: 10,
+      paddingRight: 4,
+    },
+    checkCircle: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      borderWidth: 1.5,
+      borderColor: colors.accentMuted,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkCircleSelected: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accent,
+    },
+    selectableContent: {
+      flex: 1,
+    },
+    selectionBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: layout.screenPaddingX,
+      paddingVertical: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    moveActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 22,
+      paddingVertical: 11,
+      borderRadius: 999,
+      backgroundColor: colors.accent,
+    },
+    moveActionText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14.5,
+      color: colors.surface,
+    },
+    deleteActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingHorizontal: 18,
+      paddingVertical: 11,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      backgroundColor: colors.dangerSoft,
+    },
+    deleteActionText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14.5,
+      color: colors.danger,
+    },
+    undoToastWrap: {
+      position: 'absolute',
+      left: layout.screenPaddingX,
+      right: layout.screenPaddingX,
+      bottom: 72,
+      alignItems: 'center',
+    },
+    undoToast: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 11,
+      borderRadius: radii.md,
+      backgroundColor: colors.textPrimary,
+      width: '100%',
+      maxWidth: 420,
+    },
+    undoToastText: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 13.5,
+      color: colors.background,
+    },
+    undoToastAction: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13.5,
+      color: colors.resonance,
+    },
+    searchBarWrap: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      gap: spacing.xs,
+    },
+    searchInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radii.sm,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 9,
+    },
+    searchInput: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textPrimary,
+      padding: 0,
+    },
+    filterPillsRow: {
+      flexDirection: 'row',
+      gap: 6,
+      paddingBottom: 2,
+    },
+    scopeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      paddingVertical: 2,
+    },
+    provenanceWrap: {
+      gap: 2,
+    },
+    provenanceHit: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: 4,
+    },
+    provenanceText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+      letterSpacing: 0.2,
+    },
+    filterPill: {
+      minHeight: 32,
+      justifyContent: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    filterPillActive: {
+      backgroundColor: colors.accentSoft,
+      borderColor: colors.accent,
+    },
+    filterPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    filterPillTextActive: {
+      color: colors.accent,
+    },
+    activePersonBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accentSoft,
+    },
+    activePersonText: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textPrimary,
+    },
+    activeInput: {
+      ...serifText,
+      fontSize: 18,
+      lineHeight: 28,
+      color: colors.textPrimary,
+      paddingVertical: 6,
+      paddingHorizontal: 0,
+      minHeight: 44,
+      includeFontPadding: false,
+    },
+    staticText: {
+      ...serifText,
+      fontSize: 18,
+      lineHeight: 28,
+      color: colors.textPrimary,
+    },
+    dateDivider: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: spacing.lg,
+      gap: spacing.md,
+    },
+    dateDividerLine: {
+      flex: 1,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+    },
+    dateDividerText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      letterSpacing: 0.4,
+      color: colors.textTertiary,
+    },
+    verseDayCard: {
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      padding: spacing.lg,
+      marginVertical: spacing.md,
+      gap: spacing.xs,
+    },
+    verseDayText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 16,
+      lineHeight: 24,
+      color: colors.textPrimary,
+    },
+    verseDayRef: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      letterSpacing: 0.3,
+      color: colors.textTertiary,
+      textAlign: 'right',
+    },
+    emptyOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    emptyText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 20,
+      color: colors.placeholder,
+      textAlign: 'center',
+    },
+    echoSheet: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    echoHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+    },
+    echoCloseBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    echoTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    echoEngineSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      color: colors.textTertiary,
+      marginTop: 2,
+    },
+    echoSettingsBtn: {
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    echoSettingsBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    echoEmpty: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 16,
+      color: colors.textSecondary,
+      marginTop: spacing.sm,
+      textAlign: 'center',
+    },
+    echoList: {
+      padding: spacing.lg,
+      gap: spacing.lg,
+    },
+    echoGroupTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    echoCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.md,
+      gap: 6,
+    },
+    echoCardText: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 16,
+      lineHeight: 24,
+      color: colors.textPrimary,
+    },
+    echoCardFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingTop: 2,
+    },
+    echoCardSource: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.accent,
+    },
+    echoReadLink: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12,
+      color: colors.accent,
+    },
+  });

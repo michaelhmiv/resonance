@@ -42,11 +42,11 @@ import {
 } from 'react-native';
 
 import {
-  colors,
   fontFamilies,
   radii,
-  readerPalette,
   spacing,
+  useReaderPalette,
+  useThemeColors,
   withAlpha,
   type ReaderThemePalette,
 } from '@resonance/theme';
@@ -170,6 +170,8 @@ interface ReadingViewProps {
   initialVerse?: number;
   /** Optional: scroll to this passage ID after load (Library deep linking). */
   initialPassageId?: number;
+  /** Optional bottom safe-area inset forwarded to full-screen reader modals. */
+  bottomInset?: number;
 }
 
 interface ActiveSelectionState {
@@ -320,7 +322,7 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
         onPress={() => onSelectBlock(block)}
         onLongPress={() => onSelectBlock(block)}
         delayLongPress={220}
-        style={[
+        style={({ pressed }) => [
           styles.blockInner,
           block.kind === 'blockquote' && [
             styles.blockquoteWrap,
@@ -333,6 +335,7 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
             backgroundColor: withAlpha(theme.accent, 0.08),
             borderRadius: radii.sm,
           },
+          pressed && !isSelectedBlock && styles.blockPressed,
         ]}
       >
         {isScripture && !scriptureFlow && verseLabel ? (
@@ -382,7 +385,10 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
             <Pressable
               onPress={() => onToggleNote(hl.id)}
               hitSlop={8}
-              style={styles.noteAccordionHeader}
+              style={({ pressed }) => [
+                styles.noteAccordionHeader,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
               accessibilityLabel={expanded ? 'Collapse margin note' : 'Expand margin note'}
             >
@@ -402,7 +408,10 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
             {expanded ? (
               <Pressable
                 onPress={() => onEditNote(block, hl)}
-                style={styles.noteAccordionBody}
+                style={({ pressed }) => [
+                  styles.noteAccordionBody,
+                  pressed && styles.pressed,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Edit margin note"
               >
@@ -445,8 +454,11 @@ export function ReadingView({
   onBack,
   initialVerse,
   initialPassageId,
+  bottomInset = 0,
 }: ReadingViewProps): ReactNode {
   const dataLayer = useDataLayer();
+  const themeColors = useThemeColors();
+  const theme: ReaderThemePalette = useReaderPalette();
   const isScripture = mode.kind === 'scripture';
 
   // Document state
@@ -456,9 +468,8 @@ export function ReadingView({
   const [libraryBook, setLibraryBook] = useState<LibraryBook | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Reading preferences (single signature warm cream paper palette)
+  // Reading preferences (follows app Light / Dark theme)
   const [prefs, setPrefs] = useState<ReaderPreferences>(DEFAULT_READER_PREFERENCES);
-  const theme: ReaderThemePalette = readerPalette;
 
   // Annotations, cross-refs, bookmarks
   const [highlights, setHighlights] = useState<Highlight[]>([]);
@@ -468,7 +479,7 @@ export function ReadingView({
 
   // Zero-mode phrase selection & study actions
   const [selection, setSelection] = useState<ActiveSelectionState | null>(null);
-  const [activeColor, setActiveColor] = useState<string>(colors.highlightGold);
+  const [activeColor, setActiveColor] = useState<string>(themeColors.highlightGold);
   const [activeStyle, setActiveStyle] = useState<HighlightStyle>('fill');
   const [copiedFeedback, setCopiedFeedback] = useState(false);
   const [journalSentFeedback, setJournalSentFeedback] = useState(false);
@@ -1105,7 +1116,12 @@ export function ReadingView({
 
   const handleSelectBlock = useCallback(
     (blk: ReadingBlock) => {
-      // If clicking the exact same already-selected block, toggle off selection & focus mode cleanly
+      // In Focus (immersive) mode, tapping anywhere on the text cleanly restores reader controls
+      if (immersive) {
+        setImmersive(false);
+        return;
+      }
+      // If clicking the exact same already-selected block, toggle off selection cleanly
       if (selection && selection.block.id === blk.id) {
         setSelection(null);
         return;
@@ -1140,23 +1156,30 @@ export function ReadingView({
         existingHighlight: existing,
       });
     },
-    [selection, isScripture, highlightsByRef]
+    [immersive, selection, isScripture, highlightsByRef]
   );
 
-  const handlePressHighlight = useCallback((blk: ReadingBlock, hl: Highlight) => {
-    setCopiedFeedback(false);
-    setJournalSentFeedback(false);
-    setActiveColor(hl.color);
-    setActiveStyle(hl.style ?? 'fill');
-    setSelection({
-      block: blk,
-      range: {
-        start: hl.start_offset ?? 0,
-        end: hl.end_offset ?? blk.text.length,
-      },
-      existingHighlight: hl,
-    });
-  }, []);
+  const handlePressHighlight = useCallback(
+    (blk: ReadingBlock, hl: Highlight) => {
+      if (immersive) {
+        setImmersive(false);
+        return;
+      }
+      setCopiedFeedback(false);
+      setJournalSentFeedback(false);
+      setActiveColor(hl.color);
+      setActiveStyle(hl.style ?? 'fill');
+      setSelection({
+        block: blk,
+        range: {
+          start: hl.start_offset ?? 0,
+          end: hl.end_offset ?? blk.text.length,
+        },
+        existingHighlight: hl,
+      });
+    },
+    [immersive]
+  );
 
   const commitHighlight = useCallback(
     async (color: string, style: HighlightStyle) => {
@@ -1561,10 +1584,12 @@ export function ReadingView({
       return (
         <Pressable
           onPress={() => onNavigateChapter?.(mode.bookName, nextScriptureCh)}
-          style={[
+          style={({ pressed }) => [
             styles.nextChapterCard,
             { backgroundColor: theme.surface, borderColor: theme.border },
+            pressed && styles.pressed,
           ]}
+          accessibilityRole="button"
         >
           <Text style={[styles.nextChapterEyebrow, { color: theme.textTertiary }]}>
             Continue Reading
@@ -1608,13 +1633,17 @@ export function ReadingView({
 
           <Pressable
             onPress={() => setDrawerState({ open: true, tab: 'contents' })}
-            style={styles.topTitleWrap}
+            hitSlop={4}
+            style={({ pressed }) => [styles.topTitleWrap, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Open table of contents"
           >
-            <Text style={[styles.topTitle, { color: theme.textPrimary }]} numberOfLines={1}>
-              {headerTitle}
-            </Text>
+            <View style={styles.topTitleRow}>
+              <Text style={[styles.topTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+                {headerTitle}
+              </Text>
+              <Text style={[styles.topTitleCaret, { color: theme.textTertiary }]}>▾</Text>
+            </View>
             {headerSubtitle ? (
               <Text style={[styles.topSubtitle, { color: theme.textTertiary }]} numberOfLines={1}>
                 {headerSubtitle}
@@ -1634,7 +1663,7 @@ export function ReadingView({
                 });
               }}
               hitSlop={6}
-              style={styles.headerIconBtn}
+              style={({ pressed }) => [styles.headerIconBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Find in book"
             >
@@ -1644,7 +1673,7 @@ export function ReadingView({
             <Pressable
               onPress={() => setAppearanceOpen(true)}
               hitSlop={6}
-              style={styles.headerIconBtn}
+              style={({ pressed }) => [styles.headerIconBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Reading typography"
             >
@@ -1688,7 +1717,11 @@ export function ReadingView({
               {findLoading ? (
                 <ActivityIndicator size="small" color={theme.accentMuted} />
               ) : findHits.length > 0 ? (
-                <Pressable onPress={() => setFindResultsExpanded((e) => !e)}>
+                <Pressable
+                  onPress={() => setFindResultsExpanded((e) => !e)}
+                  hitSlop={6}
+                  style={({ pressed }) => pressed && styles.pressed}
+                >
                   <Text style={[styles.findCount, { color: theme.accent }]}>
                     {activeHitIdx + 1}/{findHits.length}
                   </Text>
@@ -1699,7 +1732,13 @@ export function ReadingView({
             <Pressable
               onPress={() => stepSearchHit(-1)}
               disabled={findHits.length === 0}
-              style={[styles.findNavBtn, findHits.length === 0 && styles.disabled]}
+              hitSlop={4}
+              style={({ pressed }) => [
+                styles.findNavBtn,
+                findHits.length === 0 && styles.disabled,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
               accessibilityLabel="Previous match"
             >
               <ChevronUpIcon size={16} color={theme.textSecondary} />
@@ -1707,7 +1746,13 @@ export function ReadingView({
             <Pressable
               onPress={() => stepSearchHit(1)}
               disabled={findHits.length === 0}
-              style={[styles.findNavBtn, findHits.length === 0 && styles.disabled]}
+              hitSlop={4}
+              style={({ pressed }) => [
+                styles.findNavBtn,
+                findHits.length === 0 && styles.disabled,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
               accessibilityLabel="Next match"
             >
               <ChevronDownIcon size={16} color={theme.textSecondary} />
@@ -1718,7 +1763,9 @@ export function ReadingView({
                 setFindQuery('');
                 setFindHits([]);
               }}
-              style={styles.findNavBtn}
+              hitSlop={4}
+              style={({ pressed }) => [styles.findNavBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
               accessibilityLabel="Close search"
             >
               <XIcon size={16} color={theme.textTertiary} />
@@ -1733,13 +1780,16 @@ export function ReadingView({
                   <Pressable
                     key={m}
                     onPress={() => setFindMode(m)}
-                    style={[
+                    style={({ pressed }) => [
                       styles.findModePill,
                       {
                         backgroundColor: active ? theme.accent : theme.background,
                         borderColor: active ? theme.accent : theme.border,
                       },
+                      pressed && !active && styles.pressed,
                     ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                   >
                     <Text
                       style={[
@@ -1755,7 +1805,8 @@ export function ReadingView({
               {findHits.length > 0 ? (
                 <Pressable
                   onPress={() => setFindResultsExpanded((e) => !e)}
-                  style={styles.findListToggle}
+                  style={({ pressed }) => [styles.findListToggle, pressed && styles.pressed]}
+                  accessibilityRole="button"
                 >
                   <Text style={[styles.findListToggleText, { color: theme.accent }]}>
                     {findResultsExpanded ? 'Hide matches ▴' : 'Show all matches ▾'}
@@ -1775,10 +1826,12 @@ export function ReadingView({
                     setFindResultsExpanded(false);
                     jumpToBlockIndex(hit.blockIndex);
                   }}
-                  style={[
+                  style={({ pressed }) => [
                     styles.findDropdownRow,
                     i === activeHitIdx && { backgroundColor: withAlpha(theme.accent, 0.12) },
+                    pressed && styles.pressed,
                   ]}
+                  accessibilityRole="button"
                 >
                   <Text style={[styles.findDropdownCh, { color: theme.accent }]} numberOfLines={1}>
                     {hit.chapterTitle}
@@ -1807,6 +1860,8 @@ export function ReadingView({
           data={blocks}
           keyExtractor={(item) => item.id}
           style={styles.passageList}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={[
             styles.passageListContent,
             {
@@ -1914,14 +1969,14 @@ export function ReadingView({
           {immersive ? (
             <Pressable
               onPress={() => setImmersive(false)}
-              style={styles.immersiveFooter}
+              style={({ pressed }) => [styles.immersiveFooter, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Restore reader toolbar"
             >
               <Text style={[styles.progressText, { color: theme.textTertiary }]}>
                 {isScripture
-                  ? `${mode.bookName} ${mode.chapter} · Tap to show controls`
-                  : `${progressPct}% · ~${remainingMinutes} min left · Tap for controls`}
+                  ? `${mode.bookName} ${mode.chapter} · Tap anywhere for controls`
+                  : `${progressPct}% · ~${remainingMinutes} min left · Tap anywhere for controls`}
               </Text>
             </Pressable>
           ) : (
@@ -1931,9 +1986,10 @@ export function ReadingView({
                 <Pressable
                   onPress={() => setDrawerState({ open: true, tab: 'contents' })}
                   hitSlop={6}
-                  style={[
+                  style={({ pressed }) => [
                     styles.navIconBtn,
                     { borderColor: theme.border, backgroundColor: theme.surface },
+                    pressed && styles.pressed,
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="Contents, highlights, and bookmarks"
@@ -1949,18 +2005,22 @@ export function ReadingView({
                         onNavigateChapter?.(mode.bookName, prevScriptureCh)
                       }
                       disabled={prevScriptureCh === 0}
-                      style={[
+                      style={({ pressed }) => [
                         styles.navStepBtn,
                         { borderColor: theme.border, backgroundColor: theme.surface },
                         prevScriptureCh === 0 && styles.disabled,
+                        pressed && styles.pressed,
                       ]}
+                      accessibilityRole="button"
                       accessibilityLabel="Previous chapter"
                     >
                       <Text style={[styles.navArrow, { color: theme.accent }]}>‹</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => setDrawerState({ open: true, tab: 'contents' })}
-                      style={styles.posBtn}
+                      style={({ pressed }) => [styles.posBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open chapter list"
                     >
                       <Text style={[styles.posText, { color: theme.textSecondary }]}>
                         {mode.chapter} / {mode.totalChapters}
@@ -1972,11 +2032,13 @@ export function ReadingView({
                         onNavigateChapter?.(mode.bookName, nextScriptureCh)
                       }
                       disabled={nextScriptureCh === 0}
-                      style={[
+                      style={({ pressed }) => [
                         styles.navStepBtn,
                         { borderColor: theme.border, backgroundColor: theme.surface },
                         nextScriptureCh === 0 && styles.disabled,
+                        pressed && styles.pressed,
                       ]}
+                      accessibilityRole="button"
                       accessibilityLabel="Next chapter"
                     >
                       <Text style={[styles.navArrow, { color: theme.accent }]}>›</Text>
@@ -1987,18 +2049,22 @@ export function ReadingView({
                     <Pressable
                       onPress={() => canPrevLibCh && jumpToLibraryChapter(currentChapterIdx - 1)}
                       disabled={!canPrevLibCh}
-                      style={[
+                      style={({ pressed }) => [
                         styles.navStepBtn,
                         { borderColor: theme.border, backgroundColor: theme.surface },
                         !canPrevLibCh && styles.disabled,
+                        pressed && styles.pressed,
                       ]}
+                      accessibilityRole="button"
                       accessibilityLabel="Previous chapter"
                     >
                       <Text style={[styles.navArrow, { color: theme.accent }]}>‹</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => setDrawerState({ open: true, tab: 'contents' })}
-                      style={styles.posBtn}
+                      style={({ pressed }) => [styles.posBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open table of contents"
                     >
                       <Text style={[styles.posText, { color: theme.textSecondary }]}>
                         {chapters.length > 0
@@ -2009,11 +2075,13 @@ export function ReadingView({
                     <Pressable
                       onPress={() => canNextLibCh && jumpToLibraryChapter(currentChapterIdx + 1)}
                       disabled={!canNextLibCh}
-                      style={[
+                      style={({ pressed }) => [
                         styles.navStepBtn,
                         { borderColor: theme.border, backgroundColor: theme.surface },
                         !canNextLibCh && styles.disabled,
+                        pressed && styles.pressed,
                       ]}
+                      accessibilityRole="button"
                       accessibilityLabel="Next chapter"
                     >
                       <Text style={[styles.navArrow, { color: theme.accent }]}>›</Text>
@@ -2035,9 +2103,10 @@ export function ReadingView({
                 <Pressable
                   onPress={() => void handleOpenEchoes()}
                   hitSlop={6}
-                  style={[
+                  style={({ pressed }) => [
                     styles.navIconBtn,
                     { borderColor: theme.border, backgroundColor: theme.surface },
+                    pressed && styles.pressed,
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="Find resonant echoes for current passage"
@@ -2048,9 +2117,10 @@ export function ReadingView({
                 <Pressable
                   onPress={() => setImmersive(true)}
                   hitSlop={6}
-                  style={[
+                  style={({ pressed }) => [
                     styles.focusPill,
                     { borderColor: theme.border, backgroundColor: theme.surface },
+                    pressed && styles.pressed,
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="Focus reading mode"
@@ -2088,6 +2158,7 @@ export function ReadingView({
         onJumpToBookmark={handleJumpToBookmark}
         onRemoveBookmark={(ref) => void handleRemoveBookmark(ref)}
         onClose={() => setDrawerState((prev) => ({ ...prev, open: false }))}
+        bottomInset={bottomInset}
       />
 
       {/* ── Reading Typography Sheet (`Aa`) ────────────────────────────── */}
@@ -2098,6 +2169,7 @@ export function ReadingView({
         isScripture={isScripture}
         onChange={updatePrefs}
         onClose={() => setAppearanceOpen(false)}
+        bottomInset={bottomInset}
       />
 
       {/* ── Margin Note Composer Modal ─────────────────────────────────── */}
@@ -2115,6 +2187,7 @@ export function ReadingView({
         onSave={(txt, meta) => void handleNoteSave(txt, meta)}
         onDelete={() => void handleNoteDelete()}
         onClose={() => setNoteModal(null)}
+        bottomInset={bottomInset}
       />
 
       {/* ── Bidirectional Passage Echoes Sheet (`✦`) ───────────────────── */}
@@ -2130,6 +2203,7 @@ export function ReadingView({
           void dataLayer.appendQuoteToJournal(quote, src);
         }}
         onClose={() => setEchoesState((prev) => ({ ...prev, visible: false }))}
+        bottomInset={bottomInset}
       />
     </View>
   );
@@ -2143,6 +2217,9 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.6,
+  },
+  blockPressed: {
+    opacity: 0.78,
   },
   disabled: {
     opacity: 0.35,
@@ -2172,11 +2249,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xs,
+    minHeight: TOUCH_MIN,
+  },
+  topTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    maxWidth: '100%',
   },
   topTitle: {
     fontFamily: fontFamilies.serifSemibold,
     fontSize: 17.5,
     textAlign: 'center',
+    flexShrink: 1,
+  },
+  topTitleCaret: {
+    fontSize: 11,
+    marginTop: 1,
   },
   topSubtitle: {
     fontFamily: fontFamilies.sans,
@@ -2189,8 +2279,8 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   headerIconBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,
@@ -2220,15 +2310,15 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: fontFamilies.sans,
     fontSize: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   findCount: {
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 11.5,
   },
   findNavBtn: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,
@@ -2239,22 +2329,27 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   findModePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
   },
   findModeText: {
     fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
   },
   findListToggle: {
     marginLeft: 'auto',
+    minHeight: 32,
+    justifyContent: 'center',
     paddingVertical: 4,
+    paddingHorizontal: 4,
   },
   findListToggleText: {
     fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
   },
   findDropdown: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -2262,8 +2357,8 @@ const styles = StyleSheet.create({
     maxHeight: 210,
   },
   findDropdownRow: {
-    paddingVertical: 6,
-    paddingHorizontal: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
     borderRadius: radii.sm,
     gap: 2,
   },
@@ -2383,6 +2478,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+    minHeight: 28,
   },
   noteAccordionToggle: {
     fontFamily: fontFamilies.sansSemibold,
@@ -2450,12 +2546,14 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   immersiveFooter: {
-    paddingVertical: 8,
+    minHeight: 36,
+    paddingVertical: 9,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   progressText: {
     fontFamily: fontFamilies.sans,
-    fontSize: 11,
+    fontSize: 11.5,
   },
   bottomNav: {
     flexDirection: 'row',
@@ -2475,16 +2573,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   navIconBtn: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
   navStepBtn: {
-    width: 34,
-    height: 38,
+    width: 38,
+    height: 40,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -2497,7 +2595,7 @@ const styles = StyleSheet.create({
   },
   posBtn: {
     paddingHorizontal: 6,
-    height: 38,
+    minHeight: 40,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2506,8 +2604,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   focusPill: {
-    height: 38,
-    paddingHorizontal: 10,
+    minHeight: 40,
+    paddingHorizontal: 12,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',

@@ -8,10 +8,12 @@
  *  - Pre-restore safety snapshot rollback ("Undo last restore", Q12)
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -21,7 +23,13 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import type { BackupManifest, DriveRemoteManifest, RestoreSummary } from '@resonance/core';
 import {
   ActionRow,
@@ -54,6 +62,9 @@ function formatRelativeTime(ts: number | null): string {
 }
 
 export function BackupSettingsSection(): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const {
     loaded,
     status,
@@ -503,383 +514,467 @@ export function BackupSettingsSection(): ReactNode {
       <Modal
         visible={encryptModalOpen}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => {
           if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
         }}
       >
-        <View style={styles.backdrop}>
-          <View style={styles.card}>
-            <Text style={styles.modalTitle}>
-              {generatedRecoveryKey
-                ? 'Save Your Recovery Key'
-                : 'Encrypt Backups with Passphrase'}
-            </Text>
-            {generatedRecoveryKey ? (
-              <>
-                <Text style={styles.modalBody}>
-                  Resonance cannot reset your passphrase or Recovery Key. Save this
-                  key somewhere safe — either your passphrase or this key can unlock
-                  encrypted backups.
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <Pressable
+            style={styles.backdrop}
+            onPress={() => {
+              if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
+            }}
+          >
+            <Pressable style={styles.card} onPress={() => {}}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={styles.modalTitle}>
+                  {generatedRecoveryKey
+                    ? 'Save Your Recovery Key'
+                    : 'Encrypt Backups with Passphrase'}
                 </Text>
-                <View style={styles.recoveryBox}>
-                  <Text style={styles.recoveryKeyText} selectable>
-                    {generatedRecoveryKey}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() =>
-                    void Share.share({
-                      message: `Resonance Backup Recovery Key:\n${generatedRecoveryKey}`,
-                    })
-                  }
-                  style={styles.secondaryBtn}
-                >
-                  <Feather name="share-2" size={15} color={colors.accent} />
-                  <Text style={styles.secondaryBtnText}>Share / Save Recovery Key</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setAckChecked((v) => !v)}
-                  style={styles.checkRow}
-                >
-                  <Feather
-                    name={ackChecked ? 'check-square' : 'square'}
-                    size={18}
-                    color={colors.accent}
-                  />
-                  <Text style={styles.checkLabel}>
-                    I saved my Recovery Key and understand Resonance cannot reset it.
-                  </Text>
-                </Pressable>
-                <Pressable
-                  disabled={!ackChecked}
-                  onPress={() => {
-                    setEncryptModalOpen(false);
-                    setGeneratedRecoveryKey(null);
-                    setNotice('Passphrase encryption enabled.');
-                  }}
-                  style={[styles.primaryBtn, !ackChecked && styles.disabledBtn]}
-                >
-                  <Text style={styles.primaryBtnText}>Done</Text>
-                </Pressable>
-              </>
-            ) : (
-              <>
-                <Text style={styles.modalBody}>
-                  Your journal, highlights, and files are encrypted on-device before
-                  leaving this phone. Neither Google nor Resonance can read them.
-                </Text>
-                <TextInput
-                  value={passInput}
-                  onChangeText={setPassInput}
-                  placeholder="Enter passphrase (min 6 characters)"
-                  placeholderTextColor={colors.textTertiary}
-                  secureTextEntry
-                  style={styles.input}
-                />
-                <TextInput
-                  value={passConfirm}
-                  onChangeText={setPassConfirm}
-                  placeholder="Confirm passphrase"
-                  placeholderTextColor={colors.textTertiary}
-                  secureTextEntry
-                  style={styles.input}
-                />
-                {encryptError ? (
-                  <Text style={styles.errorText}>{encryptError}</Text>
-                ) : null}
-                <View style={styles.modalActions}>
-                  <Pressable
-                    onPress={() => setEncryptModalOpen(false)}
-                    style={styles.cancelBtn}
-                  >
-                    <Text style={styles.cancelText}>Cancel</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={handleSavePassphrase}
-                    disabled={busy}
-                    style={styles.primaryBtn}
-                  >
-                    <Text style={styles.primaryBtnText}>Continue</Text>
-                  </Pressable>
-                </View>
-              </>
-            )}
-          </View>
-        </View>
+                {generatedRecoveryKey ? (
+                  <>
+                    <Text style={styles.modalBody}>
+                      Resonance cannot reset your passphrase or Recovery Key. Save this
+                      key somewhere safe — either your passphrase or this key can unlock
+                      encrypted backups.
+                    </Text>
+                    <View style={styles.recoveryBox}>
+                      <Text style={styles.recoveryKeyText} selectable>
+                        {generatedRecoveryKey}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        void Share.share({
+                          message: `Resonance Backup Recovery Key:\n${generatedRecoveryKey}`,
+                        })
+                      }
+                      style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                    >
+                      <Feather name="share-2" size={15} color={colors.accent} />
+                      <Text style={styles.secondaryBtnText}>Share / Save Recovery Key</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setAckChecked((v) => !v)}
+                      style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: ackChecked }}
+                    >
+                      <Feather
+                        name={ackChecked ? 'check-square' : 'square'}
+                        size={18}
+                        color={colors.accent}
+                      />
+                      <Text style={styles.checkLabel}>
+                        I saved my Recovery Key and understand Resonance cannot reset it.
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={!ackChecked}
+                      onPress={() => {
+                        setEncryptModalOpen(false);
+                        setGeneratedRecoveryKey(null);
+                        setNotice('Passphrase encryption enabled.');
+                      }}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        !ackChecked && styles.disabledBtn,
+                        pressed && ackChecked && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.primaryBtnText}>Done</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.modalBody}>
+                      Your journal, highlights, and files are encrypted on-device before
+                      leaving this phone. Neither Google nor Resonance can read them.
+                    </Text>
+                    <TextInput
+                      value={passInput}
+                      onChangeText={setPassInput}
+                      placeholder="Enter passphrase (min 6 characters)"
+                      placeholderTextColor={colors.placeholder}
+                      secureTextEntry
+                      style={styles.input}
+                    />
+                    <TextInput
+                      value={passConfirm}
+                      onChangeText={setPassConfirm}
+                      placeholder="Confirm passphrase"
+                      placeholderTextColor={colors.placeholder}
+                      secureTextEntry
+                      style={styles.input}
+                    />
+                    {encryptError ? (
+                      <Text style={styles.errorText}>{encryptError}</Text>
+                    ) : null}
+                    <View style={styles.modalActions}>
+                      <Pressable
+                        onPress={() => setEncryptModalOpen(false)}
+                        style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.cancelText}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleSavePassphrase}
+                        disabled={busy}
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          busy && styles.disabledBtn,
+                          pressed && !busy && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.primaryBtnText}>Continue</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                )}
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Manual Export Options Modal (Q10) ── */}
       <Modal
         visible={exportModalOpen}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => setExportModalOpen(false)}
       >
-        <View style={styles.backdrop}>
-          <View style={styles.card}>
-            <Text style={styles.modalTitle}>Export Full Backup (.resbackup)</Text>
-            <Text style={styles.modalBody}>
-              Creates a single portable backup file you can save anywhere via the
-              share sheet.
-            </Text>
-            <Pressable
-              onPress={() => setExportEncrypt((v) => !v)}
-              style={styles.checkRow}
-            >
-              <Feather
-                name={exportEncrypt ? 'check-square' : 'square'}
-                size={18}
-                color={colors.accent}
-              />
-              <Text style={styles.checkLabel}>
-                {hasConfiguredPassphrase
-                  ? 'Encrypt using my configured backup passphrase'
-                  : 'Encrypt this backup file with a passphrase'}
-              </Text>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <Pressable
+            style={styles.backdrop}
+            onPress={() => setExportModalOpen(false)}
+          >
+            <Pressable style={styles.card} onPress={() => {}}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={styles.modalTitle}>Export Full Backup (.resbackup)</Text>
+                <Text style={styles.modalBody}>
+                  Creates a single portable backup file you can save anywhere via the
+                  share sheet.
+                </Text>
+                <Pressable
+                  onPress={() => setExportEncrypt((v) => !v)}
+                  style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: exportEncrypt }}
+                >
+                  <Feather
+                    name={exportEncrypt ? 'check-square' : 'square'}
+                    size={18}
+                    color={colors.accent}
+                  />
+                  <Text style={styles.checkLabel}>
+                    {hasConfiguredPassphrase
+                      ? 'Encrypt using my configured backup passphrase'
+                      : 'Encrypt this backup file with a passphrase'}
+                  </Text>
+                </Pressable>
+                {exportEncrypt && !hasConfiguredPassphrase ? (
+                  <TextInput
+                    value={exportCustomPass}
+                    onChangeText={setExportCustomPass}
+                    placeholder="Export passphrase (min 6 characters)"
+                    placeholderTextColor={colors.placeholder}
+                    secureTextEntry
+                    style={styles.input}
+                  />
+                ) : null}
+                <View style={styles.modalActions}>
+                  <Pressable
+                    onPress={() => setExportModalOpen(false)}
+                    style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.cancelText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleConfirmExport}
+                    disabled={busy}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      busy && styles.disabledBtn,
+                      pressed && !busy && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.primaryBtnText}>Export & Share</Text>
+                  </Pressable>
+                </View>
+              </ScrollView>
             </Pressable>
-            {exportEncrypt && !hasConfiguredPassphrase ? (
-              <TextInput
-                value={exportCustomPass}
-                onChangeText={setExportCustomPass}
-                placeholder="Export passphrase (min 6 characters)"
-                placeholderTextColor={colors.textTertiary}
-                secureTextEntry
-                style={styles.input}
-              />
-            ) : null}
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setExportModalOpen(false)}
-                style={styles.cancelBtn}
-              >
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleConfirmExport}
-                disabled={busy}
-                style={styles.primaryBtn}
-              >
-                <Text style={styles.primaryBtnText}>Export & Share</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
+          </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Pre-Restore Preview Modal (Q11, Q12) ── */}
       <Modal
         visible={restorePreview !== null}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => setRestorePreview(null)}
       >
-        <View style={styles.backdrop}>
-          <View style={styles.card}>
-            <ScrollView>
-              <Text style={styles.modalTitle}>Restore Backup</Text>
-              {restorePreview ? (
-                <>
-                  <Text style={styles.modalBody}>
-                    {restorePreview.manifest.counts.journalSegments} journal segments ·{' '}
-                    {restorePreview.manifest.counts.highlights} highlights ·{' '}
-                    {restorePreview.manifest.counts.personalBooks} personal book(s)
-                    {restorePreview.manifest.counts.blobs > 0
-                      ? ` · ${formatBytes(restorePreview.manifest.counts.totalBlobBytes)} files`
-                      : ''}
-                  </Text>
-                  <Text style={styles.modalSubNote}>
-                    Your current device state will be snapshotted first. Entries merge
-                    by ID without overwriting existing writing.
-                  </Text>
-                  {restorePreview.manifest.encryption === 'passphrase-v1' ? (
-                    <TextInput
-                      value={restoreSecret}
-                      onChangeText={setRestoreSecret}
-                      placeholder="Passphrase or Recovery Key (RESB-…)"
-                      placeholderTextColor={colors.textTertiary}
-                      secureTextEntry
-                      style={styles.input}
-                    />
-                  ) : null}
-                  <Pressable
-                    onPress={() => setRestoreApplySettings((v) => !v)}
-                    style={styles.checkRow}
-                  >
-                    <Feather
-                      name={restoreApplySettings ? 'check-square' : 'square'}
-                      size={18}
-                      color={colors.accent}
-                    />
-                    <Text style={styles.checkLabel}>
-                      Also restore app preferences (font size, translation, theme)
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <Pressable
+            style={styles.backdrop}
+            onPress={() => setRestorePreview(null)}
+          >
+            <Pressable style={styles.card} onPress={() => {}}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={styles.modalTitle}>Restore Backup</Text>
+                {restorePreview ? (
+                  <>
+                    <Text style={styles.modalBody}>
+                      {restorePreview.manifest.counts.journalSegments} journal segments ·{' '}
+                      {restorePreview.manifest.counts.highlights} highlights ·{' '}
+                      {restorePreview.manifest.counts.personalBooks} personal book(s)
+                      {restorePreview.manifest.counts.blobs > 0
+                        ? ` · ${formatBytes(restorePreview.manifest.counts.totalBlobBytes)} files`
+                        : ''}
                     </Text>
-                  </Pressable>
-                  {restoreError ? (
-                    <Text style={styles.errorText}>{restoreError}</Text>
-                  ) : null}
-                  <View style={styles.modalActions}>
+                    <Text style={styles.modalSubNote}>
+                      Your current device state will be snapshotted first. Entries merge
+                      by ID without overwriting existing writing.
+                    </Text>
+                    {restorePreview.manifest.encryption === 'passphrase-v1' ? (
+                      <TextInput
+                        value={restoreSecret}
+                        onChangeText={setRestoreSecret}
+                        placeholder="Passphrase or Recovery Key (RESB-…)"
+                        placeholderTextColor={colors.placeholder}
+                        secureTextEntry
+                        style={styles.input}
+                      />
+                    ) : null}
                     <Pressable
-                      onPress={() => setRestorePreview(null)}
-                      style={styles.cancelBtn}
+                      onPress={() => setRestoreApplySettings((v) => !v)}
+                      style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: restoreApplySettings }}
                     >
-                      <Text style={styles.cancelText}>Cancel</Text>
+                      <Feather
+                        name={restoreApplySettings ? 'check-square' : 'square'}
+                        size={18}
+                        color={colors.accent}
+                      />
+                      <Text style={styles.checkLabel}>
+                        Also restore app preferences (font size, translation, theme)
+                      </Text>
                     </Pressable>
-                    <Pressable
-                      onPress={handleConfirmRestore}
-                      disabled={busy}
-                      style={styles.primaryBtn}
-                    >
-                      <Text style={styles.primaryBtnText}>Restore & Merge</Text>
-                    </Pressable>
-                  </View>
-                </>
-              ) : null}
-            </ScrollView>
-          </View>
-        </View>
+                    {restoreError ? (
+                      <Text style={styles.errorText}>{restoreError}</Text>
+                    ) : null}
+                    <View style={styles.modalActions}>
+                      <Pressable
+                        onPress={() => setRestorePreview(null)}
+                        style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.cancelText}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleConfirmRestore}
+                        disabled={busy}
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          busy && styles.disabledBtn,
+                          pressed && !busy && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.primaryBtnText}>Restore & Merge</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                ) : null}
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
     </Section>
   );
 }
 
-const styles = StyleSheet.create({
-  workingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  workingText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  card: {
-    backgroundColor: colors.background,
-    borderRadius: radii.md,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    maxHeight: '85%',
-  },
-  modalTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 20,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
-  },
-  modalBody: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.textSecondary,
-    marginBottom: spacing.md,
-  },
-  modalSubNote: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.textTertiary,
-    marginBottom: spacing.md,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
-    backgroundColor: colors.surface,
-  },
-  recoveryBox: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  recoveryKeyText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    letterSpacing: 1,
-    color: colors.textPrimary,
-    textAlign: 'center',
-  },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    marginBottom: spacing.md,
-  },
-  secondaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  checkRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  checkLabel: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textPrimary,
-  },
-  errorText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: '#a85c5c',
-    marginBottom: spacing.sm,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  cancelBtn: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  cancelText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  primaryBtn: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-    alignItems: 'center',
-  },
-  disabledBtn: {
-    opacity: 0.45,
-  },
-  primaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: '#ffffff',
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    pressed: {
+      opacity: 0.65,
+    },
+    workingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+    },
+    workingText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlayBackdrop,
+      justifyContent: 'center',
+      padding: spacing.lg,
+    },
+    card: {
+      backgroundColor: colors.background,
+      borderRadius: radii.md,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      maxHeight: '85%',
+    },
+    modalTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 20,
+      color: colors.textPrimary,
+      marginBottom: spacing.xs,
+    },
+    modalBody: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      lineHeight: 20,
+      color: colors.textSecondary,
+      marginBottom: spacing.md,
+    },
+    modalSubNote: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.textTertiary,
+      marginBottom: spacing.md,
+    },
+    input: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radii.sm,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 10,
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textPrimary,
+      marginBottom: spacing.sm,
+      backgroundColor: colors.surface,
+    },
+    recoveryBox: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radii.sm,
+      padding: spacing.md,
+      marginBottom: spacing.sm,
+    },
+    recoveryKeyText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      letterSpacing: 1,
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    secondaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      minHeight: 42,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.accent,
+      marginBottom: spacing.md,
+    },
+    secondaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    checkRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.sm,
+      minHeight: 36,
+      paddingVertical: 4,
+      marginBottom: spacing.md,
+    },
+    checkLabel: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textPrimary,
+    },
+    errorText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.danger,
+      marginBottom: spacing.sm,
+    },
+    modalActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      gap: spacing.sm,
+      marginTop: spacing.xs,
+    },
+    cancelBtn: {
+      minHeight: 40,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      justifyContent: 'center',
+    },
+    cancelText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+    primaryBtn: {
+      minHeight: 40,
+      backgroundColor: colors.accent,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    disabledBtn: {
+      opacity: 0.45,
+    },
+    primaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.surface,
+    },
+  });
+}

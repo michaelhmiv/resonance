@@ -3,8 +3,14 @@
  * used on the Study Bookshelf.
  */
 
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  fontFamilies,
+  useTheme,
+  webFontWeight,
+  type ThemeColors,
+} from '@resonance/theme';
 
 interface SpineKeyModalProps {
   visible: boolean;
@@ -12,6 +18,9 @@ interface SpineKeyModalProps {
 }
 
 export function SpineKeyModal({ visible, onClose }: SpineKeyModalProps): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+
   return (
     <Modal
       visible={visible}
@@ -23,37 +32,50 @@ export function SpineKeyModal({ visible, onClose }: SpineKeyModalProps): ReactNo
         <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
           <View style={styles.header}>
             <Text style={styles.title}>Reading the Bookshelf</Text>
-            <Pressable onPress={onClose} hitSlop={10}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+            >
               <Text style={styles.closeText}>Done</Text>
             </Pressable>
           </View>
 
           <View style={styles.list}>
             <KeyRow
-              clothBg="#f4efe5"
-              clothBorder="#d6cbb8"
+              styles={styles}
+              clothBg={isDark ? '#2f2a24' : '#f4efe5'}
+              clothBorder={isDark ? '#4a4238' : '#d6cbb8'}
+              lightLines={isDark}
               title="Warm Linen — Unread"
               desc="Quietly resting on the shelf. Tap any unread book to bridge passages from your recent journal & highlights."
             />
             <KeyRow
-              clothBg="#f4e2bc"
-              clothBorder="#c49a4c"
-              starColor="#8c6419"
+              styles={styles}
+              clothBg={isDark ? '#4b3c22' : '#f4e2bc'}
+              clothBorder={isDark ? '#9c7b3e' : '#c49a4c'}
+              starColor={isDark ? '#f5d484' : '#8c6419'}
+              lightLines={isDark}
               showStar
               title="Antique Gold + ✦ — Calling"
               desc="Unread in this timeframe, yet passages inside have been echoing near what you’ve written or noted."
             />
             <KeyRow
-              clothBg="#a4b69c"
-              clothBorder="#718769"
+              styles={styles}
+              clothBg={isDark ? '#324230' : '#a4b69c'}
+              clothBorder={isDark ? '#5a7356' : '#718769'}
+              lightLines={isDark}
               showRibbon
               showNote
               title="Sage Cloth · Ribbon · Ink Dot"
               desc="Read or visited (sage cloth), highlighted (centered silk ribbon peeking at top), and noted (violet dot at the foot)."
             />
             <KeyRow
-              clothBg="#7d6449"
-              clothBorder="#523f2b"
+              styles={styles}
+              clothBg={isDark ? '#6d553d' : '#7d6449'}
+              clothBorder={isDark ? '#9a7c5e' : '#523f2b'}
               starColor="#f8e1a6"
               showStar
               showRibbon
@@ -70,6 +92,7 @@ export function SpineKeyModal({ visible, onClose }: SpineKeyModalProps): ReactNo
 }
 
 function KeyRow({
+  styles,
   clothBg,
   clothBorder,
   starColor,
@@ -80,6 +103,7 @@ function KeyRow({
   title,
   desc,
 }: {
+  styles: ReturnType<typeof createStyles>;
   clothBg: string;
   clothBorder: string;
   starColor?: string;
@@ -90,7 +114,7 @@ function KeyRow({
   title: string;
   desc: string;
 }): ReactNode {
-  const lineColor = lightLines ? 'rgba(250, 244, 232, 0.28)' : 'rgba(58, 44, 28, 0.16)';
+  const lineColor = lightLines ? 'rgba(250, 244, 232, 0.24)' : 'rgba(58, 44, 28, 0.16)';
   return (
     <View style={styles.row}>
       <View style={styles.miniWrap}>
@@ -113,116 +137,125 @@ function KeyRow({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(58, 53, 48, 0.34)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  sheet: {
-    width: '100%',
-    maxWidth: 380,
-    backgroundColor: '#faf8f4',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#dfd8cc',
-    padding: 18,
-    gap: 14,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e8e2d8',
-  },
-  title: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif',
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  closeText: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#8b7355',
-  },
-  list: {
-    gap: 14,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  miniWrap: {
-    width: 28,
-    paddingTop: 5,
-    alignItems: 'center',
-    position: 'relative',
-  },
-  miniRibbon: {
-    position: 'absolute',
-    top: 0,
-    width: 6,
-    height: 8,
-    backgroundColor: '#c48342',
-    borderTopLeftRadius: 1.5,
-    borderTopRightRadius: 1.5,
-  },
-  miniSpine: {
-    width: 24,
-    height: 44,
-    borderRadius: 3,
-    borderWidth: 1,
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  miniHead: {
-    width: '100%',
-    height: 12,
-    borderBottomWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniBody: {
-    flex: 1,
-  },
-  miniFoot: {
-    width: '100%',
-    height: 11,
-    borderTopWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniStar: {
-    fontSize: 8,
-    lineHeight: 9,
-  },
-  miniNoteDot: {
-    width: 4.5,
-    height: 4.5,
-    borderRadius: 2.5,
-    backgroundColor: '#6f629e',
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#3a3530',
-  },
-  rowDesc: {
-    fontFamily: 'Inter, sans-serif',
-    fontSize: 11.5,
-    lineHeight: 16.5,
-    color: '#7a7368',
-  },
-});
+const createStyles = (colors: ThemeColors, isDark: boolean) =>
+  StyleSheet.create({
+    pressed: {
+      opacity: 0.6,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.overlayBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+    },
+    sheet: {
+      width: '100%',
+      maxWidth: 380,
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 18,
+      gap: 14,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    title: {
+      fontFamily: fontFamilies.serifSemibold,
+      ...webFontWeight('600'),
+      fontSize: 20,
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      minHeight: 36,
+      justifyContent: 'center',
+      paddingHorizontal: 6,
+    },
+    closeText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 13.5,
+      color: colors.accent,
+    },
+    list: {
+      gap: 14,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+    },
+    miniWrap: {
+      width: 28,
+      paddingTop: 5,
+      alignItems: 'center',
+      position: 'relative',
+    },
+    miniRibbon: {
+      position: 'absolute',
+      top: 0,
+      width: 6,
+      height: 8,
+      backgroundColor: '#c48342',
+      borderTopLeftRadius: 1.5,
+      borderTopRightRadius: 1.5,
+    },
+    miniSpine: {
+      width: 24,
+      height: 44,
+      borderRadius: 3,
+      borderWidth: 1,
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    miniHead: {
+      width: '100%',
+      height: 12,
+      borderBottomWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    miniBody: {
+      flex: 1,
+    },
+    miniFoot: {
+      width: '100%',
+      height: 11,
+      borderTopWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    miniStar: {
+      fontSize: 8,
+      lineHeight: 9,
+    },
+    miniNoteDot: {
+      width: 4.5,
+      height: 4.5,
+      borderRadius: 2.5,
+      backgroundColor: isDark ? '#a598d4' : '#6f629e',
+    },
+    rowText: {
+      flex: 1,
+      gap: 2,
+    },
+    rowTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 12.5,
+      color: colors.textPrimary,
+    },
+    rowDesc: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      lineHeight: 16.5,
+      color: colors.textSecondary,
+    },
+  });

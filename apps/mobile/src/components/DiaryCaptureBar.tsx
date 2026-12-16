@@ -9,11 +9,10 @@
  * idle Journal sessions never poll native Android audio.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -28,11 +27,18 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import { formatCredits } from '@resonance/core';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
 import { CreditPacksModal } from './CreditPacksModal';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface Props {
   activeEntryText?: string | null;
@@ -56,6 +62,8 @@ function VoiceRecorderStrip({
   onFinished: (uri: string, durationMs: number) => Promise<void>;
   onCancel: () => void;
 }): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 250);
   const [saving, setSaving] = useState(false);
@@ -157,9 +165,9 @@ function VoiceRecorderStrip({
             accessibilityLabel="Save voice note"
           >
             {saving ? (
-              <ActivityIndicator size="small" color="#ffffff" />
+              <ActivityIndicator size="small" color={colors.surface} />
             ) : (
-              <Feather name="check" size={16} color="#ffffff" />
+              <Feather name="check" size={16} color={colors.surface} />
             )}
           </Pressable>
         </View>
@@ -175,6 +183,9 @@ export function DiaryCaptureBar({
   onTriggerEchoes,
   onMediaAdded,
 }: Props): ReactNode {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+
   const fundingSource = useOpenRouterStore((s) => s.fundingSource);
   const creditsExhausted = useOpenRouterStore((s) => s.creditsExhausted);
   const hasKey = useOpenRouterStore((s) => s.hasKey);
@@ -202,7 +213,7 @@ export function DiaryCaptureBar({
       if (!perm.granted) {
         Alert.alert(
           'Microphone permission needed',
-          'Allow microphone access in Android Settings to record voice diary notes.'
+          'Allow microphone access in device Settings to record voice diary notes.'
         );
         return;
       }
@@ -459,52 +470,65 @@ export function DiaryCaptureBar({
       )}
 
       {/* Photo / Video source chooser */}
-      <Modal
+      <BottomSheetModal
         visible={pickerSheet !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPickerSheet(null)}
-      >
-        <Pressable style={styles.backdrop} onPress={() => setPickerSheet(null)}>
-          <View style={styles.sheet}>
+        onClose={() => setPickerSheet(null)}
+        height={undefined}
+        maxHeight="50%"
+        header={
+          <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>
               {pickerSheet === 'photo' ? 'Add Photo Memory' : 'Add Video Memory'}
             </Text>
             <Pressable
-              onPress={() =>
-                void (pickerSheet === 'photo'
-                  ? pickPhotoFromCamera()
-                  : recordVideoFromCamera())
-              }
-              style={styles.sheetOption}
+              onPress={() => setPickerSheet(null)}
+              hitSlop={10}
+              style={({ pressed }) => [styles.sheetCloseBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Close chooser"
             >
-              <Feather
-                name={pickerSheet === 'photo' ? 'camera' : 'video'}
-                size={18}
-                color={colors.accent}
-              />
-              <Text style={styles.sheetOptionText}>
-                {pickerSheet === 'photo' ? 'Take a photo' : 'Record a short video'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() =>
-                void (pickerSheet === 'photo'
-                  ? pickPhotosFromLibrary()
-                  : pickVideoFromLibrary())
-              }
-              style={styles.sheetOption}
-            >
-              <Feather name="image" size={18} color={colors.accent} />
-              <Text style={styles.sheetOptionText}>
-                {pickerSheet === 'photo'
-                  ? 'Choose from photo library'
-                  : 'Choose video from library'}
-              </Text>
+              <Feather name="x" size={20} color={colors.textSecondary} />
             </Pressable>
           </View>
-        </Pressable>
-      </Modal>
+        }
+      >
+        <View style={styles.sheetBody}>
+          <Pressable
+            onPress={() =>
+              void (pickerSheet === 'photo'
+                ? pickPhotoFromCamera()
+                : recordVideoFromCamera())
+            }
+            style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <Feather
+              name={pickerSheet === 'photo' ? 'camera' : 'video'}
+              size={18}
+              color={colors.accent}
+            />
+            <Text style={styles.sheetOptionText}>
+              {pickerSheet === 'photo' ? 'Take a photo' : 'Record a short video'}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              void (pickerSheet === 'photo'
+                ? pickPhotosFromLibrary()
+                : pickVideoFromLibrary())
+            }
+            style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <Feather name="image" size={18} color={colors.accent} />
+            <Text style={styles.sheetOptionText}>
+              {pickerSheet === 'photo'
+                ? 'Choose from photo library'
+                : 'Choose video from library'}
+            </Text>
+          </Pressable>
+        </View>
+      </BottomSheetModal>
 
       <CreditPacksModal
         visible={topUpVisible}
@@ -523,183 +547,195 @@ export function DiaryCaptureBar({
   );
 }
 
-const styles = StyleSheet.create({
-  floatingWrap: {
-    position: 'absolute',
-    right: 16,
-    bottom: 14,
-    zIndex: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  floatingCapsule: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(249, 246, 239, 0.94)',
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: 5,
-    paddingVertical: 4,
-    shadowColor: '#2c241b',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.09,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  floatingCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(249, 246, 239, 0.94)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    shadowColor: '#2c241b',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.09,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  echoGlyph: {
-    fontSize: 17,
-    color: colors.accent,
-  },
-  iconBtn: {
-    width: 40,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hairlineDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 18,
-    backgroundColor: colors.border,
-  },
-  busyWrap: {
-    paddingHorizontal: 8,
-  },
-  pressed: {
-    opacity: 0.55,
-  },
-  recordingFloatingWrap: {
-    position: 'absolute',
-    right: 16,
-    bottom: 14,
-    zIndex: 20,
-    alignItems: 'flex-end',
-  },
-  recordingPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: 'rgba(249, 246, 239, 0.97)',
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#d9b9b0',
-    paddingLeft: 14,
-    paddingRight: 6,
-    paddingVertical: 6,
-    shadowColor: '#2c241b',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    elevation: 5,
-  },
-  recLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  recDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    backgroundColor: '#b84a39',
-  },
-  recTimer: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13.5,
-    color: colors.textPrimary,
-    fontVariant: ['tabular-nums'],
-  },
-  recActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  recIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recSaveCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.accent,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(28, 25, 21, 0.36)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: colors.background,
-    borderTopLeftRadius: radii.lg,
-    borderTopRightRadius: radii.lg,
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
-    gap: spacing.xs,
-  },
-  sheetTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 20,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
-  },
-  sheetOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: 14,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  sheetOptionText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 15,
-    color: colors.textPrimary,
-  },
-  creditsEmptyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    shadowColor: '#2c261e',
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
-  },
-  creditsEmptyText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.accent,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const pillSurface = isDark
+    ? 'rgba(33, 30, 26, 0.96)'
+    : 'rgba(249, 246, 239, 0.94)';
+  return StyleSheet.create({
+    floatingWrap: {
+      position: 'absolute',
+      right: 16,
+      bottom: 14,
+      zIndex: 20,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    floatingCapsule: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: pillSurface,
+      borderRadius: 999,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: 5,
+      paddingVertical: 4,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.3 : 0.09,
+      shadowRadius: 10,
+      elevation: 4,
+    },
+    floatingCircle: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: pillSurface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.3 : 0.09,
+      shadowRadius: 10,
+      elevation: 4,
+    },
+    echoGlyph: {
+      fontSize: 17,
+      color: colors.accent,
+    },
+    iconBtn: {
+      width: 42,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    hairlineDivider: {
+      width: StyleSheet.hairlineWidth,
+      height: 18,
+      backgroundColor: colors.border,
+    },
+    busyWrap: {
+      paddingHorizontal: 8,
+    },
+    pressed: {
+      opacity: 0.55,
+    },
+    recordingFloatingWrap: {
+      position: 'absolute',
+      right: 16,
+      bottom: 14,
+      zIndex: 20,
+      alignItems: 'flex-end',
+    },
+    recordingPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      backgroundColor: pillSurface,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      paddingLeft: 14,
+      paddingRight: 6,
+      paddingVertical: 6,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.32 : 0.12,
+      shadowRadius: 10,
+      elevation: 5,
+    },
+    recLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    recDot: {
+      width: 9,
+      height: 9,
+      borderRadius: 4.5,
+      backgroundColor: colors.danger,
+    },
+    recTimer: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    recActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    recIconBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    recSaveCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.accent,
+    },
+    sheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    sheetTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 20,
+      color: colors.textPrimary,
+    },
+    sheetCloseBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sheetBody: {
+      paddingTop: spacing.md,
+      paddingBottom: spacing.md,
+      gap: spacing.sm,
+    },
+    sheetOption: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: 50,
+      paddingVertical: 14,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    sheetOptionText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      color: colors.textPrimary,
+    },
+    creditsEmptyPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      height: 42,
+      paddingHorizontal: 14,
+      borderRadius: 21,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      shadowColor: '#000000',
+      shadowOpacity: isDark ? 0.25 : 0.08,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 3,
+    },
+    creditsEmptyText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.accent,
+    },
+  });
+}

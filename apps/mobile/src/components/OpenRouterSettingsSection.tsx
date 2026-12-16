@@ -12,6 +12,7 @@ import {
   Alert,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +22,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   CLOUD_QUALITY_PRESETS,
   CREDIT_PACK_CATALOG,
@@ -33,7 +35,13 @@ import {
   type OpenRouterModelCatalogEntry,
   type OpenRouterRoutingMode,
 } from '@resonance/core';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import {
   isMonthlyBudgetExceeded,
   useOpenRouterStore,
@@ -89,6 +97,9 @@ export function OpenRouterSettingsSection({
 }: {
   reembedTrigger?: { modelId: string; nonce: number } | null;
 } = {}): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
   const {
     fundingSource,
     qualityTier,
@@ -1127,7 +1138,12 @@ export function OpenRouterSettingsSection({
         presentationStyle="pageSheet"
         onRequestClose={() => setPickerSlot(null)}
       >
-        <View style={styles.modalScreen}>
+        <View
+          style={[
+            styles.modalScreen,
+            { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+          ]}
+        >
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>
               Choose{' '}
@@ -1142,8 +1158,14 @@ export function OpenRouterSettingsSection({
                       : 'Vision & Video'}{' '}
               Model
             </Text>
-            <Pressable onPress={() => setPickerSlot(null)} hitSlop={10}>
-              <Feather name="x" size={22} color={colors.textPrimary} />
+            <Pressable
+              onPress={() => setPickerSlot(null)}
+              hitSlop={8}
+              style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Close model picker"
+            >
+              <Feather name="x" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
 
@@ -1160,7 +1182,7 @@ export function OpenRouterSettingsSection({
               value={catalogSearch}
               onChangeText={setCatalogSearch}
               placeholder="Search live OpenRouter models…"
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholder}
               style={styles.input}
               autoCapitalize="none"
               autoCorrect={false}
@@ -1170,7 +1192,7 @@ export function OpenRouterSettingsSection({
                 value={customModelDraft}
                 onChangeText={setCustomModelDraft}
                 placeholder="Or enter any model ID (e.g. org/model)"
-                placeholderTextColor={colors.textTertiary}
+                placeholderTextColor={colors.placeholder}
                 style={[styles.input, { flex: 1, marginTop: 0 }]}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1178,10 +1200,12 @@ export function OpenRouterSettingsSection({
               <Pressable
                 disabled={!customModelDraft.trim()}
                 onPress={() => handlePickModel(customModelDraft)}
-                style={[
+                style={({ pressed }) => [
                   styles.primaryBtn,
                   !customModelDraft.trim() && styles.btnDisabled,
+                  pressed && Boolean(customModelDraft.trim()) && styles.pressed,
                 ]}
+                accessibilityRole="button"
               >
                 <Text style={styles.primaryBtnText}>Use</Text>
               </Pressable>
@@ -1194,7 +1218,13 @@ export function OpenRouterSettingsSection({
               <Text style={styles.hint}>Loading live OpenRouter catalog…</Text>
             </View>
           ) : (
-            <ScrollView contentContainerStyle={styles.modalList}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[
+                styles.modalList,
+                { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+              ]}
+            >
               {filteredCatalog.map((m) => {
                 const currentId =
                   pickerSlot === 'embedding'
@@ -1211,7 +1241,13 @@ export function OpenRouterSettingsSection({
                   <Pressable
                     key={m.id}
                     onPress={() => handlePickModel(m.id)}
-                    style={[styles.modelCard, selected && styles.modelCardSelected]}
+                    style={({ pressed }) => [
+                      styles.modelCard,
+                      selected && styles.modelCardSelected,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
                   >
                     <View style={styles.modelCardTop}>
                       <Text style={styles.modelName} numberOfLines={1}>
@@ -1250,23 +1286,33 @@ export function OpenRouterSettingsSection({
         visible={reembedVisible}
         animationType="slide"
         presentationStyle="pageSheet"
-        onRequestClose={() => {
-          if (!reembed.running) setReembedVisible(false);
-        }}
+        onRequestClose={() => setReembedVisible(false)}
       >
-        <View style={styles.modalScreen}>
+        <View
+          style={[
+            styles.modalScreen,
+            { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+          ]}
+        >
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Re-embed Libraries</Text>
             <Pressable
               onPress={() => setReembedVisible(false)}
-              hitSlop={10}
+              hitSlop={8}
+              style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
               accessibilityLabel="Close re-embed modal"
             >
-              <Feather name="x" size={22} color={colors.textPrimary} />
+              <Feather name="x" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.modalList}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.modalList,
+              { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+            ]}
+          >
             <Text style={styles.sectionDesc}>
               Model: <Text style={styles.monoStrong}>{embeddingModel}</Text>
               {'\n'}
@@ -1288,7 +1334,13 @@ export function OpenRouterSettingsSection({
                       key={s.scope}
                       onPress={() => toggleScope(s.scope)}
                       disabled={reembed.running}
-                      style={[styles.scopeRow, checked && styles.scopeRowChecked]}
+                      style={({ pressed }) => [
+                        styles.scopeRow,
+                        checked && styles.scopeRowChecked,
+                        pressed && !reembed.running && styles.pressed,
+                      ]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
                     >
                       <Feather
                         name={checked ? 'check-square' : 'square'}
@@ -1356,7 +1408,8 @@ export function OpenRouterSettingsSection({
                   {reembed.running ? (
                     <Pressable
                       onPress={() => reembed.pauseReembed()}
-                      style={styles.ghostBtn}
+                      style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
                       <Text style={styles.ghostBtnText}>Pause</Text>
                     </Pressable>
@@ -1366,10 +1419,12 @@ export function OpenRouterSettingsSection({
                       onPress={() =>
                         void reembed.startReembed(embeddingModel, selectedScopes)
                       }
-                      style={[
+                      style={({ pressed }) => [
                         styles.primaryBtn,
                         selectedPlanSummary.items === 0 && styles.btnDisabled,
+                        pressed && selectedPlanSummary.items > 0 && styles.pressed,
                       ]}
+                      accessibilityRole="button"
                     >
                       <Text style={styles.primaryBtnText}>
                         {selectedPlanSummary.items === 0
@@ -1392,14 +1447,30 @@ export function OpenRouterSettingsSection({
         presentationStyle="pageSheet"
         onRequestClose={() => setStorageVisible(false)}
       >
-        <View style={styles.modalScreen}>
+        <View
+          style={[
+            styles.modalScreen,
+            { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+          ]}
+        >
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Diary & Vector Storage</Text>
-            <Pressable onPress={() => setStorageVisible(false)} hitSlop={10}>
-              <Feather name="x" size={22} color={colors.textPrimary} />
+            <Pressable
+              onPress={() => setStorageVisible(false)}
+              hitSlop={8}
+              style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Close storage manager"
+            >
+              <Feather name="x" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.modalList}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.modalList,
+              { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+            ]}
+          >
             <Text style={styles.sectionTitle}>Local Diary Media</Text>
             <View style={styles.estimateBox}>
               <Text style={styles.label}>
@@ -1429,7 +1500,8 @@ export function OpenRouterSettingsSection({
                   </View>
                   <Pressable
                     onPress={() => handleDeleteModelVectors(st.modelId)}
-                    style={styles.dangerGhostBtn}
+                    style={({ pressed }) => [styles.dangerGhostBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
                   >
                     <Text style={styles.dangerGhostText}>Clear</Text>
                   </Pressable>
@@ -1487,8 +1559,16 @@ function ToggleLine({
   value: boolean;
   onChange: (v: boolean) => void;
 }): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
-    <View style={styles.toggleRow}>
+    <Pressable
+      onPress={() => onChange(!value)}
+      style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={label}
+    >
       <View style={{ flex: 1, paddingRight: spacing.sm }}>
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.hint}>{hint}</Text>
@@ -1497,9 +1577,9 @@ function ToggleLine({
         value={value}
         onValueChange={onChange}
         trackColor={{ false: colors.border, true: colors.accent }}
-        thumbColor="#ffffff"
+        thumbColor={colors.surface}
       />
-    </View>
+    </Pressable>
   );
 }
 
@@ -1514,8 +1594,14 @@ function ModelPickerRow({
   badge?: string;
   onPress: () => void;
 }): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
-    <Pressable onPress={onPress} style={styles.actionRow}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+      accessibilityRole="button"
+    >
       <View style={{ flex: 1, paddingRight: spacing.sm }}>
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.modelId} numberOfLines={1}>
@@ -1532,537 +1618,559 @@ function ModelPickerRow({
   );
 }
 
-const styles = StyleSheet.create({
-  wrapper: {
-    marginBottom: spacing.xl,
-  },
-  sectionTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 12,
-    letterSpacing: 0.9,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-    marginBottom: spacing.xs,
-  },
-  sectionDesc: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textSecondary,
-    marginBottom: spacing.sm,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  block: {
-    padding: spacing.md,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.border,
-  },
-  label: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  hint: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
-  errorText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: '#a85c5c',
-    marginTop: 4,
-  },
-  input: {
-    marginTop: spacing.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 10,
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  btnRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  primaryBtn: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    borderRadius: radii.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: '#ffffff',
-  },
-  ghostBtn: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 9,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  ghostBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  dangerGhostBtn: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 9,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: '#e2c5c5',
-    backgroundColor: '#fdf6f6',
-  },
-  dangerGhostText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: '#a85c5c',
-  },
-  btnDisabled: {
-    opacity: 0.45,
-  },
-  keyHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  keyStatusLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  pillGroup: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: spacing.xs,
-    marginBottom: 4,
-  },
-  modePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  budgetPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  modePillActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  modePillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textPrimary,
-  },
-  modePillTextActive: {
-    color: '#ffffff',
-  },
-  diaryStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    marginTop: spacing.xs,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-  },
-  diaryStatusPillActive: {
-    backgroundColor: '#eef5f0',
-    borderColor: '#c5dccb',
-  },
-  diaryStatusPillPaused: {
-    backgroundColor: '#f5f1e8',
-    borderColor: colors.border,
-  },
-  diaryStatusText: {
-    flex: 1,
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textPrimary,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.md,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: spacing.md,
-  },
-  actionLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.accent,
-  },
-  advancedDrawer: {
-    backgroundColor: colors.background,
-  },
-  reembedCallout: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.md,
-    padding: spacing.sm,
-    borderRadius: radii.sm,
-    backgroundColor: '#f3efe6',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  reembedCalloutText: {
-    flex: 1,
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.accent,
-  },
-  usageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 6,
-  },
-  linkText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.accent,
-  },
-  modalScreen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  modalTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  modalSearchWrap: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.sm,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  pickerGuideNote: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textSecondary,
-    backgroundColor: '#f5f1e8',
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  customIdRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-  },
-  centerLoader: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    padding: spacing.xl,
-  },
-  modalList: {
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  modelCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-  },
-  modelCardSelected: {
-    borderColor: colors.accent,
-    backgroundColor: '#f6f2ea',
-  },
-  modelCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  modelName: {
-    flex: 1,
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  modelId: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textTertiary,
-    marginTop: 2,
-  },
-  modelDesc: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 4,
-    lineHeight: 17,
-  },
-  modelPrice: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-    color: colors.accent,
-    marginTop: 6,
-  },
-  badge: {
-    backgroundColor: '#ece6da',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radii.sm,
-  },
-  badgeText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-    color: colors.accent,
-  },
-  monoStrong: {
-    fontFamily: fontFamilies.sansSemibold,
-    color: colors.textPrimary,
-  },
-  scopeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  scopeRowChecked: {
-    borderColor: colors.accent,
-  },
-  costCol: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  estimateBox: {
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  progressBox: {
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: '#f3efe6',
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 6,
-  },
-  progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.border,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 6,
-    backgroundColor: colors.accent,
-  },
-  storageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  creditsPreviewWrap: {
-    marginTop: spacing.xs,
-    gap: spacing.sm,
-  },
-  packList: {
-    gap: spacing.xs,
-    marginTop: 2,
-  },
-  packCard: {
-    backgroundColor: colors.background,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.sm,
-  },
-  packTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  packTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  packPrice: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  comingSoonBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: spacing.sm,
-    borderRadius: radii.sm,
-    backgroundColor: '#f3efe6',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  comingSoonText: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textSecondary,
-  },
-  presetList: {
-    gap: spacing.xs,
-    marginTop: spacing.sm,
-  },
-  presetCard: {
-    backgroundColor: colors.background,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.sm,
-    gap: 4,
-  },
-  presetCardSelected: {
-    borderColor: colors.accent,
-    backgroundColor: '#f6f2ea',
-  },
-  presetTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  presetTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    flex: 1,
-  },
-  presetRadio: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 1.5,
-    borderColor: colors.textTertiary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  presetRadioSelected: {
-    borderColor: colors.accent,
-  },
-  presetRadioDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.accent,
-  },
-  presetTitle: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  presetDesc: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textSecondary,
-    paddingLeft: 24,
-  },
-  presetMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingLeft: 24,
-    marginTop: 2,
-  },
-  presetMetaText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-    color: colors.accent,
-  },
-  presetMetaDivider: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11,
-    color: colors.textTertiary,
-  },
-  pauseRow: {
-    marginTop: spacing.sm,
-    alignItems: 'flex-start',
-  },
-  pauseBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    wrapper: {
+      marginBottom: spacing.xl,
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    sectionTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12,
+      letterSpacing: 0.9,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+      marginBottom: spacing.xs,
+    },
+    sectionDesc: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textSecondary,
+      marginBottom: spacing.sm,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    block: {
+      padding: spacing.md,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.border,
+    },
+    label: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    hint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    errorText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.danger,
+      marginTop: 4,
+    },
+    input: {
+      marginTop: spacing.sm,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radii.sm,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 10,
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    btnRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    primaryBtn: {
+      minHeight: 40,
+      backgroundColor: colors.accent,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      borderRadius: radii.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.surface,
+    },
+    ghostBtn: {
+      minHeight: 38,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 9,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+    },
+    ghostBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    dangerGhostBtn: {
+      minHeight: 38,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 9,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      backgroundColor: colors.dangerSoft,
+      justifyContent: 'center',
+    },
+    dangerGhostText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.danger,
+    },
+    btnDisabled: {
+      opacity: 0.45,
+    },
+    keyHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    keyStatusLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flex: 1,
+    },
+    statusDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    pillGroup: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: spacing.xs,
+      marginBottom: 4,
+    },
+    modePill: {
+      minHeight: 34,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+    },
+    budgetPill: {
+      minHeight: 34,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+    },
+    modePillActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    modePillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textPrimary,
+    },
+    modePillTextActive: {
+      color: colors.surface,
+    },
+    diaryStatusPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      marginTop: spacing.xs,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+    },
+    diaryStatusPillActive: {
+      backgroundColor: colors.successSoft,
+      borderColor: colors.successBorder,
+    },
+    diaryStatusPillPaused: {
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.border,
+    },
+    diaryStatusText: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textPrimary,
+    },
+    toggleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: spacing.md,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 48,
+      padding: spacing.md,
+    },
+    actionLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.accent,
+    },
+    advancedDrawer: {
+      backgroundColor: colors.background,
+    },
+    reembedCallout: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginHorizontal: spacing.md,
+      marginBottom: spacing.md,
+      padding: spacing.sm,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    reembedCalloutText: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.accent,
+    },
+    usageRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 6,
+    },
+    linkText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.accent,
+    },
+    modalScreen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    modalCloseBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    modalTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    modalSearchWrap: {
+      paddingHorizontal: spacing.lg,
+      paddingBottom: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    pickerGuideNote: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textSecondary,
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    customIdRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginTop: spacing.xs,
+    },
+    centerLoader: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      padding: spacing.xl,
+    },
+    modalList: {
+      padding: spacing.lg,
+      gap: spacing.sm,
+    },
+    modelCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.md,
+    },
+    modelCardSelected: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentSoft,
+    },
+    modelCardTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.xs,
+    },
+    modelName: {
+      flex: 1,
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    modelId: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textTertiary,
+      marginTop: 2,
+    },
+    modelDesc: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 4,
+      lineHeight: 17,
+    },
+    modelPrice: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.accent,
+      marginTop: 6,
+    },
+    badge: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: radii.sm,
+    },
+    badgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    monoStrong: {
+      fontFamily: fontFamilies.sansSemibold,
+      color: colors.textPrimary,
+    },
+    scopeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    scopeRowChecked: {
+      borderColor: colors.accent,
+    },
+    costCol: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    estimateBox: {
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    progressBox: {
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 6,
+    },
+    progressTrack: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: 6,
+      backgroundColor: colors.accent,
+    },
+    storageRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    creditsPreviewWrap: {
+      marginTop: spacing.xs,
+      gap: spacing.sm,
+    },
+    packList: {
+      gap: spacing.xs,
+      marginTop: 2,
+    },
+    packCard: {
+      backgroundColor: colors.background,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.sm,
+    },
+    packTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    packTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    packPrice: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    comingSoonBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      padding: spacing.sm,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accentSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    comingSoonText: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textSecondary,
+    },
+    presetList: {
+      gap: spacing.xs,
+      marginTop: spacing.sm,
+    },
+    presetCard: {
+      backgroundColor: colors.background,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.sm,
+      gap: 4,
+    },
+    presetCardSelected: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentSoft,
+    },
+    presetTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.xs,
+    },
+    presetTitleWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+      flex: 1,
+    },
+    presetRadio: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+      borderWidth: 1.5,
+      borderColor: colors.textTertiary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    presetRadioSelected: {
+      borderColor: colors.accent,
+    },
+    presetRadioDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: colors.accent,
+    },
+    presetTitle: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    presetDesc: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textSecondary,
+      paddingLeft: 24,
+    },
+    presetMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+      paddingLeft: 24,
+      marginTop: 2,
+    },
+    presetMetaText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    presetMetaDivider: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    pauseRow: {
+      marginTop: spacing.sm,
+      alignItems: 'flex-start',
+    },
+    pauseBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingVertical: 4,
+    },
+  });
+}

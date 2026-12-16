@@ -14,7 +14,7 @@
  *   Stage 2 · Background embedding / Full-Library re-embedding
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -26,7 +26,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import { fontFamilies, radii, spacing, useTheme, type ThemeColors } from '@resonance/theme';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import {
   getActiveEmbeddingModelId,
@@ -72,18 +72,20 @@ function MinimizedProgressCircle({
   bottomOffset,
   onExpand,
 }: MinimizedProgressCircleProps): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const clampedPct = Math.max(0, Math.min(100, pct));
   const ringColor =
     tone === 'error'
-      ? '#a85c5c'
+      ? colors.danger
       : tone === 'ready'
-        ? '#2f603d'
+        ? colors.success
         : colors.accent;
   const trackColor =
     tone === 'error'
-      ? '#ead3cc'
+      ? colors.dangerBorder
       : tone === 'ready'
-        ? '#cfe2d4'
+        ? colors.successBorder
         : colors.border;
   const progressFrac = indeterminate
     ? 0.25
@@ -137,9 +139,9 @@ function MinimizedProgressCircle({
         </Svg>
 
         {tone === 'error' ? (
-          <Feather name="alert-circle" size={18} color="#a85c5c" />
+          <Feather name="alert-circle" size={18} color={colors.danger} />
         ) : tone === 'ready' ? (
-          <Feather name="check" size={18} color="#2f603d" />
+          <Feather name="check" size={18} color={colors.success} />
         ) : indeterminate ? (
           <ActivityIndicator size="small" color={colors.accent} />
         ) : (
@@ -160,6 +162,8 @@ export function BackgroundActivityBar({
   bottomOffset,
   onOpenBook,
 }: BackgroundActivityBarProps): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const batchImporting = usePersonalLibraryStore((s) => s.batchImporting);
   const batchProgress = usePersonalLibraryStore((s) => s.batchProgress);
   const batchError = usePersonalLibraryStore((s) => s.batchError);
@@ -274,7 +278,7 @@ export function BackgroundActivityBar({
     <Pressable
       onPress={handleMinimize}
       hitSlop={8}
-      style={styles.iconBtn}
+      style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel="Minimize progress bar to circle"
     >
@@ -340,7 +344,7 @@ export function BackgroundActivityBar({
             </View>
             <Pressable
               onPress={() => cancelBatchImport()}
-              style={styles.ghostBtn}
+              style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Stop loading book"
@@ -381,7 +385,7 @@ export function BackgroundActivityBar({
       >
         <View style={[styles.card, styles.errorCard]}>
           <View style={styles.row}>
-            <Feather name="alert-circle" size={16} color="#a85c5c" />
+            <Feather name="alert-circle" size={16} color={colors.danger} />
             <View style={styles.flexOne}>
               <Text style={[styles.title, styles.errorTitle]} numberOfLines={1}>
                 Could not load file
@@ -394,7 +398,7 @@ export function BackgroundActivityBar({
             <Pressable
               onPress={() => clearBatchBanner()}
               hitSlop={8}
-              style={styles.iconBtn}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Dismiss import error"
             >
@@ -440,7 +444,7 @@ export function BackgroundActivityBar({
         <View style={styles.card}>
           {lastImportedWork ? (
             <View style={styles.readyBannerRow}>
-              <Feather name="check-circle" size={14} color="#2f603d" />
+              <Feather name="check-circle" size={14} color={colors.success} />
               <Text style={styles.readyBannerText} numberOfLines={1}>
                 &ldquo;{lastImportedWork.title}&rdquo; loaded · ready to read
               </Text>
@@ -450,7 +454,7 @@ export function BackgroundActivityBar({
                   dismissLastImported();
                   onOpenBook(id);
                 }}
-                style={styles.openPill}
+                style={({ pressed }) => [styles.openPill, pressed && styles.pressed]}
                 hitSlop={6}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${lastImportedWork.title}`}
@@ -460,6 +464,7 @@ export function BackgroundActivityBar({
               <Pressable
                 onPress={() => dismissLastImported()}
                 hitSlop={6}
+                style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Dismiss ready notice"
               >
@@ -488,7 +493,7 @@ export function BackgroundActivityBar({
             </View>
             <Pressable
               onPress={() => pauseEmbeddingQueue()}
-              style={styles.ghostBtn}
+              style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Pause background embedding"
@@ -544,7 +549,7 @@ export function BackgroundActivityBar({
             </View>
             <Pressable
               onPress={() => pauseReembed()}
-              style={styles.ghostBtn}
+              style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Pause library re-embedding"
@@ -582,7 +587,7 @@ export function BackgroundActivityBar({
       >
         <View style={[styles.card, styles.errorCard]}>
           <View style={styles.row}>
-            <Feather name="alert-circle" size={16} color="#a85c5c" />
+            <Feather name="alert-circle" size={16} color={colors.danger} />
             <View style={styles.flexOne}>
               <Text style={[styles.title, styles.errorTitle]} numberOfLines={1}>
                 Embedding paused
@@ -596,7 +601,7 @@ export function BackgroundActivityBar({
               onPress={() =>
                 void processEmbeddingQueue({ force: true, retryErrors: true })
               }
-              style={styles.openPill}
+              style={({ pressed }) => [styles.openPill, pressed && styles.pressed]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Retry embedding"
@@ -607,7 +612,7 @@ export function BackgroundActivityBar({
             <Pressable
               onPress={() => clearEmbeddingError()}
               hitSlop={8}
-              style={styles.iconBtn}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Dismiss embedding error"
             >
@@ -693,7 +698,7 @@ export function BackgroundActivityBar({
             <Feather
               name={lastImportedWork.ocrRequired ? 'file-text' : 'check-circle'}
               size={16}
-              color={lastImportedWork.ocrRequired ? colors.accent : '#2f603d'}
+              color={lastImportedWork.ocrRequired ? colors.accent : colors.success}
             />
             <View style={styles.flexOne}>
               <Text style={styles.title} numberOfLines={1}>
@@ -715,7 +720,7 @@ export function BackgroundActivityBar({
                 dismissLastImported();
                 onOpenBook(id);
               }}
-              style={styles.openPill}
+              style={({ pressed }) => [styles.openPill, pressed && styles.pressed]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={`Open ${lastImportedWork.title}`}
@@ -726,7 +731,7 @@ export function BackgroundActivityBar({
             <Pressable
               onPress={() => dismissLastImported()}
               hitSlop={8}
-              style={styles.iconBtn}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Dismiss loaded book notice"
             >
@@ -741,157 +746,169 @@ export function BackgroundActivityBar({
   return null;
 }
 
-const styles = StyleSheet.create({
-  overlay: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    zIndex: 50,
-  },
-  circleOverlay: {
-    position: 'absolute',
-    right: spacing.md,
-    zIndex: 50,
-  },
-  circleBtn: {
-    width: CIRCLE_SIZE,
-    height: CIRCLE_SIZE,
-    borderRadius: CIRCLE_SIZE / 2,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#2c251d',
-    shadowOpacity: 0.14,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
-  },
-  circleBtnError: {
-    backgroundColor: '#fbf2ef',
-  },
-  circleBtnPressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.96 }],
-  },
-  circlePctText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11,
-    color: colors.textPrimary,
-    letterSpacing: -0.2,
-  },
-  readyCornerDot: {
-    position: 'absolute',
-    top: 2,
-    right: 2,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#2f603d',
-    borderWidth: 1.5,
-    borderColor: colors.surface,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    gap: 7,
-    shadowColor: '#2c251d',
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
-  },
-  errorCard: {
-    backgroundColor: '#fbf2ef',
-    borderColor: '#e3c4bc',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  flexOne: {
-    flex: 1,
-    minWidth: 0,
-  },
-  title: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  errorTitle: {
-    color: '#8c3f3f',
-  },
-  sub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-  errorSub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: '#7a4545',
-    marginTop: 1,
-  },
-  caption: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11,
-    color: colors.textTertiary,
-  },
-  track: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.background,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: 2,
-    backgroundColor: colors.accent,
-  },
-  ghostBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  ghostBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  openPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  openPillText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 12,
-    color: colors.surface,
-  },
-  iconBtn: {
-    padding: 3,
-  },
-  readyBannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingBottom: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  readyBannerText: {
-    flex: 1,
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: '#2f603d',
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    overlay: {
+      position: 'absolute',
+      left: spacing.md,
+      right: spacing.md,
+      zIndex: 50,
+    },
+    circleOverlay: {
+      position: 'absolute',
+      right: spacing.md,
+      zIndex: 50,
+    },
+    circleBtn: {
+      width: CIRCLE_SIZE,
+      height: CIRCLE_SIZE,
+      borderRadius: CIRCLE_SIZE / 2,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000000',
+      shadowOpacity: 0.16,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 5,
+    },
+    circleBtnError: {
+      backgroundColor: colors.dangerSoft,
+    },
+    circleBtnPressed: {
+      opacity: 0.85,
+      transform: [{ scale: 0.96 }],
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    circlePctText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      color: colors.textPrimary,
+      letterSpacing: -0.2,
+    },
+    readyCornerDot: {
+      position: 'absolute',
+      top: 2,
+      right: 2,
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+      backgroundColor: colors.success,
+      borderWidth: 1.5,
+      borderColor: colors.surface,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm + 2,
+      gap: 7,
+      shadowColor: '#000000',
+      shadowOpacity: 0.14,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 4,
+    },
+    errorCard: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.dangerBorder,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    flexOne: {
+      flex: 1,
+      minWidth: 0,
+    },
+    title: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    errorTitle: {
+      color: colors.danger,
+    },
+    sub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    errorSub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.danger,
+      marginTop: 1,
+    },
+    caption: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    track: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.background,
+      overflow: 'hidden',
+    },
+    fill: {
+      height: '100%',
+      borderRadius: 2,
+      backgroundColor: colors.accent,
+    },
+    ghostBtn: {
+      minHeight: 30,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+    },
+    ghostBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    openPill: {
+      minHeight: 30,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accent,
+      justifyContent: 'center',
+    },
+    openPillText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12,
+      color: colors.surface,
+    },
+    iconBtn: {
+      minWidth: 30,
+      minHeight: 30,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    readyBannerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingBottom: 6,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    readyBannerText: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.success,
+    },
+  });
+}

@@ -33,7 +33,7 @@ import {
   type Journal,
   type JournalSegment,
 } from '@resonance/core';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import { fontFamilies, radii, spacing, useTheme, type ThemeColors } from '@resonance/theme';
 import { BottomSheetModal } from './BottomSheetModal';
 
 export interface JournalSwitcherSheetProps {
@@ -63,6 +63,9 @@ export function JournalSwitcherSheet({
   onUnarchiveJournal,
   onDeleteJournal,
 }: JournalSwitcherSheetProps): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -210,7 +213,7 @@ export function JournalSwitcherSheet({
           />
           <Pressable
             onPress={() => void handleConfirmRename()}
-            style={styles.inlineSaveBtn}
+            style={({ pressed }) => [styles.inlineSaveBtn, pressed && styles.rowPressed]}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Save journal name"
@@ -220,6 +223,7 @@ export function JournalSwitcherSheet({
           <Pressable
             onPress={() => setRenamingId(null)}
             hitSlop={8}
+            style={({ pressed }) => [styles.iconCancelBtn, pressed && styles.rowPressed]}
             accessibilityRole="button"
             accessibilityLabel="Cancel rename"
           >
@@ -268,17 +272,22 @@ export function JournalSwitcherSheet({
             <Text style={styles.countText}>{count}</Text>
             {!isMain ? (
               <Pressable
-                onPress={() =>
-                  setMenuJournalId((cur) => (cur === journal.id ? null : journal.id))
-                }
-                hitSlop={10}
-                style={styles.moreBtn}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  setMenuJournalId((cur) => (cur === journal.id ? null : journal.id));
+                }}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.moreBtn,
+                  menuOpen && styles.moreBtnOpen,
+                  pressed && styles.rowPressed,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={`Actions for ${displayName}`}
               >
                 <Feather
                   name="more-horizontal"
-                  size={17}
+                  size={18}
                   color={menuOpen ? colors.accent : colors.textTertiary}
                 />
               </Pressable>
@@ -296,8 +305,9 @@ export function JournalSwitcherSheet({
                 setRenamingId(journal.id);
                 setRenameText(journal.name);
               }}
-              style={styles.trayBtn}
+              style={({ pressed }) => [styles.trayBtn, pressed && styles.rowPressed]}
               accessibilityRole="button"
+              accessibilityLabel={`Rename ${displayName}`}
             >
               <Feather name="edit-2" size={14} color={colors.textSecondary} />
               <Text style={styles.trayBtnText}>Rename</Text>
@@ -312,8 +322,9 @@ export function JournalSwitcherSheet({
                   void onArchiveJournal(journal.id);
                 }
               }}
-              style={styles.trayBtn}
+              style={({ pressed }) => [styles.trayBtn, pressed && styles.rowPressed]}
               accessibilityRole="button"
+              accessibilityLabel={`${isArchivedRow ? 'Unarchive' : 'Archive'} ${displayName}`}
             >
               <Feather
                 name={isArchivedRow ? 'rotate-ccw' : 'archive'}
@@ -327,11 +338,12 @@ export function JournalSwitcherSheet({
 
             <Pressable
               onPress={() => handleRequestDelete(journal)}
-              style={styles.trayBtn}
+              style={({ pressed }) => [styles.trayBtn, pressed && styles.rowPressed]}
               accessibilityRole="button"
+              accessibilityLabel={`Delete ${displayName}`}
             >
-              <Feather name="trash-2" size={14} color={colors.textSecondary} />
-              <Text style={styles.trayBtnText}>Delete</Text>
+              <Feather name="trash-2" size={14} color={colors.danger} />
+              <Text style={[styles.trayBtnText, { color: colors.danger }]}>Delete</Text>
             </Pressable>
           </View>
         ) : null}
@@ -350,8 +362,8 @@ export function JournalSwitcherSheet({
           <Text style={styles.headerTitle}>Journals</Text>
           <Pressable
             onPress={onClose}
-            hitSlop={12}
-            style={styles.closeBtn}
+            hitSlop={10}
+            style={({ pressed }) => [styles.closeBtn, pressed && styles.rowPressed]}
             accessibilityRole="button"
             accessibilityLabel="Close journals"
           >
@@ -391,9 +403,10 @@ export function JournalSwitcherSheet({
             <Pressable
               onPress={() => void handleCreate()}
               disabled={!newName.trim() || submitting}
-              style={[
+              style={({ pressed }) => [
                 styles.inlineSaveBtn,
                 (!newName.trim() || submitting) && styles.inlineSaveBtnDisabled,
+                pressed && styles.rowPressed,
               ]}
               hitSlop={8}
               accessibilityRole="button"
@@ -407,6 +420,7 @@ export function JournalSwitcherSheet({
                 setNewName('');
               }}
               hitSlop={8}
+              style={({ pressed }) => [styles.iconCancelBtn, pressed && styles.rowPressed]}
               accessibilityRole="button"
               accessibilityLabel="Cancel new journal"
             >
@@ -433,7 +447,7 @@ export function JournalSwitcherSheet({
           <View style={styles.archivedSection}>
             <Pressable
               onPress={() => setArchivedExpanded((v) => !v)}
-              style={styles.archivedHeader}
+              style={({ pressed }) => [styles.archivedHeader, pressed && styles.rowPressed]}
               accessibilityRole="button"
               accessibilityLabel={`Archived journals, ${archivedJournals.length}`}
             >
@@ -464,199 +478,220 @@ export function JournalSwitcherSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  headerTitle: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-    letterSpacing: 0.3,
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scrollContent: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.lg,
-    gap: spacing.md,
-  },
-  listCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  rowContainer: {
-    backgroundColor: colors.surface,
-  },
-  rowDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-    marginLeft: spacing.lg,
-  },
-  journalRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 13,
-    paddingHorizontal: spacing.md,
-  },
-  journalRowActive: {
-    backgroundColor: colors.background,
-  },
-  rowPressed: {
-    opacity: 0.72,
-  },
-  rowLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    gap: spacing.sm,
-    paddingRight: spacing.sm,
-  },
-  checkSlot: {
-    width: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  journalName: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 15.5,
-    color: colors.textPrimary,
-    flexShrink: 1,
-  },
-  journalNameActive: {
-    fontFamily: fontFamilies.sansMedium,
-    color: colors.accent,
-  },
-  journalNameArchived: {
-    color: colors.textSecondary,
-  },
-  rowRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  countText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: colors.textTertiary,
-    minWidth: 20,
-    textAlign: 'right',
-  },
-  moreBtn: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  moreBtnSpacer: {
-    width: 28,
-  },
-  actionTray: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    backgroundColor: colors.background,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  trayBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-  },
-  trayBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  newJournalBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: 12,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  newJournalText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14.5,
-    color: colors.accent,
-  },
-  newJournalCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: 8,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.accentMuted,
-    backgroundColor: colors.surface,
-  },
-  inlineFormRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: 8,
-    paddingHorizontal: spacing.md,
-    backgroundColor: colors.background,
-  },
-  inlineInput: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 15,
-    color: colors.textPrimary,
-    paddingVertical: 4,
-    paddingHorizontal: 0,
-  },
-  inlineSaveBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  inlineSaveBtnDisabled: {
-    opacity: 0.45,
-  },
-  inlineSaveText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.surface,
-  },
-  archivedSection: {
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-  },
-  archivedHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: 2,
-  },
-  archivedHeaderText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textTertiary,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    headerTitle: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+      letterSpacing: 0.3,
+    },
+    closeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    scrollContent: {
+      paddingTop: spacing.md,
+      paddingBottom: spacing.lg,
+      gap: spacing.md,
+    },
+    listCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    rowContainer: {
+      backgroundColor: colors.surface,
+    },
+    rowDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+      marginLeft: spacing.lg,
+    },
+    journalRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 48,
+      paddingVertical: 10,
+      paddingLeft: spacing.md,
+      paddingRight: spacing.sm,
+    },
+    journalRowActive: {
+      backgroundColor: colors.accentSoft,
+    },
+    rowPressed: {
+      opacity: 0.72,
+    },
+    rowLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+      gap: spacing.sm,
+      paddingRight: spacing.sm,
+    },
+    checkSlot: {
+      width: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    journalName: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 15.5,
+      color: colors.textPrimary,
+      flexShrink: 1,
+    },
+    journalNameActive: {
+      fontFamily: fontFamilies.sansMedium,
+      color: colors.accent,
+    },
+    journalNameArchived: {
+      color: colors.textSecondary,
+    },
+    rowRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    countText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.textTertiary,
+      minWidth: 20,
+      textAlign: 'right',
+    },
+    moreBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    moreBtnOpen: {
+      backgroundColor: colors.accentSoft,
+    },
+    moreBtnSpacer: {
+      width: 36,
+    },
+    actionTray: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      backgroundColor: colors.background,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    trayBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 38,
+      paddingVertical: 6,
+      paddingHorizontal: 10,
+      borderRadius: radii.sm,
+    },
+    trayBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    newJournalBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: 46,
+      paddingVertical: 12,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    newJournalText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14.5,
+      color: colors.accent,
+    },
+    newJournalCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: 8,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.accentMuted,
+      backgroundColor: colors.surface,
+    },
+    inlineFormRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: 8,
+      paddingHorizontal: spacing.md,
+      backgroundColor: colors.background,
+    },
+    inlineInput: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 15,
+      color: colors.textPrimary,
+      paddingVertical: 4,
+      paddingHorizontal: 0,
+    },
+    inlineSaveBtn: {
+      minHeight: 34,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accent,
+      justifyContent: 'center',
+    },
+    inlineSaveBtnDisabled: {
+      opacity: 0.45,
+    },
+    inlineSaveText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.surface,
+    },
+    iconCancelBtn: {
+      width: 34,
+      height: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    archivedSection: {
+      gap: spacing.xs,
+      marginTop: spacing.xs,
+    },
+    archivedHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 36,
+      paddingVertical: spacing.xs,
+      paddingHorizontal: 2,
+    },
+    archivedHeaderText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textTertiary,
+    },
+  });
+}

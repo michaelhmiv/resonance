@@ -1,3 +1,8 @@
+Resonance Android Preview — Journal tap fixes, Dark Mode, App Lock & UX polish:
+• Journal Click-Boxes & Writing Feel: eliminated dead side/bottom margins and date-divider dead zones on the Journal canvas, expanded the tap-to-write footer dynamically to fill the viewport, added reliable repeat focus via focus nonce, fixed mid-paragraph backspace cursor guards, and added confirmed bulk Delete in Selection Mode.
+• Dark Mode (Auto | Light | Dark): Settings → Reading Preferences now switches the entire app — Journal, Word reader, Patterns bookshelf, modals, and Settings — between warm cream light paper and warm candlelit dark paper, or follows your device appearance automatically.
+• App Lock (Biometrics & 4-Digit Passcode): Settings → Privacy & Data now supports native fingerprint/face/device unlock plus an optional 4-digit in-app passcode, with a background privacy veil and 5-second background re-lock.
+• Reader, Patterns & Settings Polish: tapping anywhere in Focus mode cleanly restores reader controls, highlight and range controls are larger and easier to tap, Echoes cards show a "Sent ✓" confirmation and jump straight into Word reliably on repeat taps, Patterns now uses native Cormorant Garamond & Inter typography, and Settings toggle rows are full-row tappable with Android navigation-bar safe-area clearance.
 Resonance Android Preview — Richer Scripture echoes:
 • An entry can now draw up to two passages from each of several Bible books, instead of only two from the whole Bible — so a single entry can be answered by Psalms and Matthew and Job together, each contributing its two strongest passages.
 • The same per-book rule now applies to librarian-selected echoes too, so curated picks are no longer held to two passages from the whole Bible either.

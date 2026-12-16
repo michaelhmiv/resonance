@@ -9,7 +9,7 @@
  *   - Voices of the Church & Personal Library
  */
 
-import { type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -23,6 +23,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useThemeColors,
   withAlpha,
   type ReaderThemePalette,
 } from '@resonance/theme';
@@ -39,6 +40,8 @@ export interface PassageEchoesSheetProps {
   onOpenCard?: (card: ResonanceCard) => void;
   onSendToJournal?: (quote: string, source: string) => void;
   onClose: () => void;
+  /** Optional bottom safe-area inset passed from mobile host. */
+  bottomInset?: number;
 }
 
 export function PassageEchoesSheet({
@@ -51,7 +54,17 @@ export function PassageEchoesSheet({
   onOpenCard,
   onSendToJournal,
   onClose,
+  bottomInset = 0,
 }: PassageEchoesSheetProps): ReactNode {
+  const themeColors = useThemeColors();
+  const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (visible) {
+      setSentIds(new Set());
+    }
+  }, [visible, passageExcerpt]);
+
   const sections: Array<{ title: string; items: ResonanceCard[] }> = [];
   if (result) {
     if (result.pastEntries.length > 0) {
@@ -70,7 +83,7 @@ export function PassageEchoesSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}>
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Close echoes" />
         <View
           style={[
@@ -89,7 +102,7 @@ export function PassageEchoesSheet({
             <Pressable
               onPress={onClose}
               hitSlop={10}
-              style={styles.closeBtn}
+              style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Close"
             >
@@ -97,7 +110,12 @@ export function PassageEchoesSheet({
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.body,
+              { paddingBottom: spacing.xxl + Math.max(0, bottomInset) },
+            ]}
+          >
             {/* Anchor Quote */}
             <View
               style={[
@@ -135,77 +153,102 @@ export function PassageEchoesSheet({
                   <Text style={[styles.sectionTitle, { color: theme.textTertiary }]}>
                     {sec.title}
                   </Text>
-                  {sec.items.map((card, idx) => (
-                    <View
-                      key={`${card.kind}-${card.passageId}-${card.highlightId ?? idx}`}
-                      style={[
-                        styles.echoCard,
-                        { backgroundColor: theme.background, borderColor: theme.border },
-                      ]}
-                    >
-                      <View style={styles.echoMetaRow}>
-                        <Text
-                          style={[styles.echoSource, { color: theme.accent }]}
-                          numberOfLines={1}
-                        >
-                          {card.source}
-                        </Text>
-                      </View>
-                      {card.provenance ? (
-                        <Text style={[styles.provenance, { color: theme.textTertiary }]}>
-                          {card.provenance}
-                        </Text>
-                      ) : null}
-                      <Text
-                        style={[styles.echoText, { color: theme.textPrimary }]}
-                        numberOfLines={5}
+                  {sec.items.map((card, idx) => {
+                    const cardKey = `${card.kind}-${card.passageId}-${card.highlightId ?? idx}`;
+                    const isSent = sentIds.has(cardKey);
+                    return (
+                      <View
+                        key={cardKey}
+                        style={[
+                          styles.echoCard,
+                          { backgroundColor: theme.background, borderColor: theme.border },
+                        ]}
                       >
-                        {card.text}
-                      </Text>
-                      {card.noteText ? (
-                        <View
-                          style={[
-                            styles.noteBubble,
-                            {
-                              borderLeftColor: theme.accent,
-                              backgroundColor: withAlpha(theme.accent, 0.08),
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.noteBubbleText, { color: theme.textSecondary }]}>
-                            Note: {card.noteText}
+                        <View style={styles.echoMetaRow}>
+                          <Text
+                            style={[styles.echoSource, { color: theme.accent }]}
+                            numberOfLines={1}
+                          >
+                            {card.source}
                           </Text>
                         </View>
-                      ) : null}
-                      <View style={styles.cardFooter}>
-                        {onOpenCard && card.kind !== 'past_entry' ? (
-                          <Pressable
-                            onPress={() => {
-                              onOpenCard(card);
-                              onClose();
-                            }}
-                            hitSlop={6}
-                          >
-                            <Text style={[styles.cardAction, { color: theme.accent }]}>
-                              Read in Word →
-                            </Text>
-                          </Pressable>
-                        ) : (
-                          <View />
-                        )}
-                        {onSendToJournal ? (
-                          <Pressable
-                            onPress={() => onSendToJournal(card.text, card.source)}
-                            hitSlop={6}
-                          >
-                            <Text style={[styles.cardActionMuted, { color: theme.textSecondary }]}>
-                              + Journal
-                            </Text>
-                          </Pressable>
+                        {card.provenance ? (
+                          <Text style={[styles.provenance, { color: theme.textTertiary }]}>
+                            {card.provenance}
+                          </Text>
                         ) : null}
+                        <Text
+                          style={[styles.echoText, { color: theme.textPrimary }]}
+                          numberOfLines={5}
+                        >
+                          {card.text}
+                        </Text>
+                        {card.noteText ? (
+                          <View
+                            style={[
+                              styles.noteBubble,
+                              {
+                                borderLeftColor: theme.accent,
+                                backgroundColor: withAlpha(theme.accent, 0.08),
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.noteBubbleText, { color: theme.textSecondary }]}>
+                              Note: {card.noteText}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <View style={styles.cardFooter}>
+                          {onOpenCard && card.kind !== 'past_entry' ? (
+                            <Pressable
+                              onPress={() => {
+                                onOpenCard(card);
+                                onClose();
+                              }}
+                              hitSlop={6}
+                              style={({ pressed }) => [styles.cardActionBtn, pressed && styles.pressed]}
+                              accessibilityRole="button"
+                            >
+                              <Text style={[styles.cardAction, { color: theme.accent }]}>
+                                Read in Word →
+                              </Text>
+                            </Pressable>
+                          ) : (
+                            <View />
+                          )}
+                          {onSendToJournal ? (
+                            <Pressable
+                              onPress={() => {
+                                if (isSent) return;
+                                onSendToJournal(card.text, card.source);
+                                setSentIds((prev) => new Set(prev).add(cardKey));
+                              }}
+                              disabled={isSent}
+                              hitSlop={6}
+                              style={({ pressed }) => [
+                                styles.cardActionBtn,
+                                pressed && !isSent && styles.pressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ disabled: isSent }}
+                              accessibilityLabel={
+                                isSent ? 'Sent to journal' : `Send ${card.source} to journal`
+                              }
+                            >
+                              <Text
+                                style={[
+                                  styles.cardActionMuted,
+                                  { color: isSent ? theme.accent : theme.textSecondary },
+                                ]}
+                              >
+                                {isSent ? 'Sent ✓' : '+ Journal'}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
                       </View>
-                    </View>
-                  ))}
+                    );
+                  })}
                 </View>
               ))
             )}
@@ -217,9 +260,11 @@ export function PassageEchoesSheet({
 }
 
 const styles = StyleSheet.create({
+  pressed: {
+    opacity: 0.6,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 18, 16, 0.46)',
     justifyContent: 'flex-end',
   },
   dismissArea: {
@@ -249,8 +294,9 @@ const styles = StyleSheet.create({
     fontSize: 19,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -339,7 +385,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 4,
+    paddingTop: 2,
+  },
+  cardActionBtn: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 4,
   },
   cardAction: {
     fontFamily: fontFamilies.sansSemibold,

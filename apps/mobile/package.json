@@ -34,6 +34,7 @@
     "expo-image-manipulator": "~56.0.26",
     "expo-image-picker": "~56.0.25",
     "expo-linking": "~56.0.19",
+    "expo-local-authentication": "~56.0.5",
     "expo-network": "~56.0.0",
     "expo-secure-store": "~56.0.4",
     "expo-sharing": "~56.0.0",

@@ -10,7 +10,7 @@
  * individual books or collections anytime in Word → Library → Browse Catalog.
  */
 
-import { type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -21,7 +21,14 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontFamilies, layout, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  layout,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import { formatBytes } from '../db/queries/settingsQueries';
 import { BottomSheetModal } from './BottomSheetModal';
@@ -33,6 +40,9 @@ export function OfflineEngineSheet(): ReactNode {
 }
 
 function OfflineEngineSheetInner(): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const {
     sheetVisible,
     phase,
@@ -67,7 +77,7 @@ function OfflineEngineSheetInner(): ReactNode {
       </Text>
       <Pressable
         onPress={handleClose}
-        hitSlop={12}
+        hitSlop={10}
         accessibilityRole="button"
         accessibilityLabel="Close"
         style={({ pressed }) => [styles.closeBtn, pressed && styles.closeBtnPressed]}
@@ -85,202 +95,207 @@ function OfflineEngineSheetInner(): ReactNode {
       maxHeight="88%"
       header={modalHeader}
     >
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
-          >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+        {phase === 'ready' ? (
+          <>
+            <Text style={styles.title}>Ready for private, offline echoes</Text>
+            <Text style={styles.subtitle}>
+              The core engine is installed on this device. Optional Church
+              Library books and the optional reranker add-on can be managed
+              anytime in Word → Library and Settings.
+            </Text>
 
-            {phase === 'ready' ? (
-              <>
-                <Text style={styles.title}>Ready for private, offline echoes</Text>
-                <Text style={styles.subtitle}>
-                  The core engine is installed on this device. Optional Church
-                  Library books and the optional reranker add-on can be managed
-                  anytime in Word → Library and Settings.
-                </Text>
-
-                <View style={styles.card}>
-                  <ComponentRow
-                    label="Voyage-4-Nano (512d INT8)"
-                    detail="Apache 2.0 · On-device embeddings & semantic search"
-                    done={groups.embedder.ready}
-                    sizeText={formatBytes(groups.embedder.totalBytes)}
-                  />
+            <View style={styles.card}>
+              <ComponentRow
+                label="Voyage-4-Nano (512d INT8)"
+                detail="Apache 2.0 · On-device embeddings & semantic search"
+                done={groups.embedder.ready}
+                sizeText={formatBytes(groups.embedder.totalBytes)}
+              />
+              <View style={styles.divider} />
+              <ComponentRow
+                label="World English Bible vectors"
+                detail="512d int8 · Optional Library packs in Word → Library"
+                done={groups.corpus.ready}
+                sizeText={formatBytes(groups.corpus.totalBytes)}
+              />
+              {groups.reranker.ready ? (
+                <>
                   <View style={styles.divider} />
                   <ComponentRow
-                    label="World English Bible vectors"
-                    detail="512d int8 · Optional Library packs in Word → Library"
-                    done={groups.corpus.ready}
-                    sizeText={formatBytes(groups.corpus.totalBytes)}
+                    label="Qwen3-Reranker-0.6B (Optional)"
+                    detail="Apache 2.0 · Passage judgment add-on installed"
+                    done
+                    sizeText={formatBytes(groups.reranker.totalBytes)}
                   />
-                  {groups.reranker.ready ? (
-                    <>
-                      <View style={styles.divider} />
-                      <ComponentRow
-                        label="Qwen3-Reranker-0.6B (Optional)"
-                        detail="Apache 2.0 · Passage judgment add-on installed"
-                        done
-                        sizeText={formatBytes(groups.reranker.totalBytes)}
-                      />
-                    </>
+                </>
+              ) : null}
+            </View>
+
+            <Pressable
+              onPress={() => setSheetVisible(false)}
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.closeBtnPressed]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryBtnText}>Return to Journal</Text>
+            </Pressable>
+          </>
+        ) : isBusy || phase === 'paused' ? (
+          <>
+            <Text style={styles.title}>
+              {phase === 'paused'
+                ? 'Download paused'
+                : 'Downloading offline engine'}
+            </Text>
+            <Text style={styles.subtitle}>
+              You can write or read Scripture right now while this finishes
+              quietly in the background.
+            </Text>
+
+            <View style={styles.card}>
+              <View style={styles.progressHeader}>
+                <Text style={styles.progressPct}>{pct}%</Text>
+                <Text style={styles.progressBytes}>
+                  {formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}
+                </Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${pct}%` }]} />
+              </View>
+              {activeArtifactLabel ? (
+                <View style={styles.activeRow}>
+                  {isBusy ? (
+                    <ActivityIndicator size="small" color={colors.accent} />
                   ) : null}
+                  <Text style={styles.activeLabel} numberOfLines={1}>
+                    {activeArtifactLabel}
+                  </Text>
                 </View>
+              ) : null}
 
-                <Pressable
-                  onPress={() => setSheetVisible(false)}
-                  style={styles.primaryBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.primaryBtnText}>Return to Journal</Text>
-                </Pressable>
-              </>
-            ) : isBusy || phase === 'paused' ? (
-              <>
-                <Text style={styles.title}>
-                  {phase === 'paused'
-                    ? 'Download paused'
-                    : 'Downloading offline engine'}
+              <View style={styles.divider} />
+              <ComponentRow
+                label="Voyage-4-Nano (INT8)"
+                detail={`${formatBytes(groups.embedder.downloadedBytes)} / ${formatBytes(groups.embedder.totalBytes)}`}
+                done={groups.embedder.ready}
+                sizeText={groups.embedder.ready ? 'Done' : ''}
+              />
+              <View style={styles.divider} />
+              <ComponentRow
+                label="Bible Scripture vectors"
+                detail={`${formatBytes(groups.corpus.downloadedBytes)} / ${formatBytes(groups.corpus.totalBytes)}`}
+                done={groups.corpus.ready}
+                sizeText={groups.corpus.ready ? 'Done' : ''}
+              />
+            </View>
+
+            <View style={styles.actionStack}>
+              <Pressable
+                onPress={() => setSheetVisible(false)}
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.closeBtnPressed]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryBtnText}>Journal while downloading</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (phase === 'paused') void startDownload();
+                  else void pauseDownload();
+                }}
+                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.closeBtnPressed]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {phase === 'paused' ? 'Resume download' : 'Pause'}
                 </Text>
-                <Text style={styles.subtitle}>
-                  You can write or read Scripture right now while this finishes
-                  quietly in the background.
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={styles.title}>Download the offline engine once</Text>
+            <Text style={styles.subtitle}>
+              Resonance runs 100% on your phone with zero cloud calls. Download
+              the core embedder once (~{formatBytes(totalBytes)}), or keep reading
+              Scripture now and set it up later in Settings.
+            </Text>
+
+            <View style={styles.card}>
+              <ComponentRow
+                label="Voyage-4-Nano (512d INT8)"
+                detail="Finds echoes across Scripture, notes & your books · Apache 2.0"
+                done={groups.embedder.ready}
+                sizeText={formatBytes(groups.embedder.totalBytes)}
+              />
+              <View style={styles.divider} />
+              <ComponentRow
+                label="World English Bible vectors"
+                detail="512d int8 index for Scripture echoes"
+                done={groups.corpus.ready}
+                sizeText="~4 MB"
+              />
+            </View>
+
+            <Text style={styles.libraryNote}>
+              Church Library packs and the optional Qwen3-Reranker (~583 MB) are
+              not required — add or remove them anytime in Word → Library or Settings.
+            </Text>
+
+            <Pressable
+              onPress={() => void setWifiOnly(!wifiOnly)}
+              style={({ pressed }) => [styles.wifiRow, pressed && styles.closeBtnPressed]}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: wifiOnly }}
+              accessibilityLabel="Prefer Wi-Fi"
+            >
+              <View style={styles.wifiTextWrap}>
+                <Text style={styles.wifiLabel}>Prefer Wi-Fi</Text>
+                <Text style={styles.wifiHint}>
+                  {wifiOnly
+                    ? `Recommended for the one-time ~${formatBytes(totalBytes)} core engine download.`
+                    : `Downloading over cellular data may use ~${formatBytes(totalBytes)} of your plan.`}
                 </Text>
+              </View>
+              <Switch
+                value={wifiOnly}
+                onValueChange={(v) => void setWifiOnly(v)}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor={colors.surface}
+              />
+            </Pressable>
 
-                <View style={styles.card}>
-                  <View style={styles.progressHeader}>
-                    <Text style={styles.progressPct}>{pct}%</Text>
-                    <Text style={styles.progressBytes}>
-                      {formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}
-                    </Text>
-                  </View>
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${pct}%` }]} />
-                  </View>
-                  {activeArtifactLabel ? (
-                    <View style={styles.activeRow}>
-                      {isBusy ? (
-                        <ActivityIndicator size="small" color={colors.accent} />
-                      ) : null}
-                      <Text style={styles.activeLabel} numberOfLines={1}>
-                        {activeArtifactLabel}
-                      </Text>
-                    </View>
-                  ) : null}
+            {errorMessage ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{errorMessage}</Text>
+              </View>
+            ) : null}
 
-                  <View style={styles.divider} />
-                  <ComponentRow
-                    label="Voyage-4-Nano (INT8)"
-                    detail={`${formatBytes(groups.embedder.downloadedBytes)} / ${formatBytes(groups.embedder.totalBytes)}`}
-                    done={groups.embedder.ready}
-                    sizeText={groups.embedder.ready ? 'Done' : ''}
-                  />
-                  <View style={styles.divider} />
-                  <ComponentRow
-                    label="Bible Scripture vectors"
-                    detail={`${formatBytes(groups.corpus.downloadedBytes)} / ${formatBytes(groups.corpus.totalBytes)}`}
-                    done={groups.corpus.ready}
-                    sizeText={groups.corpus.ready ? 'Done' : ''}
-                  />
-                </View>
-
-                <View style={styles.actionStack}>
-                  <Pressable
-                    onPress={() => setSheetVisible(false)}
-                    style={styles.primaryBtn}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.primaryBtnText}>Journal while downloading</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      if (phase === 'paused') void startDownload();
-                      else void pauseDownload();
-                    }}
-                    style={styles.secondaryBtn}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.secondaryBtnText}>
-                      {phase === 'paused' ? 'Resume download' : 'Pause'}
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
-            ) : (
-              <>
-                <Text style={styles.title}>Download the offline engine once</Text>
-                <Text style={styles.subtitle}>
-                  Resonance runs 100% on your phone with zero cloud calls. Download
-                  the core embedder once (~{formatBytes(totalBytes)}), or keep reading
-                  Scripture now and set it up later in Settings.
+            <View style={styles.actionStack}>
+              <Pressable
+                onPress={() => void startDownload()}
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.closeBtnPressed]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryBtnText}>
+                  Download core engine (~{formatBytes(totalBytes)})
                 </Text>
-
-                <View style={styles.card}>
-                  <ComponentRow
-                    label="Voyage-4-Nano (512d INT8)"
-                    detail="Finds echoes across Scripture, notes & your books · Apache 2.0"
-                    done={groups.embedder.ready}
-                    sizeText={formatBytes(groups.embedder.totalBytes)}
-                  />
-                  <View style={styles.divider} />
-                  <ComponentRow
-                    label="World English Bible vectors"
-                    detail="512d int8 index for Scripture echoes"
-                    done={groups.corpus.ready}
-                    sizeText="~4 MB"
-                  />
-                </View>
-
-                <Text style={styles.libraryNote}>
-                  Church Library packs and the optional Qwen3-Reranker (~583 MB) are
-                  not required — add or remove them anytime in Word → Library or Settings.
+              </Pressable>
+              <Pressable
+                onPress={() => void dismissFirstLaunchPrompt()}
+                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.closeBtnPressed]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.secondaryBtnText}>
+                  Not now — keep reading &amp; writing
                 </Text>
-
-                <View style={styles.wifiRow}>
-                  <View style={styles.wifiTextWrap}>
-                    <Text style={styles.wifiLabel}>Prefer Wi-Fi</Text>
-                    <Text style={styles.wifiHint}>
-                      {wifiOnly
-                        ? `Recommended for the one-time ~${formatBytes(totalBytes)} core engine download.`
-                        : `Downloading over cellular data may use ~${formatBytes(totalBytes)} of your plan.`}
-                    </Text>
-                  </View>
-                  <Switch
-                    value={wifiOnly}
-                    onValueChange={(v) => void setWifiOnly(v)}
-                    trackColor={{ false: colors.border, true: colors.accent }}
-                    thumbColor={colors.surface}
-                  />
-                </View>
-
-                {errorMessage ? (
-                  <View style={styles.errorBox}>
-                    <Text style={styles.errorText}>{errorMessage}</Text>
-                  </View>
-                ) : null}
-
-                <View style={styles.actionStack}>
-                  <Pressable
-                    onPress={() => void startDownload()}
-                    style={styles.primaryBtn}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.primaryBtnText}>
-                      Download core engine (~{formatBytes(totalBytes)})
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void dismissFirstLaunchPrompt()}
-                    style={styles.secondaryBtn}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.secondaryBtnText}>
-                      Not now — keep reading &amp; writing
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
-            )}
-          </ScrollView>
+              </Pressable>
+            </View>
+          </>
+        )}
+      </ScrollView>
     </BottomSheetModal>
   );
 }
@@ -296,6 +311,8 @@ function ComponentRow({
   done: boolean;
   sizeText: string;
 }): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <View style={styles.compRow}>
       <View style={styles.compLeft}>
@@ -314,203 +331,209 @@ function ComponentRow({
   );
 }
 
-const styles = StyleSheet.create({
-  scrollContent: {
-    gap: spacing.md,
-    paddingBottom: spacing.md,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: spacing.sm,
-  },
-  closeBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  closeBtnPressed: {
-    opacity: 0.65,
-  },
-  eyebrow: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11,
-    letterSpacing: 0.9,
-    color: colors.textTertiary,
-  },
-  goldMark: {
-    color: colors.resonance,
-  },
-  title: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 24,
-    lineHeight: 30,
-    color: colors.textPrimary,
-  },
-  subtitle: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.textSecondary,
-  },
-  libraryNote: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: colors.textTertiary,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: layout.cardPadding,
-    gap: spacing.sm,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-  },
-  compRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  compLeft: {
-    flex: 1,
-    gap: 2,
-  },
-  compTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  compLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  compDetail: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textTertiary,
-    marginLeft: 20,
-  },
-  compSize: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12.5,
-    color: colors.accent,
-  },
-  progressHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-  },
-  progressPct: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  progressBytes: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    color: colors.textTertiary,
-  },
-  progressTrack: {
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: colors.background,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: colors.accent,
-  },
-  activeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  activeLabel: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12.5,
-    color: colors.textSecondary,
-    flex: 1,
-  },
-  wifiRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: layout.cardPadding,
-    paddingVertical: spacing.md,
-    gap: spacing.md,
-  },
-  wifiTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  wifiLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  wifiHint: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textTertiary,
-  },
-  errorBox: {
-    backgroundColor: '#fdf2f2',
-    borderColor: '#e7c6c6',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.md,
-    padding: spacing.md,
-  },
-  errorText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: '#8f4444',
-  },
-  actionStack: {
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  primaryBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: radii.md,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  primaryBtnText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 15,
-    color: colors.surface,
-  },
-  secondaryBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    scrollContent: {
+      gap: spacing.md,
+      paddingBottom: spacing.md,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: spacing.sm,
+    },
+    closeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    closeBtnPressed: {
+      opacity: 0.65,
+    },
+    eyebrow: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      letterSpacing: 0.9,
+      color: colors.textTertiary,
+    },
+    goldMark: {
+      color: colors.resonance,
+    },
+    title: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 24,
+      lineHeight: 30,
+      color: colors.textPrimary,
+    },
+    subtitle: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 14,
+      lineHeight: 20,
+      color: colors.textSecondary,
+    },
+    libraryNote: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: colors.textTertiary,
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: layout.cardPadding,
+      gap: spacing.sm,
+    },
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+    },
+    compRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    compLeft: {
+      flex: 1,
+      gap: 2,
+    },
+    compTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    compLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    compDetail: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textTertiary,
+      marginLeft: 20,
+    },
+    compSize: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.accent,
+    },
+    progressHeader: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+    },
+    progressPct: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    progressBytes: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      color: colors.textTertiary,
+    },
+    progressTrack: {
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: colors.background,
+      overflow: 'hidden',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    progressFill: {
+      height: '100%',
+      backgroundColor: colors.accent,
+    },
+    activeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    activeLabel: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      color: colors.textSecondary,
+      flex: 1,
+    },
+    wifiRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: layout.cardPadding,
+      paddingVertical: spacing.md,
+      gap: spacing.md,
+    },
+    wifiTextWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    wifiLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    wifiHint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textTertiary,
+    },
+    errorBox: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.dangerBorder,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radii.md,
+      padding: spacing.md,
+    },
+    errorText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.danger,
+    },
+    actionStack: {
+      gap: spacing.sm,
+      marginTop: spacing.xs,
+    },
+    primaryBtn: {
+      minHeight: 46,
+      backgroundColor: colors.accent,
+      borderRadius: radii.md,
+      paddingVertical: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 15,
+      color: colors.surface,
+    },
+    secondaryBtn: {
+      minHeight: 44,
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingVertical: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    secondaryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+  });
+}

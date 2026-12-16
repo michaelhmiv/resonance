@@ -7,10 +7,11 @@
  * restore flow.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,7 +19,14 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import {
   isCreditsBackendConfigured,
   loadAvailableCreditPacks,
@@ -42,6 +50,10 @@ export function CreditPacksModal({
   onPurchased,
   onOpenRecoveryRestore,
 }: Props): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+
   const [packs, setPacks] = useState<DisplayCreditPack[]>([]);
   const [loading, setLoading] = useState(false);
   const [purchasingId, setPurchasingId] = useState<string | null>(null);
@@ -86,7 +98,12 @@ export function CreditPacksModal({
         if (!purchasingId) onClose();
       }}
     >
-      <View style={styles.screen}>
+      <View
+        style={[
+          styles.screen,
+          { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+        ]}
+      >
         <View style={styles.header}>
           <Text style={styles.title}>
             {isTopUp ? 'Top Up Credits' : 'Resonance Cloud Credits'}
@@ -94,14 +111,21 @@ export function CreditPacksModal({
           <Pressable
             onPress={onClose}
             disabled={purchasingId !== null}
-            hitSlop={10}
+            hitSlop={8}
+            style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
             accessibilityLabel="Close credit packs"
           >
-            <Feather name="x" size={22} color={colors.textPrimary} />
+            <Feather name="x" size={20} color={colors.textPrimary} />
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.body,
+            { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+          ]}
+        >
           <View style={styles.pledgeBox}>
             <Feather name="shield" size={15} color={colors.accent} />
             <Text style={styles.pledgeText}>
@@ -154,10 +178,15 @@ export function CreditPacksModal({
                       <Pressable
                         disabled={disabled}
                         onPress={() => void handleBuy(pack)}
-                        style={[styles.buyBtn, disabled && styles.btnDisabled]}
+                        style={({ pressed }) => [
+                          styles.buyBtn,
+                          disabled && styles.btnDisabled,
+                          pressed && !disabled && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
                       >
                         {busy ? (
-                          <ActivityIndicator size="small" color="#ffffff" />
+                          <ActivityIndicator size="small" color={colors.surface} />
                         ) : (
                           <Text style={styles.buyBtnText}>{pack.displayPrice}</Text>
                         )}
@@ -181,7 +210,8 @@ export function CreditPacksModal({
                 onOpenRecoveryRestore();
               }}
               disabled={purchasingId !== null}
-              style={styles.restoreLink}
+              style={({ pressed }) => [styles.restoreLink, pressed && styles.pressed]}
+              accessibilityRole="button"
             >
               <Feather name="key" size={14} color={colors.accent} />
               <Text style={styles.restoreLinkText}>
@@ -195,157 +225,171 @@ export function CreditPacksModal({
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  title: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  body: {
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  pledgeBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: '#f3efe6',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pledgeText: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.textSecondary,
-  },
-  noticeBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: spacing.sm,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  noticeText: {
-    flex: 1,
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textSecondary,
-  },
-  errorText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: '#a85c5c',
-  },
-  loaderWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-    gap: spacing.sm,
-  },
-  packList: {
-    gap: spacing.sm,
-  },
-  packCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-  },
-  packTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  packTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  packCredits: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 16,
-    color: colors.textPrimary,
-  },
-  packLabel: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-  hint: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
-  badge: {
-    backgroundColor: '#ece6da',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radii.sm,
-  },
-  badgeText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11,
-    color: colors.accent,
-  },
-  buyBtn: {
-    minWidth: 78,
-    backgroundColor: colors.accent,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    borderRadius: radii.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buyBtnText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: '#ffffff',
-  },
-  btnDisabled: {
-    opacity: 0.45,
-  },
-  finePrint: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.textTertiary,
-  },
-  restoreLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: spacing.sm,
-  },
-  restoreLinkText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.accent,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    title: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    body: {
+      padding: spacing.lg,
+      gap: spacing.md,
+    },
+    pledgeBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    pledgeText: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textSecondary,
+    },
+    noticeBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      padding: spacing.sm,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    noticeText: {
+      flex: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textSecondary,
+    },
+    errorText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.danger,
+    },
+    loaderWrap: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.xl,
+      gap: spacing.sm,
+    },
+    packList: {
+      gap: spacing.sm,
+    },
+    packCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.md,
+    },
+    packTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    packTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    packCredits: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    packLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    hint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    badge: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: radii.sm,
+    },
+    badgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.accent,
+    },
+    buyBtn: {
+      minWidth: 78,
+      minHeight: 40,
+      backgroundColor: colors.accent,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      borderRadius: radii.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    buyBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.surface,
+    },
+    btnDisabled: {
+      opacity: 0.45,
+    },
+    finePrint: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      lineHeight: 18,
+      color: colors.textTertiary,
+    },
+    restoreLink: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      minHeight: 44,
+      paddingVertical: spacing.sm,
+    },
+    restoreLinkText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+  });
+}

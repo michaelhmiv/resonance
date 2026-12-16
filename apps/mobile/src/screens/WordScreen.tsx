@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
-import { Feather } from '@expo/vector-icons';
 import type { LibraryBook, PersonalWorkMetadata } from '@resonance/core';
 import { DataLayerProvider } from '@resonance/core/data-layer-context';
 import { WordScreen as SharedWordScreen, type WordBackgroundStatus } from '@resonance/screens';
-import { colors, fontFamilies, spacing } from '@resonance/theme';
 import type { TabParamList } from '../navigation/RootNavigator';
 import { MobileDataLayer } from '../data/mobileDataLayer';
 import { getPersonalWork } from '../db/queries/libraryQueries';
@@ -13,10 +12,16 @@ import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import { PersonalLibraryImportModal } from '../components/PersonalLibraryImportModal';
 import { LibraryCatalogModal } from '../components/LibraryCatalogModal';
+import {
+  HeaderEngineDownloadPill,
+  HeaderSettingsButton,
+  headerChromeStyles,
+} from '../components/HeaderChrome';
 
 export function WordScreen(): ReactNode {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<TabParamList, 'Word'>>();
+  const insets = useSafeAreaInsets();
   const dataLayer = useMemo(() => new MobileDataLayer(), []);
 
   // Personal library revision trigger so LibraryBrowser refreshes immediately after Stage 1 save
@@ -25,10 +30,6 @@ export function WordScreen(): ReactNode {
   // Offline engine & Church Library catalog download state
   const catalogRevision = useOfflineEngineStore((s) => s.catalogRevision);
   const activeCatalogDownload = useOfflineEngineStore((s) => s.activeCatalogDownload);
-  const enginePhase = useOfflineEngineStore((s) => s.phase);
-  const downloadedBytes = useOfflineEngineStore((s) => s.downloadedBytes);
-  const totalBytes = useOfflineEngineStore((s) => s.totalBytes);
-  const setEngineSheetVisible = useOfflineEngineStore((s) => s.setSheetVisible);
 
   const [catalogVisible, setCatalogVisible] = useState(false);
   const [importModalVisible, setImportModalVisible] = useState(false);
@@ -39,24 +40,23 @@ export function WordScreen(): ReactNode {
     chapter?: number;
     verse?: number;
     passageId?: number;
+    nonce: number;
   } | null>(null);
 
   // Sync incoming route params (e.g. from Patterns -> Explore Bookshelf, Journal -> Word, or BackgroundActivityBar -> Open)
-  const routeBookId = route.params?.bookId;
-  const routeChapter = route.params?.chapter;
-  const routeVerse = route.params?.verse;
-  const routePassageId = route.params?.passageId;
+  const routeParams = route.params;
 
   useEffect(() => {
-    if (routeBookId) {
-      setLocalDeepLink({
-        bookId: routeBookId,
-        chapter: routeChapter,
-        verse: routeVerse,
-        passageId: routePassageId,
-      });
+    if (routeParams?.bookId) {
+      setLocalDeepLink((prev) => ({
+        bookId: routeParams.bookId!,
+        chapter: routeParams.chapter,
+        verse: routeParams.verse,
+        passageId: routeParams.passageId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
     }
-  }, [routeBookId, routeChapter, routeVerse, routePassageId]);
+  }, [routeParams]);
 
   // Tapping the active Word tab resets ReadingView/Search back to browse
   useEffect(() => {
@@ -65,6 +65,7 @@ export function WordScreen(): ReactNode {
         addListener?: (event: string, cb: () => void) => () => void;
       }
     ).addListener?.('tabPress', () => {
+      setLocalDeepLink(null);
       setResetSignal((n) => n + 1);
     });
     return () => unsub?.();
@@ -72,40 +73,17 @@ export function WordScreen(): ReactNode {
 
   // Wire consistent Settings gear + background engine pill in React Navigation header
   useEffect(() => {
-    const showEnginePill = enginePhase === 'downloading' || enginePhase === 'paused';
-    const pct =
-      totalBytes > 0
-        ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
-        : 0;
-
     navigation.setOptions({
       headerRight: () => (
-        <View style={styles.headerRight}>
-          {showEnginePill ? (
-            <Pressable
-              onPress={() => setEngineSheetVisible(true)}
-              hitSlop={8}
-              style={styles.downloadPill}
-              accessibilityRole="button"
-              accessibilityLabel={`Offline engine download ${pct}%`}
-            >
-              <Text style={styles.downloadPillText}>
-                {enginePhase === 'paused' ? `❚❚ ${pct}%` : `↓ ${pct}%`}
-              </Text>
-            </Pressable>
-          ) : null}
-          <Pressable
+        <View style={headerChromeStyles.headerRight}>
+          <HeaderEngineDownloadPill />
+          <HeaderSettingsButton
             onPress={() => navigation.navigate('Settings' as never)}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-          >
-            <Feather name="settings" size={20} color={colors.textSecondary} />
-          </Pressable>
+          />
         </View>
       ),
     });
-  }, [navigation, enginePhase, downloadedBytes, totalBytes, setEngineSheetVisible]);
+  }, [navigation]);
 
   // Live catalog download banner for the Word browse view.
   // Personal Library Stage 1 (loading) & Stage 2 (embedding) are shown globally
@@ -164,7 +142,11 @@ export function WordScreen(): ReactNode {
   }, []);
 
   const handleOpenBookDirect = useCallback((bookId: string) => {
-    setLocalDeepLink({ bookId });
+    setLocalDeepLink((prev) => ({ bookId, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
+  const handleExitReading = useCallback(() => {
+    setLocalDeepLink(null);
   }, []);
 
   return (
@@ -182,6 +164,9 @@ export function WordScreen(): ReactNode {
         initialChapter={localDeepLink?.chapter}
         initialVerse={localDeepLink?.verse}
         initialPassageId={localDeepLink?.passageId}
+        deepLinkNonce={localDeepLink?.nonce}
+        onExitReading={handleExitReading}
+        bottomInset={insets.bottom}
       />
       <LibraryCatalogModal
         visible={catalogVisible}
@@ -197,25 +182,3 @@ export function WordScreen(): ReactNode {
     </DataLayerProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginRight: spacing.md,
-  },
-  downloadPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#f3ede2',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  downloadPillText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 11.5,
-    color: colors.accent,
-  },
-});

@@ -9,10 +9,12 @@
  *     reinstall to rotate their key on Railway and restore exact remaining credits.
  */
 
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -22,8 +24,15 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatCredits } from '@resonance/core';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import { recoverWalletWithPass } from '../openrouter/creditsService';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 
@@ -43,6 +52,9 @@ export function RecoveryPassModal({
   creditsSummary,
   onClose,
 }: Props): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
   const updateWalletMeta = useOpenRouterStore((s) => s.updateWalletMeta);
 
   const [inputCode, setInputCode] = useState('');
@@ -113,22 +125,40 @@ export function RecoveryPassModal({
       presentationStyle="pageSheet"
       onRequestClose={handleDismiss}
     >
-      <View style={styles.screen}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={[
+          styles.screen,
+          { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+        ]}
+      >
         <View style={styles.header}>
           <Text style={styles.title}>
             {isShowingPass ? 'Save Your Recovery Pass' : 'Restore Credits'}
           </Text>
-          <Pressable onPress={handleDismiss} hitSlop={10}>
-            <Feather name="x" size={22} color={colors.textPrimary} />
+          <Pressable
+            onPress={handleDismiss}
+            hitSlop={8}
+            style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Close recovery pass"
+          >
+            <Feather name="x" size={20} color={colors.textPrimary} />
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={[
+            styles.body,
+            { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
           {isShowingPass && displayPass ? (
             <>
               {restoredCredits != null ? (
                 <View style={styles.successBanner}>
-                  <Feather name="check-circle" size={16} color="#3f734e" />
+                  <Feather name="check-circle" size={16} color={colors.success} />
                   <Text style={styles.successText}>
                     Restored {formatCredits(restoredCredits)}! For security, your previous
                     Recovery Pass was replaced with the new one below.
@@ -136,7 +166,7 @@ export function RecoveryPassModal({
                 </View>
               ) : creditsSummary != null ? (
                 <View style={styles.successBanner}>
-                  <Feather name="check-circle" size={16} color="#3f734e" />
+                  <Feather name="check-circle" size={16} color={colors.success} />
                   <Text style={styles.successText}>
                     {formatCredits(creditsSummary)} active on this device.
                   </Text>
@@ -155,14 +185,22 @@ export function RecoveryPassModal({
                 </Text>
               </View>
 
-              <Pressable onPress={() => void handleSharePass()} style={styles.ghostBtn}>
+              <Pressable
+                onPress={() => void handleSharePass()}
+                style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+              >
                 <Feather name="share" size={15} color={colors.textPrimary} />
                 <Text style={styles.ghostBtnText}>
                   {sharedOnce ? 'Share / Save Again' : 'Copy or Save to Notes / Password Manager'}
                 </Text>
               </Pressable>
 
-              <Pressable onPress={handleConfirmSaved} style={styles.primaryBtn}>
+              <Pressable
+                onPress={handleConfirmSaved}
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+              >
                 <Text style={styles.primaryBtnText}>I&apos;ve saved my Recovery Pass</Text>
               </Pressable>
             </>
@@ -178,7 +216,7 @@ export function RecoveryPassModal({
                 value={inputCode}
                 onChangeText={setInputCode}
                 placeholder="RES-XXXX-XXXX-XXXX-XXXX"
-                placeholderTextColor={colors.textTertiary}
+                placeholderTextColor={colors.placeholder}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 style={styles.input}
@@ -189,13 +227,15 @@ export function RecoveryPassModal({
               <Pressable
                 disabled={restoring || inputCode.trim().length < 16}
                 onPress={() => void handleRestore()}
-                style={[
+                style={({ pressed }) => [
                   styles.primaryBtn,
                   (restoring || inputCode.trim().length < 16) && styles.btnDisabled,
+                  pressed && !(restoring || inputCode.trim().length < 16) && styles.pressed,
                 ]}
+                accessibilityRole="button"
               >
                 {restoring ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
+                  <ActivityIndicator size="small" color={colors.surface} />
                 ) : (
                   <Text style={styles.primaryBtnText}>Restore Remaining Credits</Text>
                 )}
@@ -203,120 +243,134 @@ export function RecoveryPassModal({
             </>
           )}
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  title: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  body: {
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  desc: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    lineHeight: 20,
-    color: colors.textSecondary,
-  },
-  successBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: '#eef5f0',
-    borderWidth: 1,
-    borderColor: '#c5dccb',
-  },
-  successText: {
-    flex: 1,
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#2f5a3c',
-  },
-  passBox: {
-    padding: spacing.lg,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.accent,
-    alignItems: 'center',
-  },
-  passCode: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 17,
-    letterSpacing: 1.1,
-    color: colors.textPrimary,
-    textAlign: 'center',
-  },
-  input: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 15,
-    letterSpacing: 0.8,
-    color: colors.textPrimary,
-  },
-  errorText: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 13,
-    color: '#a85c5c',
-  },
-  primaryBtn: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    borderRadius: radii.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 14,
-    color: '#ffffff',
-  },
-  ghostBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 11,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  ghostBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  btnDisabled: {
-    opacity: 0.45,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    title: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    body: {
+      padding: spacing.lg,
+      gap: spacing.md,
+    },
+    desc: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 20,
+      color: colors.textSecondary,
+    },
+    successBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.successSoft,
+      borderWidth: 1,
+      borderColor: colors.successBorder,
+    },
+    successText: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.success,
+    },
+    passBox: {
+      padding: spacing.lg,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: colors.accent,
+      alignItems: 'center',
+    },
+    passCode: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 17,
+      letterSpacing: 1.1,
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    input: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radii.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      letterSpacing: 0.8,
+      color: colors.textPrimary,
+    },
+    errorText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.danger,
+    },
+    primaryBtn: {
+      minHeight: 46,
+      backgroundColor: colors.accent,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+      borderRadius: radii.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 14,
+      color: colors.surface,
+    },
+    ghostBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 11,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    ghostBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    btnDisabled: {
+      opacity: 0.45,
+    },
+  });
+}

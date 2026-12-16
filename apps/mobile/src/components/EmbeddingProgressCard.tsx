@@ -10,7 +10,7 @@
  *   - Books are waiting on the Offline Engine download (`waiting_engine`)
  */
 
-import { type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -20,7 +20,13 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontFamilies, radii, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import {
@@ -43,6 +49,9 @@ export function EmbeddingProgressCard({
   style,
   onOpenEngineSheet,
 }: EmbeddingProgressCardProps): ReactNode {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const embeddingProgress = usePersonalLibraryStore((s) => s.embeddingProgress);
   const works = usePersonalLibraryStore((s) => s.works);
   const pauseEmbeddingQueue = usePersonalLibraryStore((s) => s.pauseEmbeddingQueue);
@@ -95,7 +104,7 @@ export function EmbeddingProgressCard({
           </View>
           <Pressable
             onPress={() => pauseEmbeddingQueue()}
-            style={styles.actionBtn}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Pause embedding"
           >
@@ -136,7 +145,7 @@ export function EmbeddingProgressCard({
           </View>
           <Pressable
             onPress={() => pauseEmbeddingQueue()}
-            style={styles.actionBtn}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Pause embedding"
           >
@@ -150,7 +159,7 @@ export function EmbeddingProgressCard({
           <Feather
             name={openRouterEmbedReady ? 'cloud' : 'smartphone'}
             size={11}
-            color={openRouterEmbedReady ? '#2f603d' : '#34506b'}
+            color={openRouterEmbedReady ? colors.success : colors.accent}
           />
           <Text style={styles.caption}>
             {openRouterEmbedReady
@@ -167,7 +176,7 @@ export function EmbeddingProgressCard({
     return (
       <View style={[styles.card, styles.errorCard, compact && styles.cardCompact, style]}>
         <View style={styles.topRow}>
-          <Feather name="alert-circle" size={16} color="#a85c5c" />
+          <Feather name="alert-circle" size={16} color={colors.danger} />
           <View style={styles.flexOne}>
             <Text style={[styles.title, styles.errorTitle]} numberOfLines={1}>
               Embedding paused
@@ -186,7 +195,7 @@ export function EmbeddingProgressCard({
             onPress={() =>
               void processEmbeddingQueue({ force: true, retryErrors: true })
             }
-            style={styles.retryBtn}
+            style={({ pressed }) => [styles.retryBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Retry embedding"
           >
@@ -195,7 +204,7 @@ export function EmbeddingProgressCard({
           </Pressable>
           <Pressable
             onPress={() => clearEmbeddingError()}
-            style={styles.actionBtn}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Dismiss error"
           >
@@ -228,7 +237,7 @@ export function EmbeddingProgressCard({
               onOpenEngineSheet?.();
               setEngineSheetVisible(true);
             }}
-            style={styles.actionBtn}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Open Offline Engine"
           >
@@ -244,111 +253,119 @@ export function EmbeddingProgressCard({
   return null;
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#f5f1e8',
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    gap: 8,
-  },
-  cardCompact: {
-    borderRadius: 0,
-    borderLeftWidth: 0,
-    borderRightWidth: 0,
-    borderTopWidth: 0,
-  },
-  errorCard: {
-    backgroundColor: '#fbf2ef',
-    borderColor: '#e3c4bc',
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  flexOne: {
-    flex: 1,
-    minWidth: 0,
-  },
-  title: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  sub: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-  track: {
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: colors.border,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: 3,
-    backgroundColor: colors.accent,
-  },
-  fillLoading: {
-    width: '28%',
-    opacity: 0.7,
-  },
-  engineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  caption: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 11,
-    color: colors.textTertiary,
-  },
-  actionBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  actionBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  errorTitle: {
-    color: '#a85c5c',
-  },
-  errorBody: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 2,
-    lineHeight: 17,
-  },
-  errorActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  retryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  retryBtnText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 12,
-    color: colors.surface,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    card: {
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm + 2,
+      gap: 8,
+    },
+    cardCompact: {
+      borderRadius: 0,
+      borderLeftWidth: 0,
+      borderRightWidth: 0,
+      borderTopWidth: 0,
+    },
+    errorCard: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.dangerBorder,
+    },
+    pressed: {
+      opacity: 0.65,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    flexOne: {
+      flex: 1,
+      minWidth: 0,
+    },
+    title: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    sub: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    track: {
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+    },
+    fill: {
+      height: '100%',
+      borderRadius: 3,
+      backgroundColor: colors.accent,
+    },
+    fillLoading: {
+      width: '28%',
+      opacity: 0.7,
+    },
+    engineRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    caption: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+    },
+    actionBtn: {
+      minHeight: 30,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+    },
+    actionBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    errorTitle: {
+      color: colors.danger,
+    },
+    errorBody: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+      lineHeight: 17,
+    },
+    errorActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    retryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 32,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+      backgroundColor: colors.accent,
+    },
+    retryBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.surface,
+    },
+  });
+}

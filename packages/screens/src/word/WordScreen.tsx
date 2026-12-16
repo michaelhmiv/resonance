@@ -9,6 +9,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -22,7 +23,14 @@ import {
   XIcon,
 } from '@resonance/ui';
 
-import { colors, fontFamilies, layout, radii, screenContainer, spacing } from '@resonance/theme';
+import {
+  fontFamilies,
+  layout,
+  radii,
+  spacing,
+  useThemeColors,
+  type ThemeColors,
+} from '@resonance/theme';
 import {
   getCachedSync,
   resolveBibleBookName,
@@ -73,6 +81,12 @@ interface WordScreenProps {
   initialVerse?: number;
   /** Deep-link: scroll to this Library passage ID */
   initialPassageId?: number;
+  /** Incrementing nonce so repeated deep-links to the exact same verse/book re-open cleanly. */
+  deepLinkNonce?: number;
+  /** Optional callback fired when exiting ReadingView so mobile host can clear local deep-link state. */
+  onExitReading?: () => void;
+  /** Optional bottom safe-area inset forwarded to full-screen reader modals. */
+  bottomInset?: number;
 }
 
 export function WordScreen({
@@ -88,7 +102,13 @@ export function WordScreen({
   initialChapter,
   initialVerse,
   initialPassageId,
+  deepLinkNonce = 0,
+  onExitReading,
+  bottomInset = 0,
 }: WordScreenProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [surface, setSurface] = useState<'scripture' | 'library'>('scripture');
   const [translation, setTranslation] = useState<Translation>(() => {
     const cached = getCachedSync<{ translation?: string }>('/api/settings');
@@ -115,9 +135,11 @@ export function WordScreen({
   useEffect(() => {
     if (resetSignal !== prevResetSignalRef.current) {
       prevResetSignalRef.current = resetSignal;
+      appliedDeepLinkKeyRef.current = null;
       setView({ name: 'browse' });
+      onExitReading?.();
     }
-  }, [resetSignal]);
+  }, [resetSignal, onExitReading]);
 
   // Load saved translation preference on mount
   useEffect(() => {
@@ -170,7 +192,7 @@ export function WordScreen({
   // Apply deep-link on mount or whenever deep-link props change
   useEffect(() => {
     if (!initialBook) return;
-    const key = `${initialBook}|${initialChapter ?? ''}|${initialVerse ?? ''}|${initialPassageId ?? ''}`;
+    const key = `${initialBook}|${initialChapter ?? ''}|${initialVerse ?? ''}|${initialPassageId ?? ''}|${deepLinkNonce}`;
     if (appliedDeepLinkKeyRef.current === key) return;
     appliedDeepLinkKeyRef.current = key;
 
@@ -200,7 +222,15 @@ export function WordScreen({
         targetPassageId: initialPassageId,
       });
     }
-  }, [initialBook, initialChapter, initialVerse, initialPassageId, translation, resolveTotalChapters]);
+  }, [
+    initialBook,
+    initialChapter,
+    initialVerse,
+    initialPassageId,
+    deepLinkNonce,
+    translation,
+    resolveTotalChapters,
+  ]);
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -313,10 +343,12 @@ export function WordScreen({
   );
 
   const handleExitReading = useCallback(() => {
+    appliedDeepLinkKeyRef.current = null;
     setView({ name: 'browse' });
     setContinueDismissed(false);
     refreshLastReadPosition();
-  }, [refreshLastReadPosition]);
+    onExitReading?.();
+  }, [refreshLastReadPosition, onExitReading]);
 
   const handleResumeReading = useCallback(() => {
     if (!lastReadPosition) return;
@@ -361,6 +393,7 @@ export function WordScreen({
         onBack={handleExitReading}
         initialVerse={view.targetVerse}
         initialPassageId={view.targetPassageId}
+        bottomInset={bottomInset}
       />
     );
   }
@@ -389,7 +422,10 @@ export function WordScreen({
         <Pressable
           onPress={() => setContinueDismissed(true)}
           hitSlop={8}
-          style={styles.continueDismissBtn}
+          style={({ pressed }) => [
+            styles.continueDismissBtn,
+            pressed && styles.pressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Dismiss continue reading"
         >
@@ -447,7 +483,7 @@ export function WordScreen({
     ) : null;
 
   return (
-    <View style={screenContainer}>
+    <View style={styles.screen}>
       <View style={styles.subHeader}>
         <View style={styles.toggle}>
           {(['scripture', 'library'] as const).map((s) => {
@@ -457,8 +493,12 @@ export function WordScreen({
               <Pressable
                 key={s}
                 onPress={() => setSurface(s)}
-                style={[styles.toggleItem, active && styles.toggleItemActive]}
-                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.toggleItem,
+                  active && styles.toggleItemActive,
+                  pressed && !active && styles.pressed,
+                ]}
+                accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
               >
                 <Text
@@ -485,7 +525,7 @@ export function WordScreen({
           <Pressable
             onPress={() => setView({ name: 'notebook' })}
             hitSlop={8}
-            style={styles.iconBtn}
+            style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Commonplace Book (Highlights and Notes)"
           >
@@ -494,7 +534,7 @@ export function WordScreen({
           <Pressable
             onPress={() => setView({ name: 'search' })}
             hitSlop={8}
-            style={styles.iconBtn}
+            style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Search"
           >
@@ -504,7 +544,7 @@ export function WordScreen({
             <Pressable
               onPress={onOpenSettings}
               hitSlop={8}
-              style={styles.iconBtn}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Settings"
             >
@@ -534,143 +574,150 @@ export function WordScreen({
   );
 }
 
-const styles = StyleSheet.create({
-  pressed: {
-    opacity: 0.65,
-  },
-  subHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: layout.screenPaddingX,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  toggle: {
-    flexDirection: 'row',
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: 2,
-  },
-  toggleItem: {
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: radii.sm,
-  },
-  toggleItemActive: {
-    backgroundColor: colors.accent,
-  },
-  toggleText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13.5,
-    color: colors.textSecondary,
-  },
-  toggleTextActive: {
-    color: colors.surface,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.sm,
-  },
-  browseHeaderStack: {
-    gap: spacing.sm,
-  },
-  continueCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingLeft: spacing.md,
-    paddingRight: spacing.xs,
-    paddingVertical: spacing.sm,
-  },
-  continueCardMain: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  continueTextCol: {
-    flex: 1,
-    gap: 1,
-  },
-  continueLabel: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 11,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    color: colors.textTertiary,
-  },
-  continueRef: {
-    fontFamily: fontFamilies.serifSemibold,
-    fontSize: 16,
-    color: colors.textPrimary,
-  },
-  continueAction: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.accent,
-  },
-  continueDismissBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 2,
-  },
-  bgStatusCard: {
-    backgroundColor: '#f6f1e7',
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.accentMuted,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    gap: 6,
-  },
-  bgStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  bgStatusLabel: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  bgStatusDetail: {
-    fontFamily: fontFamilies.sans,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
-  bgStatusPct: {
-    fontFamily: fontFamilies.sansSemibold,
-    fontSize: 12.5,
-    color: colors.accent,
-  },
-  bgProgressTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
-    overflow: 'hidden',
-  },
-  bgProgressFill: {
-    height: '100%',
-    backgroundColor: colors.accent,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    pressed: {
+      opacity: 0.6,
+    },
+    subHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: layout.screenPaddingX,
+      paddingVertical: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    toggle: {
+      flexDirection: 'row',
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      padding: 2,
+    },
+    toggleItem: {
+      minHeight: 34,
+      justifyContent: 'center',
+      paddingVertical: 6,
+      paddingHorizontal: 14,
+      borderRadius: radii.sm,
+    },
+    toggleItemActive: {
+      backgroundColor: colors.accent,
+    },
+    toggleText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.textSecondary,
+    },
+    toggleTextActive: {
+      color: colors.surface,
+    },
+    headerRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    iconBtn: {
+      width: 40,
+      height: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radii.sm,
+    },
+    browseHeaderStack: {
+      gap: spacing.sm,
+    },
+    continueCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingLeft: spacing.md,
+      paddingRight: spacing.xs,
+      paddingVertical: spacing.sm,
+    },
+    continueCardMain: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    continueTextCol: {
+      flex: 1,
+      gap: 1,
+    },
+    continueLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11,
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    continueRef: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    continueAction: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    continueDismissBtn: {
+      width: 36,
+      height: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginLeft: 2,
+    },
+    bgStatusCard: {
+      backgroundColor: colors.accentSoft,
+      borderRadius: radii.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.accentMuted,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      gap: 6,
+    },
+    bgStatusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    bgStatusLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    bgStatusDetail: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    bgStatusPct: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 12.5,
+      color: colors.accent,
+    },
+    bgProgressTrack: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+    },
+    bgProgressFill: {
+      height: '100%',
+      backgroundColor: colors.accent,
+    },
+  });

@@ -6,7 +6,7 @@
  * Resonance is curation, not generation — no AI-written content.
  */
 
-import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -18,6 +18,12 @@ import {
 } from 'react-native';
 import { useDataLayer } from '@resonance/core/data-layer-context';
 import { type JournalSegment, type ResonanceResult, type ResonanceCard, getCachedSync } from '@resonance/core';
+import {
+  fontFamilies,
+  useThemeColors,
+  webFontWeight,
+  type ThemeColors,
+} from '@resonance/theme';
 
 interface VerseOfDay {
   book: string;
@@ -37,6 +43,8 @@ interface JournalScreenProps {
 }
 
 export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScreenProps): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useDataLayer();
   // Read both lists from cache synchronously. If the user previously visited
   // this tab, the journal entries and verse-of-day paint on the first render
@@ -185,18 +193,10 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
     }
   }, [currentText, segments, dataLayer]);
 
-  const handleDelete = useCallback(async (id: string) => {
-    await dataLayer.deleteSegment(id);
-    setSegments(segments.filter(s => s.id !== id));
-    // Clean up resonance state
-    setResonanceMap(prev => { const next = { ...prev }; delete next[id]; return next; });
-    setExpandedFootnotes(prev => { const next = new Set(prev); next.delete(id); return next; });
-  }, [segments, dataLayer]);
-
   if (loading) {
     return (
       <View style={[styles.container, styles.center]}>
-        <ActivityIndicator color="#8b7355" size="small" />
+        <ActivityIndicator color={colors.accent} size="small" />
       </View>
     );
   }
@@ -204,7 +204,11 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
   const textSegs = segments.filter(s => s.segment_type === 'text' && s.text);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
       {/* Date divider */}
       <View style={styles.dateDivider}>
         <View style={styles.dateLine} />
@@ -248,10 +252,15 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
                 {/* ✦ footnote toggle */}
                 <Pressable
                   onPress={() => toggleFootnote(seg.id, seg.text!)}
-                  style={styles.footnoteBtn}
-                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.footnoteBtn,
+                    isExpanded && styles.footnoteBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                  hitSlop={6}
                   accessibilityRole="button"
                   accessibilityLabel="Show matching passages"
+                  accessibilityState={{ expanded: isExpanded }}
                 >
                   <Text style={[styles.footnoteMark, isExpanded && styles.footnoteMarkActive]}>
                     ✦
@@ -265,7 +274,7 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
               <View style={styles.footnoteCards}>
                 {isLoading ? (
                   <View style={styles.resonanceHint}>
-                    <ActivityIndicator size="small" color="#8b7355" />
+                    <ActivityIndicator size="small" color={colors.accent} />
                     <Text style={styles.resonanceText}>Finding resonance…</Text>
                   </View>
                 ) : hasResonance ? (
@@ -292,12 +301,21 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
         value={currentText}
         onChangeText={setCurrentText}
         placeholder="Whatever is real…"
-        placeholderTextColor="#b8b0a4"
+        placeholderTextColor={colors.placeholder}
         multiline
+        textAlignVertical="top"
       />
 
       {currentText.trim().length > 0 && (
-        <Pressable onPress={handleSave} style={styles.saveButton} disabled={saving}>
+        <Pressable
+          onPress={handleSave}
+          style={({ pressed }) => [
+            styles.saveButton,
+            pressed && styles.pressed,
+          ]}
+          disabled={saving}
+          accessibilityRole="button"
+        >
           <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save entry'}</Text>
         </Pressable>
       )}
@@ -307,7 +325,16 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
 
 // ── Resonance card group (rendered beneath each expanded ✦) ──────────────
 
-function ResonanceCardGroup({ result, onNavigateToBook }: { result: ResonanceResult; onNavigateToBook?: (bookId: string) => void }): ReactNode {
+function ResonanceCardGroup({
+  result,
+  onNavigateToBook,
+}: {
+  result: ResonanceResult;
+  onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+}): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const scripture = result.scripture ?? [];
   const voices = result.voices ?? [];
   const pastEntries = result.pastEntries ?? [];
@@ -332,7 +359,18 @@ function ResonanceCardGroup({ result, onNavigateToBook }: { result: ResonanceRes
   );
 }
 
-function CardSection({ label, cards, onNavigateToBook }: { label: string; cards: ResonanceCard[]; onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void }): ReactNode | null {
+function CardSection({
+  label,
+  cards,
+  onNavigateToBook,
+}: {
+  label: string;
+  cards: ResonanceCard[];
+  onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+}): ReactNode | null {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (cards.length === 0) return null;
 
   // Helper: parse chapter and verse from a source string like "Matthew 5:22" or "Matthew 5:22-24"
@@ -360,7 +398,15 @@ function CardSection({ label, cards, onNavigateToBook }: { label: string; cards:
             ) : null}
             <Text style={styles.resonanceSource}>{card.source}</Text>
             {onNavigateToBook && card.bookId && card.kind !== 'past_entry' ? (
-              <Pressable onPress={() => onNavigateToBook(card.bookId, chapter, verse)} style={styles.readMoreBtn}>
+              <Pressable
+                onPress={() => onNavigateToBook(card.bookId, chapter, verse)}
+                style={({ pressed }) => [
+                  styles.readMoreBtn,
+                  pressed && styles.pressed,
+                ]}
+                hitSlop={6}
+                accessibilityRole="button"
+              >
                 <Text style={styles.readMoreText}>Read in Word →</Text>
               </Pressable>
             ) : null}
@@ -373,56 +419,181 @@ function CardSection({ label, cards, onNavigateToBook }: { label: string; cards:
 
 // ── Styles ────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { gap: 16, paddingBottom: 40, paddingHorizontal: 20 },
-  center: { justifyContent: 'center', alignItems: 'center' },
-  dateDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
-  dateLine: { flex: 1, height: 1, backgroundColor: '#e8e5e0' },
-  dateText: { fontFamily: 'Inter, sans-serif', fontSize: 12, fontWeight: '500', color: '#9a9388', letterSpacing: 0.4 },
-  verseCard: { borderWidth: 1, borderColor: '#e8e5e0', backgroundColor: '#ffffff', borderRadius: 10, padding: 16, gap: 4 },
-  verseCardText: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontStyle: 'italic', fontSize: 17, lineHeight: 26, color: '#3a3530' },
-  verseRef: { fontFamily: 'Inter, sans-serif', fontSize: 12, color: '#9a9388', textAlign: 'right' },
-  // Verse↔entries correlation line. Small caps + warm gold so it reads as
-  // a meta-note about the relationship, not as a separate piece of content.
-  verseEchoLine: { fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: '600', color: '#8b7355', letterSpacing: 0.4, textTransform: 'uppercase', marginTop: 6, paddingHorizontal: 2 },
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { gap: 16, paddingBottom: 40, paddingHorizontal: 20 },
+    center: { justifyContent: 'center', alignItems: 'center' },
+    pressed: { opacity: 0.65 },
+    dateDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+    dateLine: { flex: 1, height: 1, backgroundColor: colors.border },
+    dateText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 12,
+      color: colors.textTertiary,
+      letterSpacing: 0.4,
+    },
+    verseCard: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 10,
+      padding: 16,
+      gap: 4,
+    },
+    verseCardText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 17,
+      lineHeight: 26,
+      color: colors.textPrimary,
+    },
+    verseRef: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12,
+      color: colors.textTertiary,
+      textAlign: 'right',
+    },
+    // Verse↔entries correlation line. Small caps + warm gold so it reads as
+    // a meta-note about the relationship, not as a separate piece of content.
+    verseEchoLine: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 11,
+      color: colors.accent,
+      letterSpacing: 0.4,
+      textTransform: 'uppercase',
+      marginTop: 6,
+      paddingHorizontal: 2,
+    },
 
-  // Entry
-  entryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  entryBody: { flex: 1 },
-  entryText: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 18, lineHeight: 28, color: '#3a3530' },
-  entryActions: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingTop: 2 },
-  footnoteBtn: { padding: 4 },
-  // ✦ rendered inside a soft circle pill so it reads as a control, not
-  // punctuation. Opacity bumped from 0.6 → 0.85 idle, full + bold when
-  // expanded (matches have loaded).
-  footnoteMark: { fontSize: 16, color: '#8b7355', opacity: 0.85 },
-  footnoteMarkActive: { opacity: 1, fontWeight: '600', color: '#c9a25a' },
-  deleteBtn: { padding: 4 },
-  deleteText: { fontFamily: 'Inter, sans-serif', fontSize: 18, color: '#c9a0a0', fontWeight: '300' },
+    // Entry
+    entryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    entryBody: { flex: 1 },
+    entryText: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 18,
+      lineHeight: 28,
+      color: colors.textPrimary,
+    },
+    entryActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    footnoteBtn: {
+      minWidth: 36,
+      minHeight: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    footnoteBtnActive: {
+      backgroundColor: colors.accentSoft,
+    },
+    // ✦ rendered inside a soft circle pill so it reads as a control, not
+    // punctuation. Opacity bumped from 0.6 → 0.85 idle, full + bold when
+    // expanded (matches have loaded).
+    footnoteMark: { fontSize: 16, color: colors.accent, opacity: 0.85 },
+    footnoteMarkActive: { opacity: 1, ...webFontWeight('600'), color: colors.resonance },
 
-  // Footnote cards
-  footnoteCards: { paddingLeft: 8, borderLeftWidth: 1, borderLeftColor: '#e8e5e0', marginLeft: 4, gap: 6 },
-  cardGroup: { gap: 6 },
-  cardSection: { gap: 4 },
-  cardSectionLabel: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase', color: '#b8b0a4' },
-  resonanceCard: { borderWidth: 1, borderColor: '#e8e5e0', backgroundColor: '#ffffff', borderRadius: 8, padding: 12, gap: 4 },
-  resonanceProvenance: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: '500', color: '#8b7355' },
-  resonanceQuote: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontStyle: 'italic', fontSize: 14, lineHeight: 20, color: '#3a3530' },
-  resonanceNote: { fontFamily: 'Inter, sans-serif', fontSize: 11.5, lineHeight: 16, color: '#7a7368' },
-  resonanceSource: { fontFamily: 'Inter, sans-serif', fontSize: 10, color: '#9a9388' },
-  readMoreBtn: { alignSelf: 'flex-end', paddingTop: 4 },
-  readMoreText: { fontFamily: 'Inter, sans-serif', fontSize: 11, color: '#8b7355', fontWeight: '500' },
-  resonanceHint: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  resonanceText: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontStyle: 'italic', fontSize: 13, color: '#9a9388' },
+    // Footnote cards
+    footnoteCards: {
+      paddingLeft: 8,
+      borderLeftWidth: 1,
+      borderLeftColor: colors.border,
+      marginLeft: 4,
+      gap: 6,
+    },
+    cardGroup: { gap: 6 },
+    cardSection: { gap: 4 },
+    cardSectionLabel: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 10,
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      color: colors.textTertiary,
+    },
+    resonanceCard: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 8,
+      padding: 12,
+      gap: 4,
+    },
+    resonanceProvenance: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 10,
+      color: colors.accent,
+    },
+    resonanceQuote: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 14,
+      lineHeight: 20,
+      color: colors.textPrimary,
+    },
+    resonanceNote: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      lineHeight: 16,
+      color: colors.textSecondary,
+    },
+    resonanceSource: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 10,
+      color: colors.textTertiary,
+    },
+    readMoreBtn: { alignSelf: 'flex-end', paddingVertical: 6, paddingHorizontal: 4 },
+    readMoreText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    resonanceHint: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    resonanceText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 13,
+      color: colors.textTertiary,
+    },
 
-  // Editor
-  editor: {
-    fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 18, lineHeight: 28, color: '#3a3530',
-    borderWidth: 1, borderColor: '#e8e5e0', backgroundColor: '#ffffff', borderRadius: 10,
-    padding: 16, minHeight: 120,
-  },
-  saveButton: { alignSelf: 'flex-end', backgroundColor: '#8b7355', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 },
-  saveText: { fontFamily: 'Inter, sans-serif', fontWeight: '600', fontSize: 15, color: '#ffffff' },
-  emptyText: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontStyle: 'italic', fontSize: 15, color: '#b8b0a4', textAlign: 'center', paddingVertical: 24 },
-});
+    // Editor
+    editor: {
+      fontFamily: fontFamilies.serif,
+      fontSize: 18,
+      lineHeight: 28,
+      color: colors.textPrimary,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 10,
+      padding: 16,
+      minHeight: 120,
+    },
+    saveButton: {
+      alignSelf: 'flex-end',
+      backgroundColor: colors.accent,
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 8,
+      minHeight: 40,
+      justifyContent: 'center',
+    },
+    saveText: {
+      fontFamily: fontFamilies.sansSemibold,
+      ...webFontWeight('600'),
+      fontSize: 15,
+      color: colors.surface,
+    },
+    emptyText: {
+      fontFamily: fontFamilies.serifItalic,
+      fontStyle: 'italic',
+      fontSize: 15,
+      color: colors.placeholder,
+      textAlign: 'center',
+      paddingVertical: 24,
+    },
+  });
+}
