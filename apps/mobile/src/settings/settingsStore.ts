@@ -49,6 +49,8 @@ export interface Settings {
   appLockEnabled: boolean;
   /** Automatically embed newly added Personal Library files on-device (default on). */
   autoEmbedPersonalFiles: boolean;
+  /** Opt-in Developer Options (BYOK API keys, model pickers, routing & diagnostics). */
+  developerOptionsEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -62,6 +64,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reduceMotion: false,
   appLockEnabled: false,
   autoEmbedPersonalFiles: true,
+  developerOptionsEnabled: false,
 };
 
 // ── DB keys (columns are TEXT — primitives are serialized as strings) ─────
@@ -79,6 +82,7 @@ const KEYS = {
   reduceMotion: 'reduce_motion',
   appLockEnabled: 'app_lock_enabled',
   autoEmbedPersonalFiles: AUTO_EMBED_PERSONAL_FILES_KEY,
+  developerOptionsEnabled: 'developer_options_enabled',
 } as const;
 
 // ── Store ─────────────────────────────────────────────────────────────────
@@ -99,6 +103,7 @@ interface SettingsStoreState extends Settings {
   setReduceMotion: (v: boolean) => void;
   setAppLockEnabled: (v: boolean) => void;
   setAutoEmbedPersonalFiles: (v: boolean) => void;
+  setDeveloperOptionsEnabled: (v: boolean) => void;
 }
 
 // ── Persistence helpers ───────────────────────────────────────────────────
@@ -231,6 +236,12 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
           map.get(KEYS.autoEmbedPersonalFiles),
           DEFAULT_SETTINGS.autoEmbedPersonalFiles
         ),
+        developerOptionsEnabled: parseBool(
+          map.get(KEYS.developerOptionsEnabled),
+          map.get('or_funding_source') === 'byok'
+            ? true
+            : DEFAULT_SETTINGS.developerOptionsEnabled
+        ),
         loaded: true,
       });
     } catch {
@@ -274,5 +285,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setAutoEmbedPersonalFiles(v) {
     set({ autoEmbedPersonalFiles: v });
     persist(KEYS.autoEmbedPersonalFiles, v ? 'true' : 'false');
+  },
+  setDeveloperOptionsEnabled(v) {
+    set({ developerOptionsEnabled: v });
+    persist(KEYS.developerOptionsEnabled, v ? 'true' : 'false');
   },
 }));

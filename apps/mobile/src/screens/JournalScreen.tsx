@@ -64,7 +64,7 @@ import {
 } from '@resonance/core';
 import { useJournalStore, type MoveUndoSnapshot } from '../journal/journalStore';
 import { useFocusStore } from '../journal/focusManager';
-import { useReadingTextStyle } from '../settings/settingsStore';
+import { useReadingTextStyle, useSettingsStore } from '../settings/settingsStore';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import {
   buildDiarySearchableText,
@@ -135,6 +135,7 @@ export function JournalScreen(): ReactNode {
   const hasOpenRouterKey = useOpenRouterStore((s) => s.hasKey);
   const routingMode = useOpenRouterStore((s) => s.routingMode);
   const orFeatures = useOpenRouterStore((s) => s.features);
+  const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
   const diaryMediaUnlocked =
     hasOpenRouterKey &&
     routingMode === 'cloud_with_fallback' &&
@@ -1351,13 +1352,13 @@ export function JournalScreen(): ReactNode {
             <View style={{ flex: 1 }}>
               <Text style={styles.echoTitle}>✦ Echoes</Text>
               <Text style={styles.echoEngineSub} numberOfLines={1}>
-                {hasOpenRouterKey && routingMode !== 'local_only' && orFeatures.embeddings
-                  ? `OpenRouter · ${useOpenRouterStore.getState().embeddingModel}${
-                      routingMode === 'cloud_with_fallback' && orFeatures.reranking
-                        ? ` + ${useOpenRouterStore.getState().rerankerModel.split('/').pop()}`
-                        : ''
-                    }`
-                  : 'On-Device · Voyage-4-Nano 512d'}
+                {!developerOptionsEnabled
+                  ? hasOpenRouterKey && routingMode !== 'local_only'
+                    ? 'Resonance Cloud'
+                    : 'On-Device (Offline)'
+                  : hasOpenRouterKey && routingMode !== 'local_only'
+                    ? `Cloud · DeepSeek F3 + Decision 2`
+                    : 'On-Device · Voyage-4-Nano 512d'}
               </Text>
             </View>
             <Pressable
@@ -1384,7 +1385,8 @@ export function JournalScreen(): ReactNode {
               <Text style={styles.echoEmpty}>
                 Quiet — no strong echoes surfaced for this memory yet.
               </Text>
-              {hasOpenRouterKey &&
+              {developerOptionsEnabled &&
+              hasOpenRouterKey &&
               routingMode !== 'local_only' &&
               orFeatures.embeddings &&
               !useOpenRouterStore.getState().embeddingModel.toLowerCase().includes('voyage-4') ? (

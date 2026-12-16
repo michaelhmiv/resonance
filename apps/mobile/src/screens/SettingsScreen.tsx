@@ -116,11 +116,6 @@ export function SettingsScreen(): ReactNode {
       ]}
       keyboardShouldPersistTaps="handled"
     >
-      <ResonanceEngineOverviewCard
-        onOpenReembedSheet={(modelId) =>
-          setReembedTrigger({ modelId, nonce: Date.now() })
-        }
-      />
       <OpenRouterSettingsSection reembedTrigger={reembedTrigger} />
       <OfflineEngineSection />
       <PersonalLibrarySection />
@@ -129,6 +124,11 @@ export function SettingsScreen(): ReactNode {
       <PrivacyDataSection />
       <StorageSection />
       <AccessibilitySection />
+      <DeveloperOptionsSection
+        onOpenReembedSheet={(modelId) =>
+          setReembedTrigger({ modelId, nonce: Date.now() })
+        }
+      />
       <LicensesSection />
 
       <Text style={styles.footer}>
@@ -207,6 +207,7 @@ function OfflineEngineSection(): ReactNode {
   const orFeatures = useOpenRouterStore((s) => s.features);
   const orEmbeddingModel = useOpenRouterStore((s) => s.embeddingModel);
   const orCreditsExhausted = useOpenRouterStore((s) => s.creditsExhausted);
+  const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
 
   const cloudEmbedActive =
     orHasKey && orRoutingMode !== 'local_only' && orFeatures.embeddings && !orCreditsExhausted;
@@ -270,13 +271,15 @@ function OfflineEngineSection(): ReactNode {
             pressed && styles.collapsedCardPressed,
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Expand Offline Fallback and Library Packs"
+          accessibilityLabel="Expand Offline Library"
         >
           <View style={{ flex: 1, paddingRight: spacing.sm }}>
-            <Text style={styles.collapsedTitle}>Offline Fallback &amp; Library Packs</Text>
+            <Text style={styles.collapsedTitle}>
+              {developerOptionsEnabled ? 'Offline Fallback & Library Packs' : 'Offline Library'}
+            </Text>
             <Text style={styles.collapsedSub} numberOfLines={1}>
               {installedWorkIds.length} Church books ·{' '}
-              {groups.embedder.ready ? 'Local fallback ready' : 'Optional while Cloud is active'}
+              {groups.embedder.ready ? 'Ready offline' : 'Optional while Cloud is active'}
             </Text>
           </View>
           <Text style={styles.collapsedChevron}>▾</Text>
@@ -292,39 +295,57 @@ function OfflineEngineSection(): ReactNode {
   return (
     <Section
       title={
-        cloudEmbedActive
-          ? 'Offline Fallback & Library Packs'
-          : 'Offline Engine & Library Packs'
+        !developerOptionsEnabled
+          ? 'Offline Library'
+          : cloudEmbedActive
+            ? 'Offline Fallback & Library Packs'
+            : 'Offline Engine & Library Packs'
       }
       description={
-        cloudEmbedActive
-          ? cloudIsVoyage4
-            ? `Cloud (${formatShortModelName(orEmbeddingModel)}) is active. Bible & Church packs ship pre-embedded in Voyage-4 512d; local models are optional for offline fallback.`
-            : `Cloud (${formatShortModelName(orEmbeddingModel)}) is active. Local ONNX models are only needed if you switch back to On-Device mode.`
-          : 'On-device passage search & pre-embedded Voyage-4 512d library packs.'
+        !developerOptionsEnabled
+          ? 'Keep Scripture and classic Christian works ready on your device without an internet connection.'
+          : cloudEmbedActive
+            ? cloudIsVoyage4
+              ? `Cloud (${formatShortModelName(orEmbeddingModel)}) is active. Bible & Church packs ship pre-embedded in Voyage-4 512d; local models are optional for offline fallback.`
+              : `Cloud (${formatShortModelName(orEmbeddingModel)}) is active. Local ONNX models are only needed if you switch back to On-Device mode.`
+            : 'On-device passage search & pre-embedded Voyage-4 512d library packs.'
       }
     >
       {cloudEmbedActive ? (
         <>
           <ActionRow
-            label="Collapse offline fallback section ▴"
+            label="Collapse offline section ▴"
             onPress={() => setOfflineExpanded(false)}
           />
           <RowDivider />
         </>
       ) : null}
+
+      {developerOptionsEnabled ? (
+        <>
+          <InfoRow
+            label="Pre-embedded Bible pack"
+            value={groups.corpus.ready ? 'Ready (~4 MB · Voyage-4)' : phaseLabel}
+          />
+          <RowDivider />
+          <InfoRow label="Local embedder" value={embedderStatusLabel} />
+          <RowDivider />
+          <InfoRow label="Local reranker" value={rerankerLabel} />
+          <RowDivider />
+        </>
+      ) : (
+        <>
+          <InfoRow
+            label="Offline echoes"
+            value={phaseLabel}
+          />
+          <RowDivider />
+        </>
+      )}
+
       <InfoRow
-        label="Pre-embedded Bible pack"
-        value={groups.corpus.ready ? 'Ready (~4 MB · Voyage-4)' : phaseLabel}
-      />
-      <RowDivider />
-      <InfoRow label="Local embedder" value={embedderStatusLabel} />
-      <RowDivider />
-      <InfoRow label="Local reranker" value={rerankerLabel} />
-      <RowDivider />
-      <InfoRow
-        label="Church Library packs"
-        value={`${installedWorkIds.length} / ${totalCatalogWorks} pre-embedded books`}
+        label="Church Library"
+        value={`${installedWorkIds.length} / ${totalCatalogWorks} books installed`}
       />
       <RowDivider />
       <ToggleRow
@@ -333,76 +354,95 @@ function OfflineEngineSection(): ReactNode {
         value={wifiOnly}
         onToggle={(v) => void setWifiOnly(v)}
       />
-      <RowDivider />
 
       {phase === 'downloading' ? (
         <>
+          <RowDivider />
           <ActionRow
-            label={`View engine download progress (${pct}%)`}
+            label={`View download progress (${pct}%)`}
             onPress={() => setSheetVisible(true)}
           />
           <RowDivider />
           <ActionRow label="Pause download" onPress={() => void pauseDownload()} />
         </>
       ) : phase === 'paused' ? (
-        <ActionRow
-          label={`Resume core engine download (${pct}%)`}
-          onPress={() => {
-            setSheetVisible(true);
-            void startDownload();
-          }}
-        />
+        <>
+          <RowDivider />
+          <ActionRow
+            label={`Resume offline download (${pct}%)`}
+            onPress={() => {
+              setSheetVisible(true);
+              void startDownload();
+            }}
+          />
+        </>
       ) : phase !== 'ready' ? (
-        <ActionRow
-          label={`Download core engine (~${coreSizeLabel})`}
-          onPress={() => setSheetVisible(true)}
-        />
+        <>
+          <RowDivider />
+          <ActionRow
+            label={`Download offline library (~${coreSizeLabel})`}
+            onPress={() => setSheetVisible(true)}
+          />
+        </>
       ) : null}
 
-      <RowDivider />
-      {rerankerPhase === 'downloading' ? (
-        <ActionRow
-          label={`Pause optional reranker download (${rerankerPct}%)`}
-          onPress={() => void pauseRerankerDownload()}
-        />
-      ) : rerankerPhase === 'paused' ? (
-        <ActionRow
-          label={`Resume optional reranker (${rerankerPct}%)`}
-          onPress={() => void downloadReranker()}
-        />
-      ) : rerankerPhase === 'ready' || groups.reranker.ready ? (
-        <ActionRow
-          label={`Remove optional reranker (reclaim ~${rerankerSizeLabel})`}
-          destructive
-          onPress={() => void removeReranker()}
-        />
-      ) : (
-        <ActionRow
-          label={`Download optional reranker (~${rerankerSizeLabel})`}
-          onPress={() => void downloadReranker()}
-        />
-      )}
+      {developerOptionsEnabled ? (
+        <>
+          <RowDivider />
+          {rerankerPhase === 'downloading' ? (
+            <ActionRow
+              label={`Pause optional reranker download (${rerankerPct}%)`}
+              onPress={() => void pauseRerankerDownload()}
+            />
+          ) : rerankerPhase === 'paused' ? (
+            <ActionRow
+              label={`Resume optional reranker (${rerankerPct}%)`}
+              onPress={() => void downloadReranker()}
+            />
+          ) : rerankerPhase === 'ready' || groups.reranker.ready ? (
+            <ActionRow
+              label={`Remove optional reranker (reclaim ~${rerankerSizeLabel})`}
+              destructive
+              onPress={() => void removeReranker()}
+            />
+          ) : (
+            <ActionRow
+              label={`Download optional reranker (~${rerankerSizeLabel})`}
+              onPress={() => void downloadReranker()}
+            />
+          )}
+        </>
+      ) : null}
 
       <RowDivider />
       <ActionRow
         label="Browse Library Catalog (choose books or collections)"
         onPress={() => setCatalogVisible(true)}
       />
-      <RowDivider />
-      <ActionRow
-        label={
-          checkingUpdates
-            ? 'Checking GitHub Releases…'
-            : 'Refresh catalog from GitHub Releases'
-        }
-        onPress={() => void handleCheckUpdates()}
-      />
+
+      {developerOptionsEnabled ? (
+        <>
+          <RowDivider />
+          <ActionRow
+            label={
+              checkingUpdates
+                ? 'Checking GitHub Releases…'
+                : 'Refresh catalog from GitHub Releases'
+            }
+            onPress={() => void handleCheckUpdates()}
+          />
+        </>
+      ) : null}
 
       {downloadedBytes > 0 || groups.reranker.downloadedBytes > 0 || installedWorkIds.length > 0 ? (
         <>
           <RowDivider />
           <ActionRow
-            label={`Remove offline engine & downloaded packs`}
+            label={
+              developerOptionsEnabled
+                ? 'Remove offline engine & downloaded packs'
+                : 'Remove offline downloads'
+            }
             destructive
             onPress={() => setConfirmRemove(true)}
           />
@@ -454,6 +494,7 @@ function PersonalLibrarySection(): ReactNode {
 
   const autoEmbedPersonalFiles = useSettingsStore((s) => s.autoEmbedPersonalFiles);
   const setAutoEmbedPersonalFiles = useSettingsStore((s) => s.setAutoEmbedPersonalFiles);
+  const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
   const localEmbedderReady = useOfflineEngineStore(
     (s) => s.phase === 'ready' || s.groups.embedder.ready
   );
@@ -543,11 +584,13 @@ function PersonalLibrarySection(): ReactNode {
       ) : null}
       <RowDivider />
       <ToggleRow
-        label="Auto-embed added files"
+        label={developerOptionsEnabled ? 'Auto-embed added files' : 'Auto-index added files'}
         hint={
-          openRouterEmbedReady
-            ? `Embeds newly imported books via OpenRouter (${formatShortModelName(activeBookModel)}).`
-            : 'Embeds newly imported books on-device (Voyage-4-Nano).'
+          !developerOptionsEnabled
+            ? 'Automatically indexes newly imported books for Echoes.'
+            : openRouterEmbedReady
+              ? `Embeds newly imported books via OpenRouter (${formatShortModelName(activeBookModel)}).`
+              : 'Embeds newly imported books on-device (Voyage-4-Nano).'
         }
         value={autoEmbedPersonalFiles}
         onToggle={handleToggleAutoEmbed}
@@ -1030,6 +1073,36 @@ function AccessibilitySection(): ReactNode {
       />
       <QuietNote>These apply across the app on your next interaction.</QuietNote>
     </Section>
+  );
+}
+
+// ── Developer Options (Opt-In, OFF by default) ────────────────────────────
+
+function DeveloperOptionsSection({
+  onOpenReembedSheet,
+}: {
+  onOpenReembedSheet: (modelId: string) => void;
+}): ReactNode {
+  const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
+  const setDeveloperOptionsEnabled = useSettingsStore((s) => s.setDeveloperOptionsEnabled);
+
+  return (
+    <>
+      <Section
+        title="Developer Options"
+        description="Optional controls for power users and testers. Everyday offline and cloud features work without turning this on."
+      >
+        <ToggleRow
+          label="Developer Options"
+          hint="Show OpenRouter API keys (BYOK), individual AI model pickers, routing modes, and local engine diagnostics."
+          value={developerOptionsEnabled}
+          onToggle={(v) => setDeveloperOptionsEnabled(v)}
+        />
+      </Section>
+      {developerOptionsEnabled ? (
+        <ResonanceEngineOverviewCard onOpenReembedSheet={onOpenReembedSheet} />
+      ) : null}
+    </>
   );
 }
 
