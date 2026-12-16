@@ -1,1 +1,99 @@
+name: Benchmark Gemini Decision 2 (ZDR + Golden Set + Optional GutenBench)
 
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/bakeoff/bench_gemini_decision2.py"
+      - "scripts/gutenbench/decide_ceiling.py"
+      - ".github/workflows/bench-gemini-decision-2.yml"
+  workflow_dispatch:
+    inputs:
+      run_gutenbench:
+        description: "Also run GutenBench ceiling arm with google/gemini-decision-2"
+        type: boolean
+        default: false
+      gutenbench_limit_topics:
+        description: "Max GutenBench topics to score (0 = all 2,170; 100 = fast preview)"
+        type: string
+        default: "100"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  golden-and-zdr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: pip install --quiet --no-cache-dir onnxruntime transformers numpy huggingface_hub
+      - name: Build canonical subset & download shipped corpus packs
+        run: |
+          python3 scripts/corpus/build_units.py
+          python3 scripts/corpus/chunk_v3.py
+          python3 scripts/bakeoff/make_subset.py
+          mkdir -p /tmp/packs
+          gh release download corpus-packs-latest --dir /tmp/packs
+      - name: Run Strict ZDR Probe & 50-Entry Golden-Set Benchmark
+        run: |
+          python3 scripts/bakeoff/bench_gemini_decision2.py \
+            --packs-dir /tmp/packs \
+            --pool corpus/chunks_subset.jsonl \
+            --workers 6 \
+            --out-json decision2-golden-scorecard.json \
+            --out-md decision2-golden-scorecard.md
+          cat decision2-golden-scorecard.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post scorecard comment on PR
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --body-file decision2-golden-scorecard.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemini-decision-2-golden-scorecard
+          path: |
+            decision2-golden-scorecard.md
+            decision2-golden-scorecard.json
+
+  gutenbench-ceiling:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gutenbench == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet --no-cache-dir numpy
+      - name: Build ceiling candidate rankings (Gemini Embedding 2)
+        run: |
+          python3 scripts/gutenbench/embed_ceiling.py \
+            --limit-topics "${{ inputs.gutenbench_limit_topics }}"
+      - name: Score top-50 candidates with Gemini Decision 2
+        run: |
+          python3 scripts/gutenbench/decide_ceiling.py \
+            --model google/gemini-decision-2 \
+            --topn 50 \
+            --limit-topics "${{ inputs.gutenbench_limit_topics }}" \
+            --workers 8 | tee gutenbench-decision2.log
+          echo "## GutenBench Ceiling — Gemini Decision 2" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 gutenbench-decision2.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gutenbench-decision2-ceiling
+          path: |
+            gutenbench-decision2.log
+            scripts/gutenbench/runs/decide_usage_*.json
