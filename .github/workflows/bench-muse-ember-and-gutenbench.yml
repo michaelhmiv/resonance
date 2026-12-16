@@ -8,6 +8,10 @@ on:
       - ".github/workflows/bench-muse-ember-and-gutenbench.yml"
   workflow_dispatch:
     inputs:
+      run_gutenbench:
+        description: "Also run GutenBench ceiling arm"
+        type: boolean
+        default: false
       gutenbench_limit_topics:
         description: "Max GutenBench topics to score (0 = all 2,170; 100 = fast preview)"
         type: string
@@ -40,26 +44,41 @@ jobs:
           gh release download corpus-packs-latest --dir /tmp/packs
       - name: Run Muse Ember 1.1 ZDR Probe & 50-Entry Golden-Set Benchmark
         run: |
+          set -o pipefail
           python3 scripts/bakeoff/bench_muse_ember.py \
             --packs-dir /tmp/packs \
             --pool corpus/chunks_subset.jsonl \
             --workers 4 \
             --out-json muse-ember-golden-scorecard.json \
-            --out-md muse-ember-golden-scorecard.md
+            --out-md muse-ember-golden-scorecard.md 2>&1 | tee muse-ember.log
           cat muse-ember-golden-scorecard.md >> "$GITHUB_STEP_SUMMARY"
       - name: Post Muse Ember scorecard comment on PR
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ success() && github.event_name == 'pull_request' }}
         run: |
           gh pr comment "${{ github.event.pull_request.number }}" \
             --body-file muse-ember-golden-scorecard.md
+      - name: Post failure diagnostics on PR
+        if: ${{ failure() && github.event_name == 'pull_request' }}
+        run: |
+          {
+            echo "## Muse Ember 1.1 Benchmark — Failure Diagnostics"
+            echo ""
+            echo '```'
+            tail -n 80 muse-ember.log
+            echo '```'
+          } > muse-ember-fail.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file muse-ember-fail.md
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: muse-ember-golden-scorecard
           path: |
+            muse-ember.log
             muse-ember-golden-scorecard.md
             muse-ember-golden-scorecard.json
 
   gutenbench-ceiling:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gutenbench == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -71,7 +90,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install --quiet --no-cache-dir numpy
-      - name: Build ceiling candidate rankings (Gemini Embedding 2, 100 topics)
+      - name: Build ceiling candidate rankings (Gemini Embedding 2)
         run: |
           LIMIT="${{ inputs.gutenbench_limit_topics || '100' }}"
           python3 scripts/gutenbench/embed_ceiling.py --limit-topics "$LIMIT"
@@ -91,11 +110,6 @@ jobs:
             echo '```'
           } > gutenbench-scorecard.md
           cat gutenbench-scorecard.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Post GutenBench scorecard comment on PR
-        if: ${{ github.event_name == 'pull_request' }}
-        run: |
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --body-file gutenbench-scorecard.md
       - uses: actions/upload-artifact@v4
         with:
           name: gutenbench-decision2-ceiling
