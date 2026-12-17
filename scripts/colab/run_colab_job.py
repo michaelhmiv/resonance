@@ -270,8 +270,14 @@ def _jupyter_ws_url(
     )
 
 
-def _build_jupyter_msg(msg_type: str, content: dict[str, Any], session_id: str) -> str:
+def _build_jupyter_msg(
+    msg_type: str,
+    content: dict[str, Any],
+    session_id: str,
+    channel: str = "shell",
+) -> str:
     msg = {
+        "channel": channel,
         "header": {
             "msg_id": str(uuid.uuid4()),
             "username": "colab-ci",
@@ -652,11 +658,11 @@ def _fire_and_forget_launch(
                     "stop_on_error": True,
                 },
                 session_id,
+                channel="shell",
             )
             parent_msg_id = json.loads(payload_str)["header"]["msg_id"]
             ws.send(payload_str)
 
-            # Drain WS messages briefly (up to 10s) so we log stdout/errors without blocking.
             drain_deadline = time.monotonic() + 10.0
             while time.monotonic() < drain_deadline:
                 try:
@@ -695,7 +701,6 @@ def _fire_and_forget_launch(
                 except Exception:
                     pass
 
-        # Confirm via stateless HTTP whether bootstrap created status.json.
         for check in range(1, 7):
             time.sleep(3)
             try:
@@ -860,6 +865,7 @@ def execute_notebook_blocks(
                     "stop_on_error": True,
                 },
                 session_id,
+                channel="shell",
             )
             parent_msg_id = json.loads(payload_str)["header"]["msg_id"]
             ws.send(payload_str)
