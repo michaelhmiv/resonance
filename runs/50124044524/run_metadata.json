@@ -1,0 +1,33 @@
+{
+  "started_at": "2026-12-17T18:17:14.137362+00:00",
+  "script": "scripts/reranker/train_minilm_reranker.py",
+  "upload_paths": [
+    "scripts/reranker",
+    "scripts/phase4-iter3/data"
+  ],
+  "variant": "VARIANT_GPU",
+  "accelerator": "A100",
+  "shape": "SHAPE_STANDARD",
+  "fallback_specs": [
+    "VARIANT_GPU:A100:SHAPE_HIGHMEM",
+    "VARIANT_GPU:L4:SHAPE_STANDARD",
+    "VARIANT_GPU:T4:SHAPE_STANDARD"
+  ],
+  "allocation_attempts": [
+    {
+      "variant": "VARIANT_GPU",
+      "accelerator": "A100",
+      "shape": "SHAPE_STANDARD",
+      "attempt": 1,
+      "status": "succeeded"
+    }
+  ],
+  "reused_runtime": false,
+  "status": "failed",
+  "actual_variant": "VARIANT_GPU",
+  "actual_accelerator": "A100",
+  "actual_shape": "SHAPE_STANDARD",
+  "runtime_name": "runtimes/res-31b06b54c798",
+  "error": "Failed to confirm detached bootstrap launch after 4 attempts. Last WS error: None",
+  "finished_at": "2026-12-17T18:19:11.622374+00:00"
+}
