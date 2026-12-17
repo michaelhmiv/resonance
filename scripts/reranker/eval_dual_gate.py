@@ -130,14 +130,15 @@ class OnnxReranker:
     def __init__(self, model_dir: Path, max_length: int = 384) -> None:
         self.model_path = model_dir / "model_int8.onnx"
         self.tok_path = model_dir / "tokenizer.json"
+        self.max_length = max_length
         if not self.model_path.exists():
             raise FileNotFoundError(f"Missing {self.model_path}")
         if not self.tok_path.exists():
             raise FileNotFoundError(f"Missing {self.tok_path}")
 
         self.tokenizer = Tokenizer.from_file(str(self.tok_path))
-        self.tokenizer.enable_truncation(max_length=max_length)
-        self.tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+        self.pad_id = self.tokenizer.token_to_id("[PAD]") or 0
+        self.sep_id = self.tokenizer.token_to_id("[SEP]") or 102
 
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -151,18 +152,45 @@ class OnnxReranker:
 
     def score_pairs(self, pairs: list[tuple[str, str]], batch_size: int = 64) -> list[float]:
         logits: list[float] = []
+        ml = self.max_length
         for start in range(0, len(pairs), batch_size):
             batch = pairs[start : start + batch_size]
             encs = self.tokenizer.encode_batch(batch)
-            input_ids = np.array([e.ids for e in encs], dtype=np.int64)
-            attention_mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
+            trunc_ids = []
+            trunc_mask = []
+            trunc_types = []
+            max_len = 0
+            for e in encs:
+                ids = list(e.ids)
+                mask = list(e.attention_mask)
+                tids = list(e.type_ids)
+                if len(ids) > ml:
+                    ids = ids[: ml - 1] + [self.sep_id]
+                    mask = mask[:ml]
+                    tids = tids[:ml]
+                trunc_ids.append(ids)
+                trunc_mask.append(mask)
+                trunc_types.append(tids)
+                if len(ids) > max_len:
+                    max_len = len(ids)
+
+            bsz = len(batch)
+            input_ids = np.full((bsz, max_len), self.pad_id, dtype=np.int64)
+            attention_mask = np.zeros((bsz, max_len), dtype=np.int64)
+            token_type_ids = np.zeros((bsz, max_len), dtype=np.int64)
+            for i, (ids, mask, tids) in enumerate(zip(trunc_ids, trunc_mask, trunc_types)):
+                n = len(ids)
+                input_ids[i, :n] = ids
+                attention_mask[i, :n] = mask
+                token_type_ids[i, :n] = tids
+
             feeds: dict[str, np.ndarray] = {}
             if "input_ids" in self.input_names:
                 feeds["input_ids"] = input_ids
             if "attention_mask" in self.input_names:
                 feeds["attention_mask"] = attention_mask
             if "token_type_ids" in self.input_names:
-                feeds["token_type_ids"] = np.array([e.type_ids for e in encs], dtype=np.int64)
+                feeds["token_type_ids"] = token_type_ids
             out = self.sess.run(None, feeds)[0]
             if out.ndim == 2 and out.shape[1] == 2:
                 vals = (out[:, 1] - out[:, 0]).astype(np.float64).tolist()
@@ -236,11 +264,10 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
 
     bm25_score = score_golden(bm25_results, anchors)
     rerank_score = score_golden(rerank_results, anchors)
-    # Strip huge per_entry dict for compact summary
     bm25_score.pop("per_entry", None)
     rerank_score.pop("per_entry", None)
 
-    # 2) Direct anchor scoring (positives vs hard negatives & 5 random pool negatives per entry)
+    # 2) Direct anchor scoring (positives vs hard negatives & random pool negatives per entry)
     rng = np.random.default_rng(42)
     pos_logits: list[float] = []
     hn_logits: list[float] = []
@@ -387,19 +414,15 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
     print(f"[gate-b] Scoring {len(all_pairs)} held-out GutenBench qrels pairs on CPU...", flush=True)
     logits = reranker.score_pairs(all_pairs, batch_size=64)
 
-    # Global binary/graded stats on qrels pool
     rels = [m[2] for m in pair_meta]
     y_bin = [1 if r > 0 else 0 for r in rels]
     auc = float(roc_auc_score(y_bin, logits)) if len(set(y_bin)) > 1 else 0.0
     corr = float(spearmanr(rels, logits).statistic or 0.0)
 
-    # Group logits by topic
     scores_by_topic: dict[str, dict[str, float]] = collections.defaultdict(dict)
     for (tid, did, _), lg in zip(pair_meta, logits):
         scores_by_topic[tid][did] = lg
 
-    # Build pools.json for calibrate_gate3_fuse.mjs (using BM25 score as dense proxy
-    # on the exact qrels candidate set so we can run the ACTUAL perLibraryZScoreFuse).
     pools = []
     for tid, qrows in qrels_by_topic.items():
         q_text = topics[tid]["text"]
@@ -475,7 +498,6 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
     ]
     configs_path.write_text(json.dumps(configs, indent=2), encoding="utf-8")
 
-    # Run actual perLibraryZScoreFuse via calibrate_gate3_fuse.mjs
     fuse_out = g3_dir / "fuse_out"
     subprocess.check_call(
         [
@@ -488,7 +510,6 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
         cwd=str(ROOT),
     )
 
-    # Score every config using the repo's exact GutenBench score.py
     score_results: dict[str, Any] = {}
     for cfg in configs:
         name = cfg["name"]
@@ -511,8 +532,7 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
             "n_silent": n_silent,
         }
         try:
-            parsed = json.loads(out_txt)
-            score_results[name]["metrics"] = parsed
+            score_results[name]["metrics"] = json.loads(out_txt)
         except json.JSONDecodeError:
             pass
 
@@ -523,7 +543,7 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
         "pool_note": (
             "Evaluated on the exact 10,753-pair held-out GutenBench qrels pool "
             "using a lexical-overlap denseScore proxy inside perLibraryZScoreFuse "
-            "(since packaged EmbeddingGemma-2 dense vectors are not bundled in this CPU job)."
+            "(packaged EmbeddingGemma-2 dense vectors are not bundled in this CPU job)."
         ),
         "qrels_pair_metrics": {
             "roc_auc": round(auc, 4),
@@ -570,7 +590,6 @@ def main() -> int:
     }
     (out_dir / "dual_gate_results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    # Build concise markdown summary
     ga_b = gate_a["bm25_top50_baseline"]
     ga_r = gate_a["bm25_top50_plus_minilm_rerank"]
     ga_d = gate_a["anchor_pair_discrimination"]
