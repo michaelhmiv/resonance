@@ -1,0 +1,9 @@
+{
+  "workflow": "colab-smoke-test",
+  "run_id": "50128493405",
+  "run_attempt": "1",
+  "status": "succeeded",
+  "total_specs": 11,
+  "eligible_specs": 10,
+  "finished_at": "2026-12-17T18:39:05.964511+00:00"
+}
