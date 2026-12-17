@@ -126,6 +126,50 @@ def _prob_calibrated(logit: float) -> float:
     return _sigmoid((logit + 2.0) / 2.0)
 
 
+def _compute_ndcg_at_k(
+    rankings_path: Path,
+    qrels_map: dict[str, dict[str, int]],
+    k: int = 10,
+) -> dict[str, float]:
+    """Direct nDCG@k / recall@k / hit@k cross-check matching GutenBench binary/graded qrels."""
+    ndcgs: list[float] = []
+    recalls: list[float] = []
+    hits: list[float] = []
+    with rankings_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            tid = row["topic_id"]
+            rels_for_topic = qrels_map.get(tid)
+            if not rels_for_topic:
+                continue
+            pos_rels = [r for r in rels_for_topic.values() if r > 0]
+            if not pos_rels:
+                continue
+            ideal = sorted(pos_rels, reverse=True)[:k]
+            idcg = sum(((2**r - 1) / math.log2(i + 2)) for i, r in enumerate(ideal))
+            ranked = row.get("ranking", [])[:k]
+            dcg = 0.0
+            n_hit = 0
+            for i, item in enumerate(ranked):
+                r = rels_for_topic.get(item["doc_id"], 0)
+                if r > 0:
+                    dcg += (2**r - 1) / math.log2(i + 2)
+                    n_hit += 1
+            ndcgs.append(dcg / idcg if idcg > 0 else 0.0)
+            recalls.append(n_hit / len(pos_rels))
+            hits.append(1.0 if n_hit > 0 else 0.0)
+    n = len(ndcgs) or 1
+    return {
+        "n_topics_with_pos": len(ndcgs),
+        "ndcg@10": round(sum(ndcgs) / n, 4),
+        "recall@10": round(sum(recalls) / n, 4),
+        "hit@10": round(sum(hits) / n, 4),
+    }
+
+
 class OnnxReranker:
     def __init__(self, model_dir: Path, max_length: int = 384) -> None:
         self.model_path = model_dir / "model_int8.onnx"
@@ -149,11 +193,15 @@ class OnnxReranker:
         self.output_names = [o.name for o in self.sess.get_outputs()]
 
     def score_pairs(self, pairs: list[tuple[str, str]], batch_size: int = 64) -> list[float]:
-        logits: list[float] = []
-        for start in range(0, len(pairs), batch_size):
-            batch = pairs[start : start + batch_size]
-            queries = [q for q, _ in batch]
-            passages = [p for _, p in batch]
+        if not pairs:
+            return []
+        # Sort by combined character length to minimize padding waste on CPU.
+        order = sorted(range(len(pairs)), key=lambda i: len(pairs[i][0]) + len(pairs[i][1]))
+        out_logits = [0.0] * len(pairs)
+        for start in range(0, len(order), batch_size):
+            idxs = order[start : start + batch_size]
+            queries = [pairs[i][0] for i in idxs]
+            passages = [pairs[i][1] for i in idxs]
             enc = self.tokenizer(
                 queries,
                 passages,
@@ -171,8 +219,9 @@ class OnnxReranker:
                 vals = (out[:, 1] - out[:, 0]).astype(np.float64).tolist()
             else:
                 vals = out.reshape(-1).astype(np.float64).tolist()
-            logits.extend(float(v) for v in vals)
-        return logits
+            for idx, v in zip(idxs, vals):
+                out_logits[idx] = float(v)
+        return out_logits
 
 
 def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
@@ -196,22 +245,33 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
 
     bm25 = SimpleBM25(pool_ids, pool_texts)
 
-    # 1) End-to-end BM25 top-50 -> rerank over 50 golden entries
+    # 1) End-to-end BM25 top-50 -> rerank over 50 golden entries (batch all pairs once)
     bm25_results: dict[str, list[dict[str, Any]]] = {}
     rerank_results: dict[str, list[dict[str, Any]]] = {}
-    any_echo_at_5_bm25 = 0
-    any_echo_at_5_rerank = 0
-    n_scored = 0
-    hub_works_top5: collections.Counter[str] = collections.Counter()
+    all_golden_pairs: list[tuple[str, str]] = []
+    golden_slices: list[tuple[dict[str, Any], list[tuple[str, float]], int, int]] = []
 
     for entry in entries:
         gid = entry["id"]
         query = entry["journal"]
         top50 = bm25.top_k(query, k=50)
         bm25_results[gid] = [{"chunk_id": cid, "score": sc} for cid, sc in top50]
+        s = len(all_golden_pairs)
+        for cid, _ in top50:
+            all_golden_pairs.append((query, pool_meta[cid]["text"]))
+        golden_slices.append((entry, top50, s, len(all_golden_pairs)))
 
-        pairs = [(query, pool_meta[cid]["text"]) for cid, _ in top50]
-        logits = reranker.score_pairs(pairs, batch_size=50)
+    print(f"[gate-a] Scoring {len(all_golden_pairs)} golden BM25 top-50 pairs on CPU...", flush=True)
+    all_golden_logits = reranker.score_pairs(all_golden_pairs, batch_size=64)
+
+    any_echo_at_5_bm25 = 0
+    any_echo_at_5_rerank = 0
+    n_scored = 0
+    hub_works_top5: collections.Counter[str] = collections.Counter()
+
+    for entry, top50, s, e in golden_slices:
+        gid = entry["id"]
+        logits = all_golden_logits[s:e]
         ranked = sorted(
             [
                 {"chunk_id": cid, "logit": lg, "prob": _sigmoid(lg), "prob_cal": _prob_calibrated(lg)}
@@ -225,11 +285,11 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
         rec = anchors.get(gid)
         if not rec:
             continue
-        scored_echoes = [e for e in rec.get("echoes", []) if e.get("chunks")]
+        scored_echoes = [ec for ec in rec.get("echoes", []) if ec.get("chunks")]
         if not scored_echoes:
             continue
         n_scored += 1
-        gold_chunks = {c for e in scored_echoes for c in e["chunks"]}
+        gold_chunks = {c for ec in scored_echoes for c in ec["chunks"]}
         if any(cid in gold_chunks for cid, _ in top50[:5]):
             any_echo_at_5_bm25 += 1
         if any(r["chunk_id"] in gold_chunks for r in ranked[:5]):
@@ -256,7 +316,7 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
         if not rec:
             continue
         query = entry["journal"]
-        pos_cids = {c for e in rec.get("echoes", []) for c in e.get("chunks", []) if c in pool_meta}
+        pos_cids = {c for ec in rec.get("echoes", []) for c in ec.get("chunks", []) if c in pool_meta}
         neg_cids = set()
         if rec.get("negative"):
             neg_cids = {c for c in rec["negative"].get("chunks", []) if c in pool_meta} - pos_cids
@@ -285,16 +345,25 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
     y_score = pos_logits + hn_logits + rand_logits
     anchor_auc = float(roc_auc_score(y_bin, y_score)) if len(set(y_bin)) > 1 else 0.0
 
-    # 3) 10 mundane silence entries vs BM25 top-50 pool
+    # 3) 10 mundane silence entries vs BM25 top-50 pool (batched)
+    all_mundane_pairs: list[tuple[str, str]] = []
+    mundane_slices: list[tuple[int, str, int, int]] = []
+    for idx, q in enumerate(DEFAULT_MUNDANE_ENTRIES, start=1):
+        top50 = bm25.top_k(q, k=50)
+        s = len(all_mundane_pairs)
+        for cid, _ in top50:
+            all_mundane_pairs.append((q, pool_meta[cid]["text"]))
+        mundane_slices.append((idx, q, s, len(all_mundane_pairs)))
+    all_mundane_logits = reranker.score_pairs(all_mundane_pairs, batch_size=64)
+
     mundane_details = []
     silent_plain_006 = 0
     silent_plain_003 = 0
     silent_cal_006 = 0
     silent_cal_003 = 0
     silent_plain_050 = 0
-    for idx, q in enumerate(DEFAULT_MUNDANE_ENTRIES, start=1):
-        top50 = bm25.top_k(q, k=50)
-        logits = reranker.score_pairs([(q, pool_meta[cid]["text"]) for cid, _ in top50], batch_size=50)
+    for idx, q, s, e in mundane_slices:
+        logits = all_mundane_logits[s:e]
         max_lg = max(logits)
         p_plain = _sigmoid(max_lg)
         p_cal = _prob_calibrated(max_lg)
@@ -318,7 +387,7 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
 
     top_hubs = hub_works_top5.most_common(5)
     total_top5_slots = sum(hub_works_top5.values()) or 1
-    return {
+    res = {
         "elapsed_seconds": round(time.monotonic() - t0, 1),
         "n_golden_entries": len(entries),
         "n_scored_entries": n_scored,
@@ -354,6 +423,8 @@ def _eval_gate_a(reranker: OnnxReranker) -> dict[str, Any]:
             "entries": mundane_details,
         },
     }
+    print(f"[gate-a] Done in {res['elapsed_seconds']}s: AnyEcho@5={res['bm25_top50_plus_minilm_rerank']['any_echo_at_5']}, anchor_auc={anchor_auc:.4f}, mundane_cal_0.06={silent_cal_006}/10", flush=True)
+    return res
 
 
 def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
@@ -373,6 +444,7 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
             topics[row["id"]] = row
 
     qrels_by_topic: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    qrels_map: dict[str, dict[str, int]] = collections.defaultdict(dict)
     all_pairs: list[tuple[str, str]] = []
     pair_meta: list[tuple[str, str, int]] = []
     with (data_dir / "qrels.jsonl").open("r", encoding="utf-8") as f:
@@ -383,6 +455,7 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
             rel = int(row["relevance"])
             if tid in topics and did in corpus:
                 qrels_by_topic[tid].append(row)
+                qrels_map[tid][did] = rel
                 all_pairs.append((topics[tid]["text"], corpus[did]["text"][:1600]))
                 pair_meta.append((tid, did, rel))
 
@@ -486,30 +559,50 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
     )
 
     score_results: dict[str, Any] = {}
+    ranking_paths = [str(fuse_out / f"{cfg['name']}.jsonl") for cfg in configs]
+    labels = [cfg["name"] for cfg in configs]
+
+    # Call the repo's official GutenBench scorer with positional rankings BEFORE --labels
+    official_json_path = g3_dir / "gutenbench_official.json"
+    official_md_path = g3_dir / "gutenbench_official.md"
+    official_stdout = ""
+    official_error = None
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "gutenbench" / "score.py"),
+                *ranking_paths,
+                "--labels",
+                *labels,
+                "--out",
+                str(official_json_path),
+                "--md",
+                str(official_md_path),
+            ],
+            cwd=str(ROOT),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        official_stdout = (proc.stdout or "").strip()
+    except subprocess.CalledProcessError as e:
+        official_error = f"rc={e.returncode}: {(e.stderr or e.stdout or '').strip()[:1000]}"
+
     for cfg in configs:
         name = cfg["name"]
         rankings_path = fuse_out / f"{name}.jsonl"
         topics_info_path = fuse_out / f"{name}.topics.json"
-        out_txt = subprocess.check_output(
-            [
-                sys.executable,
-                str(ROOT / "scripts" / "gutenbench" / "score.py"),
-                str(rankings_path),
-            ],
-            cwd=str(ROOT),
-            text=True,
-        )
         tinfo = json.loads(topics_info_path.read_text(encoding="utf-8"))
         n_silent = sum(1 for v in tinfo.values() if v.get("silent"))
         score_results[name] = {
-            "raw_score_output": out_txt.strip(),
             "n_topics": len(tinfo),
             "n_silent": n_silent,
+            "direct_metrics": _compute_ndcg_at_k(rankings_path, qrels_map, k=10),
         }
-        try:
-            score_results[name]["metrics"] = json.loads(out_txt)
-        except json.JSONDecodeError:
-            pass
+
+    official_md = official_md_path.read_text(encoding="utf-8").strip() if official_md_path.exists() else ""
+    official_json = json.loads(official_json_path.read_text(encoding="utf-8")) if official_json_path.exists() else None
 
     return {
         "elapsed_seconds": round(time.monotonic() - t0, 1),
@@ -525,6 +618,10 @@ def _eval_gate_b(reranker: OnnxReranker, work_dir: Path) -> dict[str, Any]:
             "spearman": round(corr, 4),
         },
         "gate3_fuse_configs": score_results,
+        "official_score_py_stdout": official_stdout,
+        "official_score_py_md": official_md,
+        "official_score_py_json": official_json,
+        "official_score_py_error": official_error,
         "reference_bars": {
             "gate2_pure_minilm_int8_ndcg10": 0.6389,
             "gate3_fused_alpha060_ndcg10": 0.6584,
@@ -552,6 +649,8 @@ def main() -> int:
     reranker = OnnxReranker(model_dir)
 
     gate_a = _eval_gate_a(reranker)
+    (out_dir / "gate_a_results.json").write_text(json.dumps(gate_a, indent=2) + "\n", encoding="utf-8")
+
     gate_b = _eval_gate_b(reranker, out_dir)
 
     report = {
@@ -574,6 +673,7 @@ def main() -> int:
         "",
         f"- **SHA-256:** `{actual_sha}` (matches manifest: `{report['manifest_sha256_match']}`)",
         f"- **Contract:** `{reranker.input_names}` → `{reranker.output_names}`",
+        f"- **Timing:** Gate A `{gate_a['elapsed_seconds']}s` | Gate B `{gate_b['elapsed_seconds']}s`",
         "",
         "### Gate A — 50-Entry Resonance Golden Set + 10 Mundane Silence Entries",
         "",
@@ -596,10 +696,24 @@ def main() -> int:
         f"- **Note:** {gate_b['pool_note']}",
         "- **Reference bars (EmbeddingGemma-2 top-50 pool):** Gate 2 pure MiniLM INT8 = `0.6389` | Gate 3 fused `α=0.60` = **`0.6584`** | Journal e2e (`0.06`) = `0.6546` | Reader e2e (`0.03`) = `0.6576`",
         "",
-        "```json",
-        json.dumps(gate_b["gate3_fuse_configs"], indent=2),
-        "```",
     ]
+    if gate_b["official_score_py_md"]:
+        lines.extend(["#### Official `scripts/gutenbench/score.py` Output", "", gate_b["official_score_py_md"], ""])
+    elif gate_b["official_score_py_error"]:
+        lines.extend([f"- **Official `score.py` error:** `{gate_b['official_score_py_error']}`", ""])
+
+    lines.extend([
+        "#### Gate 3 Fusion Configs (Direct Metrics + Silence Counts)",
+        "",
+        "| Config | Silenced | nDCG@10 | Recall@10 | Hit@10 |",
+        "| --- | --- | --- | --- | --- |",
+    ])
+    for name, info in gate_b["gate3_fuse_configs"].items():
+        dm = info["direct_metrics"]
+        lines.append(
+            f"| `{name}` | {info['n_silent']}/{info['n_topics']} | **{dm['ndcg@10']}** | {dm['recall@10']} | {dm['hit@10']} |"
+        )
+
     (out_dir / "dual_gate_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("[eval] DONE. Wrote eval_out/dual_gate_summary.md", flush=True)
     return 0
