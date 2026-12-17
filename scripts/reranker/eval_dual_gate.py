@@ -30,7 +30,7 @@ import numpy as np
 import onnxruntime as ort
 from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
-from tokenizers import Tokenizer
+from transformers import AutoTokenizer
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "bakeoff-v2"))
@@ -136,9 +136,7 @@ class OnnxReranker:
         if not self.tok_path.exists():
             raise FileNotFoundError(f"Missing {self.tok_path}")
 
-        self.tokenizer = Tokenizer.from_file(str(self.tok_path))
-        self.pad_id = self.tokenizer.token_to_id("[PAD]") or 0
-        self.sep_id = self.tokenizer.token_to_id("[SEP]") or 102
+        self.tokenizer = AutoTokenizer.from_pretrained(str(model_dir), use_fast=True)
 
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -152,45 +150,22 @@ class OnnxReranker:
 
     def score_pairs(self, pairs: list[tuple[str, str]], batch_size: int = 64) -> list[float]:
         logits: list[float] = []
-        ml = self.max_length
         for start in range(0, len(pairs), batch_size):
             batch = pairs[start : start + batch_size]
-            encs = self.tokenizer.encode_batch(batch)
-            trunc_ids = []
-            trunc_mask = []
-            trunc_types = []
-            max_len = 0
-            for e in encs:
-                ids = list(e.ids)
-                mask = list(e.attention_mask)
-                tids = list(e.type_ids)
-                if len(ids) > ml:
-                    ids = ids[: ml - 1] + [self.sep_id]
-                    mask = mask[:ml]
-                    tids = tids[:ml]
-                trunc_ids.append(ids)
-                trunc_mask.append(mask)
-                trunc_types.append(tids)
-                if len(ids) > max_len:
-                    max_len = len(ids)
-
-            bsz = len(batch)
-            input_ids = np.full((bsz, max_len), self.pad_id, dtype=np.int64)
-            attention_mask = np.zeros((bsz, max_len), dtype=np.int64)
-            token_type_ids = np.zeros((bsz, max_len), dtype=np.int64)
-            for i, (ids, mask, tids) in enumerate(zip(trunc_ids, trunc_mask, trunc_types)):
-                n = len(ids)
-                input_ids[i, :n] = ids
-                attention_mask[i, :n] = mask
-                token_type_ids[i, :n] = tids
-
+            queries = [q for q, _ in batch]
+            passages = [p for _, p in batch]
+            enc = self.tokenizer(
+                queries,
+                passages,
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+                return_tensors="np",
+            )
             feeds: dict[str, np.ndarray] = {}
-            if "input_ids" in self.input_names:
-                feeds["input_ids"] = input_ids
-            if "attention_mask" in self.input_names:
-                feeds["attention_mask"] = attention_mask
-            if "token_type_ids" in self.input_names:
-                feeds["token_type_ids"] = token_type_ids
+            for name in self.input_names:
+                if name in enc:
+                    feeds[name] = enc[name].astype(np.int64)
             out = self.sess.run(None, feeds)[0]
             if out.ndim == 2 and out.shape[1] == 2:
                 vals = (out[:, 1] - out[:, 0]).astype(np.float64).tolist()
