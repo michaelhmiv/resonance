@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
@@ -35,6 +35,7 @@ jobs:
 
       - name: Verify & download draft release reranker-minilm-v1
         run: |
+          set -euo pipefail
           mkdir -p reranker_bundle
           python3 - <<'PY' 2>&1 | tee release_step.log
           import json, os, subprocess, urllib.error, urllib.request
@@ -99,6 +100,7 @@ jobs:
 
       - name: Install Python & TypeScript eval dependencies
         run: |
+          set -euo pipefail
           pip install -q onnxruntime tokenizers numpy scipy scikit-learn 2>&1 | tee -a eval_step.log
           if ! command -v tsc >/dev/null 2>&1; then
             npm install -g typescript 2>&1 | tee -a eval_step.log
@@ -106,6 +108,7 @@ jobs:
 
       - name: Run Gate A + Gate B dual-gate evaluation
         run: |
+          set -euo pipefail
           python3 -u scripts/reranker/eval_dual_gate.py \
             --model-dir reranker_bundle \
             --out-dir eval_out 2>&1 | tee -a eval_step.log
