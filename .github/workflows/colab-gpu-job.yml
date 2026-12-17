@@ -7,7 +7,7 @@ on:
         description: "Repo-relative path to a Python script (.py) or Jupyter notebook (.ipynb)"
         required: true
         type: string
-        default: "scripts/phase4-iter3/dev_eval3.py"
+        default: "scripts/reranker/train_minilm_reranker.py"
       variant:
         description: "Colab RuntimeSpec variant"
         required: true
@@ -21,7 +21,7 @@ on:
         description: "Accelerator model name (e.g. T4, L4, A100, NONE for CPU)"
         required: true
         type: string
-        default: "T4"
+        default: "A100"
       shape:
         description: "Colab RuntimeSpec shape"
         required: true
@@ -30,8 +30,18 @@ on:
           - SHAPE_STANDARD
           - SHAPE_HIGHMEM
         default: "SHAPE_STANDARD"
+      upload_paths:
+        description: "Optional space-separated repo-relative files/dirs to upload into the Colab workdir"
+        required: false
+        type: string
+        default: ""
       script_args:
         description: "Optional CLI arguments passed to the .py script"
+        required: false
+        type: string
+        default: ""
+      publish_release_tag:
+        description: "Optional GitHub Release draft tag to upload colab-artifacts/ weights (e.g. reranker-minilm-v1)"
         required: false
         type: string
         default: ""
@@ -77,6 +87,7 @@ jobs:
       COLAB_QUOTA_PROJECT: ${{ secrets.COLAB_QUOTA_PROJECT }}
       RUNTIME_STATE_FILE: ${{ runner.temp }}/colab_runtime_name.txt
       OUTPUT_DIR: colab-output
+      ARTIFACTS_DIR: colab-artifacts
 
     steps:
       - name: Checkout repository
@@ -92,7 +103,7 @@ jobs:
 
       - name: Validate required secrets
         run: |
-          mkdir -p "$OUTPUT_DIR"
+          mkdir -p "$OUTPUT_DIR" "$ARTIFACTS_DIR"
           missing=0
           for var in COLAB_CLIENT_ID COLAB_CLIENT_SECRET COLAB_REFRESH_TOKEN; do
             if [ -z "${!var:-}" ]; then
@@ -107,7 +118,7 @@ jobs:
 
       - name: Provision Colab runtime and execute job
         run: |
-          mkdir -p "$OUTPUT_DIR"
+          mkdir -p "$OUTPUT_DIR" "$ARTIFACTS_DIR"
           ARGS=(
             --script "$SCRIPT_PATH"
             --variant "$VARIANT"
@@ -115,8 +126,12 @@ jobs:
             --shape "$SHAPE"
             --timeout-minutes "$TIMEOUT_MINUTES"
             --output-dir "$OUTPUT_DIR"
+            --artifacts-dir "$ARTIFACTS_DIR"
             --state-file "$RUNTIME_STATE_FILE"
           )
+          if [ -n "$UPLOAD_PATHS" ]; then
+            ARGS+=(--upload-paths "$UPLOAD_PATHS")
+          fi
           if [ -n "$SCRIPT_ARGS" ]; then
             ARGS+=(--args "$SCRIPT_ARGS")
           fi
@@ -135,6 +150,7 @@ jobs:
           VARIANT: ${{ inputs.variant }}
           ACCELERATOR: ${{ inputs.accelerator }}
           SHAPE: ${{ inputs.shape }}
+          UPLOAD_PATHS: ${{ inputs.upload_paths }}
           SCRIPT_ARGS: ${{ inputs.script_args }}
           RUNTIME_VERSION: ${{ inputs.runtime_version }}
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
@@ -150,6 +166,25 @@ jobs:
           else
             echo "No created runtime recorded for cleanup."
           fi
+
+      - name: Upload trained artifacts to draft GitHub Release
+        if: success() && inputs.publish_release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.publish_release_tag }}
+        run: |
+          if [ ! -d "$ARTIFACTS_DIR" ] || [ -z "$(ls -A "$ARTIFACTS_DIR")" ]; then
+            echo "No files in $ARTIFACTS_DIR; skipping draft release upload."
+            exit 0
+          fi
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --draft \
+              --title "$RELEASE_TAG" \
+              --notes "Colab GPU run ${GITHUB_RUN_ID}: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+          gh release upload "$RELEASE_TAG" "$ARTIFACTS_DIR"/* --clobber
+          echo "Uploaded artifacts to draft release $RELEASE_TAG"
 
       - name: Commit results to colab-results branch
         if: always()
@@ -244,6 +279,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: colab-gpu-job-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.OUTPUT_DIR }}
+          path: |
+            ${{ env.OUTPUT_DIR }}
+            ${{ env.ARTIFACTS_DIR }}
           if-no-files-found: warn
           retention-days: 14
