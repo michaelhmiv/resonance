@@ -683,6 +683,9 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderColor: colors.border,
     },
     sheetTitle: {
+      flex: 1,
+      minWidth: 0,
+      marginRight: spacing.sm,
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 20,
       color: colors.textPrimary,
@@ -693,6 +696,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     sheetBody: {
       paddingTop: spacing.md,
@@ -712,6 +716,8 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderColor: colors.border,
     },
     sheetOptionText: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 15,
       color: colors.textPrimary,

@@ -184,7 +184,7 @@ export function HighlightsHub({
           <Text style={styles.backText}>Word</Text>
         </Pressable>
 
-        <Text style={styles.headerTitle}>Commonplace Book</Text>
+        <Text style={styles.headerTitle} numberOfLines={1}>Commonplace Book</Text>
 
         <Pressable
           onPress={() => void handleExportMarkdown()}
@@ -244,7 +244,7 @@ export function HighlightsHub({
             accessibilityRole="button"
             accessibilityState={{ selected: !colorFilter }}
           >
-            <Text style={[styles.chipText, !colorFilter && styles.chipTextActive]}>
+            <Text style={[styles.chipText, !colorFilter && styles.chipTextActive]} numberOfLines={1}>
               All ({highlights.length})
             </Text>
           </Pressable>
@@ -266,7 +266,7 @@ export function HighlightsHub({
                 accessibilityState={{ selected: active }}
               >
                 <View style={[styles.dot, { backgroundColor: c.color }]} />
-                <Text style={styles.chipText}>{c.meaning}</Text>
+                <Text style={styles.chipText} numberOfLines={1}>{c.meaning}</Text>
               </Pressable>
             );
           })}
@@ -293,7 +293,7 @@ export function HighlightsHub({
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                  <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
                     #{t}
                   </Text>
                 </Pressable>
@@ -389,16 +389,17 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 8,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
     },
     backBtn: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 2,
-      minWidth: 68,
       minHeight: 38,
     },
     backText: {
@@ -407,11 +408,15 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.accent,
     },
     headerTitle: {
+      flex: 1,
+      minWidth: 0,
+      textAlign: 'center',
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 18.5,
       color: colors.textPrimary,
     },
     exportBtn: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
@@ -451,12 +456,14 @@ const createStyles = (colors: ThemeColors) =>
     },
     searchInput: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serif,
       fontSize: 16,
       color: colors.textPrimary,
       paddingVertical: 9,
     },
     clearBtn: {
+      flexShrink: 0,
       width: 34,
       height: 34,
       alignItems: 'center',
@@ -479,6 +486,7 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surface,
     },
     tagChip: {
+      maxWidth: 220,
       minHeight: 32,
       justifyContent: 'center',
       paddingHorizontal: 11,
@@ -540,6 +548,7 @@ const createStyles = (colors: ThemeColors) =>
       borderLeftWidth: 3.5,
       padding: spacing.md,
       gap: 8,
+      overflow: 'hidden',
     },
     cardHeader: {
       flexDirection: 'row',
@@ -549,6 +558,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     cardRef: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 11.5,
       color: colors.textTertiary,
@@ -556,6 +566,7 @@ const createStyles = (colors: ThemeColors) =>
       letterSpacing: 0.4,
     },
     embeddedBadge: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 3,

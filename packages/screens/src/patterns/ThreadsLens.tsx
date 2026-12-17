@@ -365,11 +365,13 @@ const createStyles = (colors: ThemeColors) =>
     },
     sectionHeader: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'baseline',
       justifyContent: 'space-between',
       gap: 8,
     },
     sectionLabel: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansSemibold,
       ...webFontWeight('600'),
       fontSize: 11,
@@ -378,6 +380,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textTertiary,
     },
     sectionSub: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sans,
       fontSize: 11,
       color: colors.accent,
@@ -389,6 +392,7 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 12,
       padding: 15,
       gap: 10,
+      overflow: 'hidden',
     },
     recentlyText: {
       fontFamily: fontFamilies.serif,
@@ -417,6 +421,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     fyTitleWrap: {
       flex: 1,
+      minWidth: 0,
       gap: 2,
     },
     fyTitleRow: {
@@ -431,6 +436,7 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 3,
     },
     fyRef: {
+      flexShrink: 1,
       fontFamily: fontFamilies.serifSemibold,
       ...webFontWeight('600'),
       fontSize: 18,
@@ -455,6 +461,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textTertiary,
     },
     evidenceBtn: {
+      flexShrink: 0,
       minHeight: 32,
       justifyContent: 'center',
       borderWidth: 1,
@@ -510,6 +517,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     actionRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingTop: 4,
@@ -528,6 +536,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     feedbackRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 6,
     },
@@ -595,6 +604,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     stepContent: {
       flex: 1,
+      minWidth: 0,
       paddingBottom: 10,
       gap: 2,
     },
@@ -611,8 +621,10 @@ const createStyles = (colors: ThemeColors) =>
       textTransform: 'uppercase',
       color: colors.textTertiary,
       flex: 1,
+      minWidth: 0,
     },
     stepChevron: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 15,
       color: colors.accent,
@@ -630,6 +642,7 @@ const createStyles = (colors: ThemeColors) =>
       gap: 8,
     },
     themePill: {
+      maxWidth: '100%',
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 999,
@@ -638,6 +651,7 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.background,
     },
     themePillText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sans,
       fontSize: 12,
       color: colors.textPrimary,

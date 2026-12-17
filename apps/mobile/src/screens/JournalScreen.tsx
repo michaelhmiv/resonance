@@ -1064,7 +1064,10 @@ export function JournalScreen(): ReactNode {
                       <Pressable
                         onPress={() => handleJumpToSearchHit(seg)}
                         hitSlop={6}
-                        style={styles.provenanceHit}
+                        style={[
+                          styles.provenanceHit,
+                          selectionMode && { paddingHorizontal: 0 },
+                        ]}
                         accessibilityRole="button"
                         accessibilityLabel={`Open in ${provenanceLabel}`}
                       >
@@ -1344,12 +1347,11 @@ export function JournalScreen(): ReactNode {
             styles.echoSheet,
             {
               paddingTop: Platform.OS === 'android' ? insets.top : 0,
-              paddingBottom: insets.bottom,
             },
           ]}
         >
           <View style={styles.echoHeader}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.echoTitle}>✦ Echoes</Text>
               <Text style={styles.echoEngineSub} numberOfLines={1}>
                 {!developerOptionsEnabled
@@ -1696,7 +1698,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      maxWidth: 210,
+      maxWidth: 165,
       minHeight: 38,
     },
     headerTitleText: {
@@ -1718,6 +1720,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       paddingHorizontal: layout.screenPaddingX,
       paddingVertical: 10,
       backgroundColor: colors.surface,
@@ -1725,16 +1728,20 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
     },
     archivedBannerLeft: {
+      flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 7,
     },
     archivedBannerText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.textSecondary,
     },
     archivedBannerAction: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.accent,
@@ -1791,9 +1798,11 @@ const createStyles = (colors: ThemeColors) =>
     },
     selectableContent: {
       flex: 1,
+      minWidth: 0,
     },
     selectionBar: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.sm,
@@ -1839,6 +1848,7 @@ const createStyles = (colors: ThemeColors) =>
       right: layout.screenPaddingX,
       bottom: 72,
       alignItems: 'center',
+      zIndex: 60,
     },
     undoToast: {
       flexDirection: 'row',
@@ -1851,14 +1861,17 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.textPrimary,
       width: '100%',
       maxWidth: 420,
+      overflow: 'hidden',
     },
     undoToastText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 13.5,
       color: colors.background,
     },
     undoToastAction: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 13.5,
       color: colors.resonance,
@@ -1885,6 +1898,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     searchInput: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 14,
       color: colors.textPrimary,
@@ -1947,6 +1961,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     activePersonText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.textPrimary,
@@ -1992,6 +2007,7 @@ const createStyles = (colors: ThemeColors) =>
       padding: spacing.lg,
       marginVertical: spacing.md,
       gap: spacing.xs,
+      overflow: 'hidden',
     },
     verseDayText: {
       fontFamily: fontFamilies.serifItalic,
@@ -2031,12 +2047,14 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.md,
       borderBottomWidth: 1,
       borderColor: colors.border,
     },
     echoCloseBtn: {
+      flexShrink: 0,
       width: 40,
       height: 40,
       borderRadius: 20,
@@ -2055,6 +2073,7 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 2,
     },
     echoSettingsBtn: {
+      maxWidth: '100%',
       paddingHorizontal: 14,
       paddingVertical: 10,
       borderRadius: radii.sm,
@@ -2066,6 +2085,8 @@ const createStyles = (colors: ThemeColors) =>
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.accent,
+      textAlign: 'center',
+      flexShrink: 1,
     },
     echoEmpty: {
       fontFamily: fontFamilies.serifItalic,
@@ -2093,6 +2114,7 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
       padding: spacing.md,
       gap: 6,
+      overflow: 'hidden',
     },
     echoCardText: {
       fontFamily: fontFamilies.serif,
@@ -2109,11 +2131,13 @@ const createStyles = (colors: ThemeColors) =>
     },
     echoCardSource: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.accent,
     },
     echoReadLink: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 12,
       color: colors.accent,

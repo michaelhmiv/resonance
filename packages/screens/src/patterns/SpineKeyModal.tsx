@@ -4,7 +4,7 @@
  */
 
 import { useMemo, type ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   fontFamilies,
   useTheme,
@@ -43,7 +43,7 @@ export function SpineKeyModal({ visible, onClose }: SpineKeyModalProps): ReactNo
             </Pressable>
           </View>
 
-          <View style={styles.list}>
+          <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
             <KeyRow
               styles={styles}
               clothBg={isDark ? '#2f2a24' : '#f4efe5'}
@@ -84,7 +84,7 @@ export function SpineKeyModal({ visible, onClose }: SpineKeyModalProps): ReactNo
               title="Walnut Cloth + Foil ✦ — Deep Anchor"
               desc="Both visited and strongly echoing in this timeframe."
             />
-          </View>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -152,28 +152,34 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     sheet: {
       width: '100%',
       maxWidth: 380,
+      maxHeight: '85%',
       backgroundColor: colors.surface,
       borderRadius: 14,
       borderWidth: 1,
       borderColor: colors.border,
       padding: 18,
       gap: 14,
+      overflow: 'hidden',
     },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 8,
       paddingBottom: 8,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
     title: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serifSemibold,
       ...webFontWeight('600'),
       fontSize: 20,
       color: colors.textPrimary,
     },
     closeBtn: {
+      flexShrink: 0,
       minHeight: 36,
       justifyContent: 'center',
       paddingHorizontal: 6,
@@ -193,6 +199,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       gap: 14,
     },
     miniWrap: {
+      flexShrink: 0,
       width: 28,
       paddingTop: 5,
       alignItems: 'center',
@@ -244,6 +251,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     rowText: {
       flex: 1,
+      minWidth: 0,
       gap: 2,
     },
     rowTitle: {

@@ -334,7 +334,7 @@ export function SearchScreen({
           >
             <View style={styles.jumpLeft}>
               <Text style={styles.jumpEyebrow}>Jump to Scripture</Text>
-              <Text style={styles.jumpTitle}>{smartJump.label}</Text>
+              <Text style={styles.jumpTitle} numberOfLines={1}>{smartJump.label}</Text>
             </View>
             <Text style={styles.jumpAction}>Open →</Text>
           </Pressable>
@@ -424,6 +424,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     inputWrap: {
       flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
       borderWidth: StyleSheet.hairlineWidth,
@@ -435,18 +436,21 @@ const createStyles = (colors: ThemeColors) =>
     },
     input: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serif,
       fontSize: 16.5,
       color: colors.textPrimary,
       paddingVertical: spacing.sm + 3,
     },
     clearBtn: {
+      flexShrink: 0,
       width: 34,
       height: 34,
       alignItems: 'center',
       justifyContent: 'center',
     },
     cancelBtn: {
+      flexShrink: 0,
       minHeight: 38,
       justifyContent: 'center',
       paddingHorizontal: 4,
@@ -490,6 +494,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     modeRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: spacing.xs + 2,
       paddingHorizontal: layout.screenPaddingX,
     },
@@ -523,14 +528,18 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       backgroundColor: colors.accentSoft,
       borderRadius: radii.md,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.accentMuted,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm + 2,
+      overflow: 'hidden',
     },
     jumpLeft: {
+      flex: 1,
+      minWidth: 0,
       gap: 1,
     },
     jumpEyebrow: {
@@ -546,6 +555,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
     },
     jumpAction: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 13.5,
       color: colors.accent,
@@ -566,6 +576,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingLeft: 4,
     },
     badgeText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 11,
       color: colors.accent,

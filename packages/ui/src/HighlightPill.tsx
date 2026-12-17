@@ -191,6 +191,8 @@ const styles = StyleSheet.create({
   },
   expanded: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
     alignItems: 'center',
     gap: spacing.xs,
   },

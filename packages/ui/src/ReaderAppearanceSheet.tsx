@@ -6,7 +6,7 @@
  */
 
 import { type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   fontFamilies,
   radii,
@@ -34,9 +34,15 @@ export interface ReaderAppearanceSheetProps {
   bottomInset?: number;
 }
 
+const BOOK_SERIF_FAMILY = Platform.select({
+  ios: 'Georgia',
+  android: 'serif',
+  default: 'Georgia',
+}) ?? 'serif';
+
 const FONT_OPTIONS: Array<{ id: ReaderFontId; label: string; sampleFamily: string }> = [
   { id: 'garamond', label: 'Garamond', sampleFamily: fontFamilies.serif },
-  { id: 'serif', label: 'Book Serif', sampleFamily: 'Georgia' },
+  { id: 'serif', label: 'Book Serif', sampleFamily: BOOK_SERIF_FAMILY },
   { id: 'sans', label: 'Clean Sans', sampleFamily: fontFamilies.sans },
 ];
 
@@ -74,7 +80,7 @@ export function ReaderAppearanceSheet({
         >
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
-            <Text style={[styles.title, { color: theme.textPrimary }]}>
+            <Text style={[styles.title, { color: theme.textPrimary }]} numberOfLines={1}>
               Reading Typography
             </Text>
             <Pressable
@@ -174,6 +180,9 @@ export function ReaderAppearanceSheet({
                             color: active ? theme.surface : theme.textPrimary,
                           },
                         ]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
                       >
                         {opt.label}
                       </Text>
@@ -209,6 +218,9 @@ export function ReaderAppearanceSheet({
                           styles.pillText,
                           { color: active ? theme.surface : theme.textPrimary },
                         ]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
                       >
                         {opt.label}
                       </Text>
@@ -244,6 +256,9 @@ export function ReaderAppearanceSheet({
                           styles.pillText,
                           { color: active ? theme.surface : theme.textPrimary },
                         ]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
                       >
                         {opt.label}
                       </Text>
@@ -278,6 +293,9 @@ export function ReaderAppearanceSheet({
                           styles.pillText,
                           { color: active ? theme.surface : theme.textPrimary },
                         ]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
                       >
                         {align === 'left' ? 'Ragged Right' : 'Justified'}
                       </Text>
@@ -319,6 +337,9 @@ export function ReaderAppearanceSheet({
                             styles.pillText,
                             { color: active ? theme.surface : theme.textPrimary },
                           ]}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.82}
                         >
                           {opt.label}
                         </Text>
@@ -351,20 +372,25 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     borderTopWidth: StyleSheet.hairlineWidth,
     maxHeight: '78%',
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   title: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.serifSemibold,
     fontSize: 19,
   },
   closeBtn: {
+    flexShrink: 0,
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -383,14 +409,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   label: {
+    flexShrink: 1,
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 11,
     textTransform: 'uppercase',
     letterSpacing: 0.7,
   },
   valueHint: {
+    flexShrink: 0,
     fontFamily: fontFamilies.sansMedium,
     fontSize: 12,
   },
@@ -435,9 +464,10 @@ const styles = StyleSheet.create({
   },
   pill: {
     flex: 1,
+    minWidth: 0,
     minHeight: 38,
     paddingVertical: 9,
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs + 2,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -446,6 +476,7 @@ const styles = StyleSheet.create({
   pillText: {
     fontFamily: fontFamilies.sansMedium,
     fontSize: 13,
+    textAlign: 'center',
   },
   disabled: {
     opacity: 0.35,

@@ -540,6 +540,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       flex: 1,
+      minWidth: 0,
       gap: spacing.sm,
       paddingRight: spacing.sm,
     },
@@ -588,8 +589,9 @@ function createStyles(colors: ThemeColors) {
     },
     actionTray: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
-      gap: spacing.sm,
+      gap: spacing.xs + 2,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.xs,
       backgroundColor: colors.background,
@@ -602,7 +604,7 @@ function createStyles(colors: ThemeColors) {
       gap: 6,
       minHeight: 38,
       paddingVertical: 6,
-      paddingHorizontal: 10,
+      paddingHorizontal: 8,
       borderRadius: radii.sm,
     },
     trayBtnText: {

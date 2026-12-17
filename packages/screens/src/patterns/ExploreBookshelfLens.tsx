@@ -380,7 +380,7 @@ export function ExploreBookshelfLens({
                   <Text style={styles.closeLink}>Close</Text>
                 </Pressable>
               </View>
-              {chunk(openSGroupVolumes, 9).map((row, rowIdx) => (
+              {chunk(openSGroupVolumes, 7).map((row, rowIdx) => (
                 <View key={rowIdx}>
                   <View style={styles.shelfBayLeft}>
                     {row.map((vol) => (
@@ -396,7 +396,8 @@ export function ExploreBookshelfLens({
                         hasNote={vol.noteCount > 0}
                         heightPx={76}
                         baseFontSize={11.5}
-                        fixedWidth={34}
+                        flexWidth
+                        maxWidth={36}
                         active={selected?.kind === 'bible' && selected?.id === vol.id}
                         onPress={() => handleSelectVolume(vol)}
                       />
@@ -468,7 +469,7 @@ export function ExploreBookshelfLens({
                       <Text style={styles.closeLink}>Close</Text>
                     </Pressable>
                   </View>
-                  {chunk(openLGroupVolumes, 9).map((row, rowIdx) => (
+                  {chunk(openLGroupVolumes, 7).map((row, rowIdx) => (
                     <View key={rowIdx}>
                       <View style={styles.shelfBayLeft}>
                         {row.map((vol) => (
@@ -484,7 +485,8 @@ export function ExploreBookshelfLens({
                             hasNote={vol.noteCount > 0}
                             heightPx={98}
                             baseFontSize={11.5}
-                            fixedWidth={35}
+                            flexWidth
+                            maxWidth={38}
                             active={selected?.kind === 'voice' && selected?.id === vol.id}
                             onPress={() => handleSelectVolume(vol)}
                           />
@@ -662,7 +664,7 @@ export function ExploreBookshelfLens({
                 >
                   <View style={styles.bridgeRowLeft}>
                     <View style={styles.bridgeRefRow}>
-                      <Text style={styles.bridgeRef}>{item.ref}</Text>
+                      <Text style={styles.bridgeRef} numberOfLines={1}>{item.ref}</Text>
                       {onNavigateToBook ? (
                         <Text style={styles.bridgeChevron}>→</Text>
                       ) : null}
@@ -837,6 +839,8 @@ function BookVolume({
           <View style={[styles.volLabelRotator, { width: bodySpan }]}>
             <Text
               numberOfLines={1}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
               style={[
                 styles.volLabel,
                 { fontSize: fittedSize, color: palette.text },
@@ -877,12 +881,14 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     subtitleText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serifItalic,
       fontStyle: 'italic',
       fontSize: 15,
       color: colors.textSecondary,
     },
     groupToggle: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
@@ -938,6 +944,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       paddingHorizontal: 10,
       paddingBottom: 6,
       gap: 4,
+      overflow: 'hidden',
     },
     ungroupedWrap: {
       gap: 12,
@@ -946,9 +953,12 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'baseline',
       justifyContent: 'space-between',
+      gap: 8,
       paddingHorizontal: 2,
     },
     shelfLabel: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansSemibold,
       ...webFontWeight('600'),
       fontSize: 10,
@@ -957,6 +967,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       color: colors.textSecondary,
     },
     shelfMeta: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 10,
       color: colors.textTertiary,
@@ -1006,14 +1017,18 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       padding: 8,
       marginBottom: 8,
       gap: 4,
+      overflow: 'hidden',
     },
     drawerHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 8,
       paddingHorizontal: 2,
     },
     drawerTitle: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serifSemibold,
       ...webFontWeight('600'),
       fontSize: 16,
@@ -1025,6 +1040,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       color: colors.textTertiary,
     },
     closeLinkBtn: {
+      flexShrink: 0,
       minHeight: 32,
       justifyContent: 'center',
       paddingHorizontal: 6,
@@ -1129,6 +1145,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       borderRadius: 12,
       padding: 15,
       gap: 10,
+      overflow: 'hidden',
     },
     bridgeHeader: {
       flexDirection: 'row',
@@ -1138,6 +1155,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     bridgeTitleWrap: {
       flex: 1,
+      minWidth: 0,
       gap: 3,
     },
     bridgeTitleRow: {
@@ -1147,6 +1165,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       gap: 6,
     },
     bridgeTitle: {
+      flexShrink: 1,
       fontFamily: fontFamilies.serifSemibold,
       ...webFontWeight('600'),
       fontSize: 20,
@@ -1158,6 +1177,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       color: colors.textTertiary,
     },
     openLinkBtn: {
+      flexShrink: 0,
       minHeight: 34,
       justifyContent: 'center',
       paddingHorizontal: 4,
@@ -1202,9 +1222,11 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       backgroundColor: colors.surfaceElevated,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
     },
     bridgeRowLeft: {
       flex: 7,
+      minWidth: 0,
       gap: 3,
     },
     bridgeRefRow: {
@@ -1221,6 +1243,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       flexShrink: 1,
     },
     bridgeChevron: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 11,
       color: colors.accent,
@@ -1234,6 +1257,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     bridgeRowRight: {
       flex: 5,
+      minWidth: 0,
       paddingLeft: 10,
       borderLeftWidth: 1,
       borderLeftColor: colors.border,

@@ -212,7 +212,7 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
       {/* Date divider */}
       <View style={styles.dateDivider}>
         <View style={styles.dateLine} />
-        <Text style={styles.dateText}>{today}</Text>
+        <Text style={styles.dateText} numberOfLines={1}>{today}</Text>
         <View style={styles.dateLine} />
       </View>
 
@@ -428,6 +428,7 @@ function createStyles(colors: ThemeColors) {
     dateDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
     dateLine: { flex: 1, height: 1, backgroundColor: colors.border },
     dateText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       ...webFontWeight('500'),
       fontSize: 12,
@@ -441,6 +442,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 10,
       padding: 16,
       gap: 4,
+      overflow: 'hidden',
     },
     verseCardText: {
       fontFamily: fontFamilies.serifItalic,
@@ -470,14 +472,14 @@ function createStyles(colors: ThemeColors) {
 
     // Entry
     entryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-    entryBody: { flex: 1 },
+    entryBody: { flex: 1, minWidth: 0 },
     entryText: {
       fontFamily: fontFamilies.serif,
       fontSize: 18,
       lineHeight: 28,
       color: colors.textPrimary,
     },
-    entryActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    entryActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 2 },
     footnoteBtn: {
       minWidth: 36,
       minHeight: 36,
@@ -519,6 +521,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 8,
       padding: 12,
       gap: 4,
+      overflow: 'hidden',
     },
     resonanceProvenance: {
       fontFamily: fontFamilies.sansMedium,
@@ -553,6 +556,7 @@ function createStyles(colors: ThemeColors) {
     },
     resonanceHint: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     resonanceText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.serifItalic,
       fontStyle: 'italic',
       fontSize: 13,

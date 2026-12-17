@@ -33,6 +33,7 @@ import {
   FlatList,
   Platform,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -1880,7 +1881,11 @@ export function ReadingView({
           ) : null}
 
           {findResultsExpanded && findHits.length > 0 ? (
-            <View style={[styles.findDropdown, { borderTopColor: theme.border }]}>
+            <ScrollView
+              style={[styles.findDropdown, { borderTopColor: theme.border }]}
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+            >
               {findHits.slice(0, 8).map((hit, i) => (
                 <Pressable
                   key={`${hit.blockId}-${i}`}
@@ -1907,7 +1912,7 @@ export function ReadingView({
                   </Text>
                 </Pressable>
               ))}
-            </View>
+            </ScrollView>
           ) : null}
         </View>
       ) : null}
@@ -2108,7 +2113,7 @@ export function ReadingView({
               accessibilityRole="button"
               accessibilityLabel="Restore reader toolbar"
             >
-              <Text style={[styles.progressText, { color: theme.textTertiary }]}>
+              <Text style={[styles.progressText, { color: theme.textTertiary }]} numberOfLines={1}>
                 {isScripture
                   ? `${mode.bookName} ${mode.chapter} · Tap anywhere for controls`
                   : `${progressPct}% · ~${remainingMinutes} min left · Tap anywhere for controls`}
@@ -2157,7 +2162,7 @@ export function ReadingView({
                       accessibilityRole="button"
                       accessibilityLabel="Open chapter list"
                     >
-                      <Text style={[styles.posText, { color: theme.textSecondary }]}>
+                      <Text style={[styles.posText, { color: theme.textSecondary }]} numberOfLines={1}>
                         {mode.chapter} / {mode.totalChapters}
                       </Text>
                     </Pressable>
@@ -2201,7 +2206,7 @@ export function ReadingView({
                       accessibilityRole="button"
                       accessibilityLabel="Open table of contents"
                     >
-                      <Text style={[styles.posText, { color: theme.textSecondary }]}>
+                      <Text style={[styles.posText, { color: theme.textSecondary }]} numberOfLines={1}>
                         {chapters.length > 0
                           ? `Ch ${currentChapterIdx + 1}/${chapters.length} · ${progressPct}%`
                           : `${progressPct}%`}
@@ -2260,7 +2265,7 @@ export function ReadingView({
                   accessibilityRole="button"
                   accessibilityLabel="Focus reading mode"
                 >
-                  <Text style={[styles.focusPillText, { color: theme.textSecondary }]}>
+                  <Text style={[styles.focusPillText, { color: theme.textSecondary }]} numberOfLines={1}>
                     Focus
                   </Text>
                 </Pressable>
@@ -2363,12 +2368,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 6,
     minHeight: 48,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
@@ -2381,6 +2388,7 @@ const styles = StyleSheet.create({
   },
   topTitleWrap: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xs,
@@ -2392,6 +2400,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     maxWidth: '100%',
+    minWidth: 0,
   },
   topTitle: {
     fontFamily: fontFamilies.serifSemibold,
@@ -2400,6 +2409,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   topTitleCaret: {
+    flexShrink: 0,
     fontSize: 11,
     marginTop: 1,
   },
@@ -2409,12 +2419,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   topActions: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
   },
   headerIconBtn: {
-    width: 40,
+    width: 38,
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2434,6 +2445,7 @@ const styles = StyleSheet.create({
   },
   findInputWrap: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: StyleSheet.hairlineWidth,
@@ -2443,15 +2455,18 @@ const styles = StyleSheet.create({
   },
   findInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.sans,
     fontSize: 14,
     paddingVertical: 8,
   },
   findCount: {
+    flexShrink: 0,
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 11.5,
   },
   findNavBtn: {
+    flexShrink: 0,
     width: 36,
     height: 36,
     alignItems: 'center',
@@ -2460,6 +2475,7 @@ const styles = StyleSheet.create({
   },
   findModeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
@@ -2490,6 +2506,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 4,
     maxHeight: 210,
+    overflow: 'hidden',
   },
   findDropdownRow: {
     paddingVertical: 8,
@@ -2598,6 +2615,7 @@ const styles = StyleSheet.create({
   },
   blockTextCol: {
     flex: 1,
+    minWidth: 0,
   },
   // ── Collapsible Margin Note Accordion ───────────────────────────────────
   noteAccordion: {
@@ -2607,6 +2625,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 6,
+    overflow: 'hidden',
   },
   noteAccordionHeader: {
     flexDirection: 'row',
@@ -2616,6 +2635,7 @@ const styles = StyleSheet.create({
     minHeight: 28,
   },
   noteAccordionToggle: {
+    flexShrink: 0,
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 11.5,
   },
@@ -2623,6 +2643,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.sans,
     fontSize: 11,
     flexShrink: 1,
+    minWidth: 0,
   },
   noteAccordionBody: {
     marginTop: 5,
@@ -2646,6 +2667,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     gap: 4,
+    overflow: 'hidden',
   },
   nextChapterEyebrow: {
     fontFamily: fontFamilies.sansSemibold,
@@ -2656,6 +2678,7 @@ const styles = StyleSheet.create({
   nextChapterTitle: {
     fontFamily: fontFamilies.serifSemibold,
     fontSize: 19,
+    textAlign: 'center',
   },
   endOfWork: {
     paddingVertical: spacing.xl,
@@ -2682,6 +2705,7 @@ const styles = StyleSheet.create({
   },
   immersiveFooter: {
     minHeight: 36,
+    paddingHorizontal: spacing.md,
     paddingVertical: 9,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2689,35 +2713,42 @@ const styles = StyleSheet.create({
   progressText: {
     fontFamily: fontFamilies.sans,
     fontSize: 11.5,
+    textAlign: 'center',
   },
   bottomNav: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.sm + 2,
+    gap: 4,
+    paddingHorizontal: spacing.xs + 2,
     paddingVertical: 6,
   },
   bottomLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
   },
   bottomRight: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   navIconBtn: {
-    width: 40,
-    height: 40,
+    flexShrink: 0,
+    width: 36,
+    height: 38,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
   navStepBtn: {
-    width: 38,
-    height: 40,
+    flexShrink: 0,
+    width: 32,
+    height: 38,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -2729,8 +2760,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   posBtn: {
-    paddingHorizontal: 6,
-    minHeight: 40,
+    flexShrink: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
+    minHeight: 38,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2739,8 +2772,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   focusPill: {
-    minHeight: 40,
-    paddingHorizontal: 12,
+    flexShrink: 0,
+    minHeight: 38,
+    paddingHorizontal: 9,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',

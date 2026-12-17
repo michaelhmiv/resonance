@@ -347,7 +347,7 @@ export function ResonanceEngineOverviewCard({
               accessibilityRole="button"
             >
               <StatusDot status={accordionDotStatus} />
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.accordionTitle}>Index Coverage & Health</Text>
                 <Text style={styles.accordionSub} numberOfLines={1}>
                   {summaryLine}
@@ -387,7 +387,7 @@ export function ResonanceEngineOverviewCard({
                   {report.scopes.map((scope) => (
                     <View key={scope.scope} style={styles.scopeRow}>
                       <StatusDot status={scope.status} />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <View style={styles.scopeTopLine}>
                           <Text style={styles.scopeLabel}>{scope.label}</Text>
                           <Text style={styles.scopeCount}>{scope.countLabel}</Text>
@@ -651,11 +651,14 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       gap: spacing.xs,
     },
     scopeLabel: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.textPrimary,
     },
     scopeCount: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 12,
       color: colors.textSecondary,
@@ -679,8 +682,11 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       backgroundColor: colors.accent,
     },
     ctaBtnText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
+      lineHeight: 18,
       color: colors.surface,
     },
     ctaBtnSecondary: {
@@ -698,8 +704,11 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderColor: colors.border,
     },
     ctaBtnSecondaryText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
+      lineHeight: 18,
       color: colors.accent,
     },
     auditBox: {

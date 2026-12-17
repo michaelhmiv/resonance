@@ -49,7 +49,7 @@ export interface BottomSheetModalProps {
 export function BottomSheetModal({
   visible,
   onClose,
-  height = '92%',
+  height,
   maxHeight,
   header,
   children,
@@ -62,6 +62,10 @@ export function BottomSheetModal({
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Preserve auto-height when callers pass `height={undefined}` alongside `maxHeight`.
+  const resolvedHeight: DimensionValue | undefined =
+    height !== undefined ? height : maxHeight === undefined ? '92%' : undefined;
 
   // Reset sheet position whenever it opens
   useEffect(() => {
@@ -128,7 +132,7 @@ export function BottomSheetModal({
   if (!visible) return null;
 
   const sheetContent = (
-    <View style={styles.overlay}>
+    <View style={[styles.overlay, { paddingTop: insets.top + spacing.xs }]}>
       <Pressable
         style={styles.backdrop}
         onPress={animateDismiss}
@@ -138,7 +142,7 @@ export function BottomSheetModal({
       <Animated.View
         style={[
           styles.sheet,
-          height !== undefined ? { height } : null,
+          resolvedHeight !== undefined ? { height: resolvedHeight } : null,
           maxHeight !== undefined ? { maxHeight } : null,
           {
             paddingBottom: Math.max(insets.bottom, spacing.sm),
@@ -154,7 +158,7 @@ export function BottomSheetModal({
           {header}
         </View>
 
-        <View style={height !== undefined ? styles.body : styles.bodyAuto}>
+        <View style={resolvedHeight !== undefined ? styles.body : styles.bodyAuto}>
           {children}
         </View>
 

@@ -51,7 +51,7 @@ export function TranslationSelector({
         accessibilityRole="button"
         accessibilityLabel={`Translation: ${value}. Tap to change.`}
       >
-        <Text style={[styles.label, { color: resolvedTint }]}>{value}</Text>
+        <Text style={[styles.label, { color: resolvedTint }]} numberOfLines={1}>{value}</Text>
         <ChevronDownIcon size={14} color={resolvedTint} />
       </Pressable>
 
@@ -112,6 +112,7 @@ const createStyles = (colors: ThemeColors) =>
       opacity: 0.6,
     },
     trigger: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -140,6 +141,7 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       paddingVertical: spacing.sm,
+      overflow: 'hidden',
     },
     title: {
       fontFamily: fontFamilies.sansSemibold,
@@ -155,6 +157,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       minHeight: 46,
       paddingVertical: spacing.sm + 2,
       paddingHorizontal: spacing.lg,
@@ -163,6 +166,8 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceElevated,
     },
     optionText: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 15,
       color: colors.textPrimary,

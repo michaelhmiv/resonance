@@ -113,6 +113,7 @@ export function SelectionActionBar({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={styles.horizontalScroll}
           contentContainerStyle={styles.rangeRow}
         >
           <Text style={[styles.rangeLabel, { color: theme.textTertiary }]}>Start</Text>
@@ -230,6 +231,7 @@ export function SelectionActionBar({
                     styles.swatchLabel,
                     { color: isActive ? theme.textPrimary : theme.textTertiary },
                   ]}
+                  numberOfLines={1}
                 >
                   {item.meaning}
                 </Text>
@@ -269,6 +271,7 @@ export function SelectionActionBar({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={styles.horizontalScroll}
         contentContainerStyle={styles.actionsRow}
       >
         <Pressable
@@ -362,6 +365,10 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     gap: 8,
   },
+  horizontalScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
   previewRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -370,11 +377,13 @@ const styles = StyleSheet.create({
   },
   previewText: {
     flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.serifItalic,
     fontStyle: 'italic',
     fontSize: 13.5,
   },
   dismissBtn: {
+    flexShrink: 0,
     width: 36,
     height: 36,
     borderRadius: 18,
@@ -394,8 +403,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   rangeChip: {
-    width: 36,
-    height: 34,
+    minWidth: 36,
+    minHeight: 34,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -412,7 +423,8 @@ const styles = StyleSheet.create({
   },
   rangePreset: {
     paddingHorizontal: 12,
-    height: 34,
+    paddingVertical: 6,
+    minHeight: 34,
     borderRadius: radii.sm,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -424,12 +436,16 @@ const styles = StyleSheet.create({
   },
   colorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
   swatchesGroup: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
   },
@@ -450,6 +466,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   styleToggle: {
+    flexShrink: 0,
     minWidth: 46,
     minHeight: 36,
     paddingHorizontal: 12,

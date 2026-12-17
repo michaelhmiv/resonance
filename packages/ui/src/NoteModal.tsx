@@ -267,6 +267,7 @@ export function NoteModal({
                           styles.tagPillText,
                           { color: selected ? theme.accent : theme.textSecondary },
                         ]}
+                        numberOfLines={1}
                       >
                         #{t}
                       </Text>
@@ -339,14 +340,19 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.xl,
     maxHeight: '85%',
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     marginBottom: spacing.sm,
   },
-  headerText: { flex: 1 },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
+  },
   eyebrow: {
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 11.5,
@@ -354,6 +360,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   closeBtn: {
+    flexShrink: 0,
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -366,6 +373,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
     padding: spacing.sm + 2,
     marginBottom: spacing.sm + 2,
+    overflow: 'hidden',
   },
   quoteText: {
     fontFamily: fontFamilies.serifItalic,
@@ -420,6 +428,7 @@ const styles = StyleSheet.create({
   },
   tagInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.sans,
     fontSize: 13.5,
     paddingVertical: 6,
@@ -430,6 +439,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   tagPill: {
+    maxWidth: '100%',
     minHeight: 32,
     justifyContent: 'center',
     paddingHorizontal: 10,
@@ -449,13 +459,16 @@ const styles = StyleSheet.create({
   },
   embedHintText: {
     flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.sans,
     fontSize: 11,
   },
   footer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
   },

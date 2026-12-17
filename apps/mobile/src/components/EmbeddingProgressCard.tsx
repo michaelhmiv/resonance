@@ -263,6 +263,7 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm + 2,
       gap: 8,
+      overflow: 'hidden',
     },
     cardCompact: {
       borderRadius: 0,
@@ -314,12 +315,15 @@ function createStyles(colors: ThemeColors) {
     },
     engineRow: {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
+      alignItems: 'flex-start',
+      gap: 6,
     },
     caption: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 11,
+      lineHeight: 15,
       color: colors.textTertiary,
     },
     actionBtn: {

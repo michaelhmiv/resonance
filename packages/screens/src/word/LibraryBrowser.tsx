@@ -15,6 +15,7 @@ import {
   ActivityIndicator,
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -205,7 +206,11 @@ export function LibraryBrowser({
 
   if (packages.length === 0) {
     return (
-      <View style={[styles.container, styles.center]}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.emptyScrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         {ListHeaderComponent ? (
           <View style={styles.emptyHeaderWrap}>{ListHeaderComponent}</View>
         ) : null}
@@ -240,7 +245,7 @@ export function LibraryBrowser({
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -256,7 +261,9 @@ export function LibraryBrowser({
               accessibilityRole="button"
               accessibilityLabel="Browse Library catalog"
             >
-              <Text style={styles.importBarBtnText}>Browse Catalog</Text>
+              <Text style={styles.importBarBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                Browse Catalog
+              </Text>
             </Pressable>
           ) : null}
           {onOpenImport ? (
@@ -266,7 +273,9 @@ export function LibraryBrowser({
               accessibilityRole="button"
               accessibilityLabel="Add books from device folder"
             >
-              <Text style={styles.importBarSecondaryBtnText}>+ Your Files</Text>
+              <Text style={styles.importBarSecondaryBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                + Your Files
+              </Text>
             </Pressable>
           ) : null}
         </View>
@@ -343,14 +352,14 @@ export function LibraryBrowser({
                           accessibilityLabel={book.title ?? book.id}
                         >
                           <View style={styles.bookMetaCol}>
-                            <Text style={styles.bookTitle}>
+                            <Text style={styles.bookTitle} numberOfLines={2}>
                               {book.title ?? book.id}
                             </Text>
                             {book.author ? (
-                              <Text style={styles.bookAuthor}>{book.author}</Text>
+                              <Text style={styles.bookAuthor} numberOfLines={1}>{book.author}</Text>
                             ) : null}
                             {statusText ? (
-                              <Text style={styles.bookPersonalMeta}>
+                              <Text style={styles.bookPersonalMeta} numberOfLines={1}>
                                 {statusText}
                               </Text>
                             ) : null}
@@ -406,6 +415,13 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
       alignItems: 'center',
     },
+    emptyScrollContent: {
+      flexGrow: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingVertical: spacing.xl,
+      paddingBottom: spacing.xxl,
+    },
     listContent: {
       paddingTop: spacing.md,
       paddingBottom: spacing.xxl,
@@ -427,6 +443,7 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 20,
       color: colors.textSecondary,
       marginBottom: spacing.sm,
+      textAlign: 'center',
     },
     emptyDescription: {
       ...serifText,
@@ -457,12 +474,14 @@ const createStyles = (colors: ThemeColors) =>
       gap: spacing.sm,
     },
     packageHeaderRight: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.xs,
     },
     packageLabel: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 19,
       color: colors.textPrimary,
@@ -492,6 +511,7 @@ const createStyles = (colors: ThemeColors) =>
     bookTitle: {
       ...serifText,
       fontSize: 16,
+      lineHeight: 22,
       color: colors.textPrimary,
     },
     bookAuthor: {
@@ -507,6 +527,7 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       gap: spacing.sm,
+      overflow: 'hidden',
     },
     onboardingTitle: {
       fontFamily: fontFamilies.serifSemibold,
@@ -537,6 +558,7 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
       gap: spacing.sm,
       marginTop: spacing.lg,
+      paddingHorizontal: layout.screenPaddingX,
       flexWrap: 'wrap',
     },
     importEmptyBtn: {
@@ -575,8 +597,10 @@ const createStyles = (colors: ThemeColors) =>
     },
     importBarBtn: {
       flex: 1,
+      minWidth: 0,
       minHeight: 42,
       justifyContent: 'center',
+      paddingHorizontal: 10,
       paddingVertical: 10,
       borderRadius: radii.md,
       backgroundColor: colors.accent,
@@ -589,8 +613,10 @@ const createStyles = (colors: ThemeColors) =>
     },
     importBarSecondaryBtn: {
       flex: 1,
+      minWidth: 0,
       minHeight: 42,
       justifyContent: 'center',
+      paddingHorizontal: 10,
       paddingVertical: 10,
       borderRadius: radii.md,
       backgroundColor: colors.surface,
@@ -608,6 +634,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     bookMetaCol: {
       flex: 1,
+      minWidth: 0,
       paddingRight: spacing.sm,
     },
     bookPersonalMeta: {
@@ -617,6 +644,7 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 2,
     },
     bookRightActions: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,

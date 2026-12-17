@@ -9,6 +9,7 @@
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -129,7 +130,7 @@ export function SettingsScreen({
             onPress={() => updateSetting('embeddingModel', model.id)}
             style={[styles.row, styles.selectableRow, settings.embeddingModel === model.id && styles.rowSelected]}
           >
-            <View>
+            <View style={styles.rowTextCol}>
               <Text style={styles.rowLabel}>{model.label}</Text>
               <Text style={styles.rowSubtext}>{model.sizeMb} MB · {model.license}</Text>
             </View>
@@ -149,7 +150,7 @@ export function SettingsScreen({
             onPress={() => updateSetting('llmModel', model.id)}
             style={[styles.row, styles.selectableRow, settings.llmModel === model.id && styles.rowSelected]}
           >
-            <View>
+            <View style={styles.rowTextCol}>
               <Text style={styles.rowLabel}>{model.label}</Text>
               <Text style={styles.rowSubtext}>{model.sizeMb} MB · {model.license}</Text>
             </View>
@@ -241,7 +242,12 @@ export function SettingsScreen({
       </Section>
 
       {/* Confirm dialog */}
-      {showConfirm && onClearJournal && (
+      <Modal
+        visible={Boolean(showConfirm && onClearJournal)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowConfirm(false)}
+      >
         <View style={styles.confirmOverlay}>
           <View style={styles.confirmDialog}>
             <Text style={styles.confirmTitle}>Clear all journal data?</Text>
@@ -250,13 +256,13 @@ export function SettingsScreen({
               <Pressable onPress={() => setShowConfirm(false)} style={styles.confirmCancel}>
                 <Text style={styles.confirmCancelText}>Cancel</Text>
               </Pressable>
-              <Pressable onPress={async () => { await onClearJournal(); setShowConfirm(false); }} style={styles.confirmDelete}>
+              <Pressable onPress={async () => { if (onClearJournal) await onClearJournal(); setShowConfirm(false); }} style={styles.confirmDelete}>
                 <Text style={styles.confirmDeleteText}>Delete All</Text>
               </Pressable>
             </View>
           </View>
         </View>
-      )}
+      </Modal>
     </ScrollView>
   );
 }
@@ -370,7 +376,7 @@ function LibraryContentsSection(): ReactNode {
               accessibilityState={{ checked: b.enabled }}
               accessibilityLabel={`${b.title} by ${b.author ?? 'unknown'}`}
             >
-              <View style={{ flex: 1 }}>
+              <View style={styles.rowTextCol}>
                 <Text style={styles.rowLabel}>{b.title}</Text>
                 {b.author && <Text style={styles.rowSubtext}>{b.author}{b.era ? ` · ${b.era}` : ''}</Text>}
               </View>
@@ -404,7 +410,7 @@ function Row({ label, subtext }: { label: string; subtext?: string }): ReactNode
   return (
     <View style={styles.row}>
       <Text style={styles.rowLabel}>{label}</Text>
-      {subtext ? <Text style={styles.rowSubtext}>{subtext}</Text> : null}
+      {subtext ? <Text style={styles.rowRightSubtext}>{subtext}</Text> : null}
     </View>
   );
 }
@@ -432,30 +438,32 @@ const styles = StyleSheet.create({
   section: { gap: 8 },
   sectionTitle: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 20, fontWeight: '600', color: '#3a3530' },
   sectionBody: { gap: 1, borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: '#e8e5e0', backgroundColor: '#ffffff' },
-  description: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 14, color: '#7a7368', paddingBottom: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#f0ede8' },
+  description: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 14, color: '#7a7368', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#f0ede8' },
+  rowTextCol: { flex: 1, minWidth: 0 },
   selectableRow: {},
   rowSelected: { backgroundColor: '#faf9f6' },
-  rowLabel: { fontFamily: 'Inter, sans-serif', fontSize: 15, color: '#3a3530' },
+  rowLabel: { flexShrink: 1, fontFamily: 'Inter, sans-serif', fontSize: 15, color: '#3a3530' },
   rowSubtext: { fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#9a9388' },
+  rowRightSubtext: { flex: 1, minWidth: 0, textAlign: 'right', fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#9a9388' },
   packageHeader: { fontFamily: 'Inter, sans-serif', fontSize: 13, fontWeight: '600', color: '#8b7355', textTransform: 'uppercase', letterSpacing: 0.5, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 4 },
-  rowValue: { fontFamily: 'Inter, sans-serif', fontSize: 14, fontWeight: '500', color: '#8b7355' },
-  checkMark: { fontFamily: 'Inter, sans-serif', fontSize: 16, color: '#8b7355' },
-  chevron: { fontFamily: 'Inter, sans-serif', fontSize: 18, color: '#9a9388' },
-  dangerText: { fontFamily: 'Inter, sans-serif', fontSize: 15, color: '#c9a0a0' },
+  rowValue: { flexShrink: 0, textAlign: 'right', fontFamily: 'Inter, sans-serif', fontSize: 14, fontWeight: '500', color: '#8b7355' },
+  checkMark: { flexShrink: 0, fontFamily: 'Inter, sans-serif', fontSize: 16, color: '#8b7355' },
+  chevron: { flexShrink: 0, fontFamily: 'Inter, sans-serif', fontSize: 18, color: '#9a9388' },
+  dangerText: { flexShrink: 1, fontFamily: 'Inter, sans-serif', fontSize: 15, color: '#c9a0a0' },
   actionRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#f0ede8' },
-  actionText: { fontFamily: 'Inter, sans-serif', fontSize: 15, color: '#8b7355' },
+  actionText: { flexShrink: 1, fontFamily: 'Inter, sans-serif', fontSize: 15, color: '#8b7355' },
   note: { fontFamily: 'Inter, sans-serif', fontSize: 12, fontStyle: 'italic', color: '#9a9388', paddingHorizontal: 16, paddingVertical: 8 },
   licenseGroup: { paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#f0ede8', gap: 4 },
   licenseTitle: { fontFamily: 'Inter, sans-serif', fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4, color: '#9a9388', marginBottom: 8 },
   licenseItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, paddingVertical: 2 },
-  licenseName: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 14, color: '#3a3530', flex: 1 },
-  licenseText: { fontFamily: 'Inter, sans-serif', fontSize: 12, color: '#9a9388' },
-  confirmOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center', zIndex: 100 },
-  confirmDialog: { backgroundColor: '#ffffff', borderRadius: 12, padding: 24, maxWidth: 400, width: '90%', gap: 12 },
+  licenseName: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 14, color: '#3a3530', flex: 1, minWidth: 0 },
+  licenseText: { flexShrink: 0, fontFamily: 'Inter, sans-serif', fontSize: 12, color: '#9a9388' },
+  confirmOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  confirmDialog: { backgroundColor: '#ffffff', borderRadius: 12, padding: 24, maxWidth: 400, width: '100%', gap: 12, overflow: 'hidden' },
   confirmTitle: { fontFamily: 'Cormorant Garamond, Georgia, serif', fontSize: 20, fontWeight: '600', color: '#3a3530' },
   confirmText: { fontFamily: 'Inter, sans-serif', fontSize: 14, lineHeight: 20, color: '#7a7368' },
-  confirmActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
+  confirmActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
   confirmCancel: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: '#e8e5e0' },
   confirmCancelText: { fontFamily: 'Inter, sans-serif', fontSize: 14, fontWeight: '500', color: '#7a7368' },
   confirmDelete: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 8, backgroundColor: '#c9a0a0' },
@@ -463,6 +471,7 @@ const styles = StyleSheet.create({
   // Library Contents section
   libraryLoading: { paddingVertical: 24, alignItems: 'center' },
   checkbox: {
+    flexShrink: 0,
     width: 24, height: 24, borderRadius: 4, borderWidth: 1.5, borderColor: '#c4bdb1',
     backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center',
   },

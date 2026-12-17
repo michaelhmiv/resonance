@@ -205,7 +205,7 @@ export function PatternsScreen({
     <View style={styles.screen}>
       {/* Top Controls: Timeframe Pill + "?" Spine Key Button */}
       <View style={styles.controlsBar}>
-        <Text style={styles.controlsTitle}>Patterns</Text>
+        <Text style={styles.controlsTitle} numberOfLines={1}>Patterns</Text>
         <View style={styles.controlsRight}>
           <View style={styles.timeframePill}>
             {TIMEFRAMES.map((tf) => {
@@ -257,7 +257,7 @@ export function PatternsScreen({
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
-              <Text style={[styles.lensTabText, active && styles.lensTabTextActive]}>
+              <Text style={[styles.lensTabText, active && styles.lensTabTextActive]} numberOfLines={1}>
                 {item.label}
               </Text>
             </Pressable>
@@ -483,18 +483,22 @@ const createStyles = (colors: ThemeColors) =>
     },
     controlsBar: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingBottom: 10,
       gap: 8,
     },
     controlsTitle: {
+      flexShrink: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serifSemibold,
       ...webFontWeight('600'),
       fontSize: 22,
       color: colors.textPrimary,
     },
     controlsRight: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
@@ -552,9 +556,11 @@ const createStyles = (colors: ThemeColors) =>
     },
     lensTab: {
       flex: 1,
+      minWidth: 0,
       minHeight: 40,
       justifyContent: 'center',
       paddingVertical: 10,
+      paddingHorizontal: 4,
       alignItems: 'center',
       borderBottomWidth: 2,
       borderBottomColor: 'transparent',

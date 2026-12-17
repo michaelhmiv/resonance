@@ -12,7 +12,9 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -141,7 +143,10 @@ export function BookDrawerModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}
+      >
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Close book drawer" />
         <View
           style={[
@@ -199,6 +204,9 @@ export function BookDrawerModal({
                       styles.tabText,
                       { color: active ? theme.accent : theme.textTertiary },
                     ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
                   >
                     {t.label}
                   </Text>
@@ -238,6 +246,9 @@ export function BookDrawerModal({
                           styles.chapterChipText,
                           { color: isCurrent ? theme.surface : theme.textPrimary },
                         ]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
                       >
                         {ch}
                       </Text>
@@ -346,6 +357,7 @@ export function BookDrawerModal({
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
+                  style={styles.colorFilterScroll}
                   contentContainerStyle={styles.colorFilterRow}
                 >
                   <Pressable
@@ -411,7 +423,7 @@ export function BookDrawerModal({
                     ]}
                     accessibilityRole="button"
                   >
-                    <Text style={[styles.noteCardRef, { color: theme.textTertiary }]}>
+                    <Text style={[styles.noteCardRef, { color: theme.textTertiary }]} numberOfLines={1}>
                       {hl.verse_ref}
                     </Text>
                     {hl.selected_text ? (
@@ -472,7 +484,7 @@ export function BookDrawerModal({
                     <Text style={[styles.bookmarkTitle, { color: theme.textPrimary }]} numberOfLines={1}>
                       {bm.label || bm.verse_ref}
                     </Text>
-                    <Text style={[styles.bookmarkSub, { color: theme.textTertiary }]}>
+                    <Text style={[styles.bookmarkSub, { color: theme.textTertiary }]} numberOfLines={1}>
                       {bm.verse_ref}
                     </Text>
                   </Pressable>
@@ -497,7 +509,7 @@ export function BookDrawerModal({
             </ScrollView>
           ) : null}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -518,18 +530,20 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     borderTopWidth: StyleSheet.hairlineWidth,
     height: '78%',
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerText: {
     flex: 1,
-    paddingRight: spacing.sm,
+    minWidth: 0,
   },
   title: {
     fontFamily: fontFamilies.serifSemibold,
@@ -541,6 +555,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   closeBtn: {
+    flexShrink: 0,
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -554,7 +569,9 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
+    minWidth: 0,
     paddingVertical: 12,
+    paddingHorizontal: 4,
     alignItems: 'center',
   },
   tabText: {
@@ -563,6 +580,7 @@ const styles = StyleSheet.create({
   },
   tabBody: {
     flex: 1,
+    minHeight: 0,
   },
   filterWrap: {
     marginHorizontal: spacing.md,
@@ -572,6 +590,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   filterInput: {
+    minWidth: 0,
     fontFamily: fontFamilies.sans,
     fontSize: 14,
     paddingVertical: 9,
@@ -611,16 +630,19 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.lg,
   },
   accordionBtn: {
+    flexShrink: 0,
     width: 34,
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
   },
   accordionSpacer: {
+    flexShrink: 0,
     width: 10,
   },
   tocMainBtn: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
     paddingVertical: 2,
   },
@@ -634,6 +656,7 @@ const styles = StyleSheet.create({
   },
   tocMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 4,
   },
@@ -644,6 +667,10 @@ const styles = StyleSheet.create({
   tocHlDot: {
     fontFamily: fontFamilies.sansMedium,
     fontSize: 11,
+  },
+  colorFilterScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
   },
   colorFilterRow: {
     flexDirection: 'row',
@@ -677,6 +704,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
     padding: spacing.md,
     gap: 6,
+    overflow: 'hidden',
   },
   noteCardRef: {
     fontFamily: fontFamilies.sansSemibold,
@@ -708,13 +736,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     borderRadius: radii.md,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.md,
     paddingVertical: 11,
+    overflow: 'hidden',
   },
   bookmarkMain: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   bookmarkTitle: {
@@ -726,6 +757,7 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   removeBmBtn: {
+    flexShrink: 0,
     width: 38,
     height: 38,
     alignItems: 'center',

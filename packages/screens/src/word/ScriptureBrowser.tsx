@@ -224,7 +224,9 @@ export function ScriptureBrowser({
                 accessibilityRole="button"
                 accessibilityLabel={`Chapter ${ch}`}
               >
-                <Text style={styles.chapterNum}>{ch}</Text>
+                <Text style={styles.chapterNum} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {ch}
+                </Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -316,7 +318,7 @@ export function ScriptureBrowser({
               accessibilityRole="button"
               accessibilityLabel={`${book.name}${book.available ? '' : ' (not installed)'}`}
             >
-              <Text style={styles.bookName}>{book.name}</Text>
+              <Text style={styles.bookName} numberOfLines={1}>{book.name}</Text>
               {isOpening ? (
                 <ActivityIndicator size="small" color={colors.accent} />
               ) : book.available ? (
@@ -469,12 +471,14 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       paddingVertical: spacing.md + 2,
       paddingHorizontal: layout.cardPadding,
       borderRadius: radii.sm,
       backgroundColor: colors.surface,
       borderColor: colors.border,
       borderWidth: StyleSheet.hairlineWidth,
+      overflow: 'hidden',
     },
     bookRowPressed: {
       backgroundColor: colors.surfaceElevated,
@@ -484,15 +488,19 @@ const createStyles = (colors: ThemeColors) =>
     },
     bookName: {
       ...serifText,
+      flex: 1,
+      minWidth: 0,
       fontSize: 17,
       color: colors.textPrimary,
     },
     chevron: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 20,
       color: colors.textTertiary,
     },
     unavailableLabel: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 14,
       color: colors.textTertiary,

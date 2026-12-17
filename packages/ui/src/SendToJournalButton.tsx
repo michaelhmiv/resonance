@@ -42,10 +42,11 @@ export function SendToJournalButton({ quote, source }: SendToJournalButtonProps)
       onPress={handlePress}
       hitSlop={8}
       disabled={status !== 'idle'}
+      style={styles.button}
       accessibilityRole="button"
       accessibilityLabel="Send quote to journal"
     >
-      <Text style={[styles.text, status === 'sent' && styles.sent]}>
+      <Text style={[styles.text, status === 'sent' && styles.sent]} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>
@@ -53,6 +54,10 @@ export function SendToJournalButton({ quote, source }: SendToJournalButtonProps)
 }
 
 const styles = StyleSheet.create({
+  button: {
+    minHeight: 36,
+    justifyContent: 'center',
+  },
   text: {
     fontFamily: fontFamilies.sans,
     fontSize: 13,

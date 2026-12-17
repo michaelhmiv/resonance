@@ -739,6 +739,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.border,
       padding: spacing.md,
+      overflow: 'hidden',
     },
     cardInner: {
       gap: spacing.sm,
@@ -757,8 +758,10 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: 5,
       flex: 1,
+      minWidth: 0,
     },
     kindLabel: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.textSecondary,
@@ -773,6 +776,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+      flexShrink: 0,
     },
     echoBtn: {
       paddingHorizontal: 10,
@@ -918,6 +922,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
+      maxWidth: '100%',
       minHeight: 30,
       paddingHorizontal: 10,
       paddingVertical: 4,
@@ -927,6 +932,7 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
     },
     personChipText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.textPrimary,
@@ -956,6 +962,7 @@ function createStyles(colors: ThemeColors) {
     },
     statusText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 12,
       color: colors.textTertiary,
@@ -1023,6 +1030,7 @@ function createStyles(colors: ThemeColors) {
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.xxl,
     },
     lightboxClose: {
       position: 'absolute',
@@ -1036,13 +1044,14 @@ function createStyles(colors: ThemeColors) {
       justifyContent: 'center',
     },
     lightboxImage: {
+      flex: 1,
       width: '100%',
-      height: '78%',
     },
     lightboxCaption: {
       marginTop: spacing.md,
       fontFamily: fontFamilies.serif,
       fontSize: 17,
+      lineHeight: 23,
       color: '#f7f4ee',
       textAlign: 'center',
     },
@@ -1050,7 +1059,8 @@ function createStyles(colors: ThemeColors) {
       flex: 1,
       backgroundColor: colors.overlayBackdrop,
       justifyContent: 'center',
-      padding: spacing.lg,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.xxl,
     },
     personModal: {
       backgroundColor: colors.background,
@@ -1059,6 +1069,8 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
       padding: spacing.lg,
       gap: spacing.sm,
+      maxHeight: '85%',
+      overflow: 'hidden',
     },
     personModalTitle: {
       fontFamily: fontFamilies.serifSemibold,
