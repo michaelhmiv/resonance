@@ -14,7 +14,7 @@ For `.py` scripts, all heavy I/O runs purely over stateless HTTP `/api/contents`
   1. Upload bundle chunks, target script, and `_res_bootstrap_<tag>.py` via HTTP PUT.
   2. Trigger `_res_bootstrap_<tag>.py` detached via a 1-second fire-and-forget
      Jupyter kernel call (`subprocess.Popen(..., start_new_session=True)`).
-  3. Poll `/content/<tag>.status.json` and stream `/content/<tag>.log` via HTTP GET.
+  3. Poll `<tag>.status.json` and stream `<tag>.log` via HTTP GET.
   4. Download packed `colab-output/` and `colab-artifacts/` chunks via HTTP GET.
 
 Required environment variables:
@@ -489,10 +489,10 @@ def _build_bootstrap_source(
     out_prefix: str,
     art_prefix: str,
 ) -> str:
-    """Self-contained bootstrap script uploaded via HTTP and executed detached."""
+    """Self-contained bootstrap script using its own directory (Jupyter root_dir)."""
     return (
         "import datetime, json, os, pathlib, shutil, subprocess, sys, tarfile, traceback\n"
-        f"_CONTENT = pathlib.Path('/content')\n"
+        "_CONTENT = pathlib.Path(__file__).resolve().parent\n"
         f"_WORKDIR = pathlib.Path({remote_workdir!r})\n"
         f"_STATUS = _CONTENT / {f'{job_tag}.status.json'!r}\n"
         f"_LOG = _CONTENT / {f'{job_tag}.log'!r}\n"
@@ -527,9 +527,10 @@ def _build_bootstrap_source(
         "_started = _now()\n"
         "_rc = 1\n"
         "_err = None\n"
-        "_write_status({'state': 'running', 'stage': 'starting', 'started_at': _started})\n"
+        "_write_status({'state': 'running', 'stage': 'starting', 'root': str(_CONTENT), 'started_at': _started})\n"
         "with _LOG.open('w', encoding='utf-8', buffering=1) as _lf:\n"
         "    try:\n"
+        "        _lf.write(f'[bootstrap] Root dir: {_CONTENT} | Workdir: {_WORKDIR}\\n')\n"
         "        _WORKDIR.mkdir(parents=True, exist_ok=True)\n"
         "        if _CHUNKS:\n"
         "            _write_status({'state': 'running', 'stage': 'unpacking', 'started_at': _started})\n"
@@ -539,9 +540,7 @@ def _build_bootstrap_source(
         "                for _p in _CHUNKS:\n"
         "                    _cand = _CONTENT / _p\n"
         "                    if not _cand.exists():\n"
-        "                        _cand = pathlib.Path.cwd() / _p\n"
-        "                    if not _cand.exists():\n"
-        "                        raise FileNotFoundError(f'Bundle chunk missing: {_p}')\n"
+        "                        raise FileNotFoundError(f'Bundle chunk missing in {_CONTENT}: {_p}')\n"
         "                    _bout.write(_cand.read_bytes())\n"
         "                    _cand.unlink(missing_ok=True)\n"
         "            with tarfile.open(_bundle, 'r:gz') as _tf:\n"
@@ -593,16 +592,21 @@ def _fire_and_forget_launch(
 
     launch_code = (
         "import pathlib, subprocess, sys\n"
-        f"_bs = pathlib.Path('/content') / {bootstrap_rel_name!r}\n"
-        "subprocess.Popen(\n"
+        f"_name = {bootstrap_rel_name!r}\n"
+        "_cands = [pathlib.Path('/content') / _name, pathlib.Path.cwd() / _name, pathlib.Path('/') / _name]\n"
+        "_bs = next((p for p in _cands if p.exists()), None)\n"
+        "if _bs is None:\n"
+        "    print(f'[colab] Bootstrap not found in {_cands}; cwd={pathlib.Path.cwd()}', flush=True)\n"
+        "    raise FileNotFoundError(f'Bootstrap script not found: {_name}')\n"
+        "p = subprocess.Popen(\n"
         "    [sys.executable, '-u', str(_bs)],\n"
-        "    cwd='/content',\n"
+        "    cwd=str(_bs.parent),\n"
         "    start_new_session=True,\n"
         "    stdin=subprocess.DEVNULL,\n"
         "    stdout=subprocess.DEVNULL,\n"
         "    stderr=subprocess.DEVNULL,\n"
         ")\n"
-        "print('[colab] Bootstrap spawned.', flush=True)\n"
+        "print(f'[colab] Bootstrap spawned pid={p.pid} from {_bs}', flush=True)\n"
     )
 
     last_err: Exception | None = None
@@ -635,7 +639,7 @@ def _fire_and_forget_launch(
                 ws_url,
                 header=[f"X-Colab-Runtime-Proxy-Token: {proxy_token}"],
                 suppress_origin=True,
-                timeout=15,
+                timeout=10,
             )
             payload_str = _build_jupyter_msg(
                 "execute_request",
@@ -649,12 +653,38 @@ def _fire_and_forget_launch(
                 },
                 session_id,
             )
+            parent_msg_id = json.loads(payload_str)["header"]["msg_id"]
             ws.send(payload_str)
-            # Briefly drain ack if proxy keeps WS open, but never fail if it drops right away.
-            try:
-                ws.recv()
-            except Exception:
-                pass
+
+            # Drain WS messages briefly (up to 10s) so we log stdout/errors without blocking.
+            drain_deadline = time.monotonic() + 10.0
+            while time.monotonic() < drain_deadline:
+                try:
+                    raw = ws.recv()
+                except Exception as rx_exc:
+                    last_err = rx_exc
+                    log_fn(f"[jupyter] WS drain ended ({type(rx_exc).__name__}): {rx_exc}")
+                    break
+                if not raw:
+                    continue
+                msg = json.loads(raw)
+                if msg.get("parent_header", {}).get("msg_id") != parent_msg_id:
+                    continue
+                mtype = msg.get("header", {}).get("msg_type")
+                content = msg.get("content", {})
+                if mtype == "stream":
+                    txt = (content.get("text") or "").strip()
+                    if txt:
+                        log_fn(txt)
+                elif mtype == "error":
+                    log_fn(
+                        f"[jupyter] Launch error: {content.get('ename')}: {content.get('evalue')}",
+                        err=True,
+                    )
+                    break
+                elif mtype == "execute_reply":
+                    log_fn(f"[jupyter] Launch execute_reply status={content.get('status')}")
+                    break
         except Exception as ws_exc:
             last_err = ws_exc
             log_fn(f"[jupyter] WS launch attempt {attempt}/4 warning: {ws_exc}")
@@ -681,7 +711,6 @@ def _fire_and_forget_launch(
             except Exception as chk_exc:
                 log_fn(f"[colab] Status confirmation check {check}/6 warning: {chk_exc}")
 
-        # Clean up kernel if bootstrap never started before retrying.
         try:
             requests.delete(
                 f"{base_url}/api/kernels/{kernel_id}",
@@ -732,7 +761,6 @@ def _poll_detached_job(
             if status_bytes is not None:
                 status = json.loads(status_bytes.decode("utf-8"))
                 if status.get("state") == "done":
-                    # Final log drain before returning.
                     final_log = _contents_get_bytes(base_url, proxy_token, log_name)
                     if final_log is not None and len(final_log) > printed_len:
                         tail_text = final_log[printed_len:].decode("utf-8", errors="replace")
@@ -1205,7 +1233,6 @@ def main() -> int:
             exec_nb_path.write_text(json.dumps(notebook_data, indent=2), encoding="utf-8")
             metadata["executed_notebook"] = str(exec_nb_path)
         else:
-            # Pure HTTP upload of bundle chunks, target script, and bootstrap script.
             runtime, bundle_chunks = _upload_bundle_chunks(
                 colab, runtime_name, runtime, upload_paths, log_fn=_log_line
             )
@@ -1241,7 +1268,6 @@ def main() -> int:
             )
             _log_line(f"[colab] Uploaded bootstrap script ({bootstrap_name})")
 
-            # Fire-and-forget WS launch, verified via HTTP GET status.json.
             runtime = _fire_and_forget_launch(
                 colab,
                 runtime_name,
@@ -1251,7 +1277,6 @@ def main() -> int:
                 log_fn=_log_line,
             )
 
-            # Stateless HTTP polling until completion.
             with log_path.open("a", encoding="utf-8") as log_fp:
                 runtime, rc, bs_err = _poll_detached_job(
                     colab,
@@ -1264,7 +1289,6 @@ def main() -> int:
                     log_fp=log_fp,
                 )
 
-            # Pure HTTP pull-back of colab-output/ and colab-artifacts/.
             for prefix, local_dest in ((out_prefix, output_dir), (art_prefix, artifacts_dir)):
                 try:
                     runtime, _ = _pull_packed_dir(
