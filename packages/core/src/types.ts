@@ -73,6 +73,8 @@ export interface LibraryBook {
   embeddedChunks?: number;
   totalChunks?: number;
   ocrRequired?: boolean;
+  syncStatus?: PersonalSyncStatus | null;
+  sourceOrigin?: PersonalSourceOrigin | null;
 }
 
 export interface LibraryPackage {
@@ -99,6 +101,10 @@ export type PersonalSourceFormat = 'epub' | 'pdf' | 'docx' | 'html' | 'md' | 'tx
 
 export type PersonalEmbeddingStatus = 'pending' | 'embedding' | 'ready' | 'error';
 
+export type PersonalSourceOrigin = 'local' | 'folder_sync' | 'google_drive_saf' | 'paste';
+
+export type PersonalSyncStatus = 'ready' | 'needs_source_file';
+
 export interface PersonalWorkMetadata {
   bookId: string;
   title: string;
@@ -112,6 +118,16 @@ export interface PersonalWorkMetadata {
   localFilePath: string | null;
   fileSizeBytes: number;
   fileHash: string;
+  /** Cryptographic SHA-256 of the source file bytes (stable across backup/restore & folder moves). */
+  contentSha256?: string | null;
+  /** Origin of this book so cloud backup avoids re-uploading books already living in Google Drive. */
+  sourceOrigin?: PersonalSourceOrigin;
+  /** Last known SAF/document URI (for fast skip of unchanged files during auto-scan). */
+  sourceUri?: string | null;
+  /** Last known modification timestamp (ms) of `sourceUri` when imported. */
+  sourceMtimeMs?: number | null;
+  /** `'needs_source_file'` for restored metadata stubs awaiting connected folder re-hydration. */
+  syncStatus?: PersonalSyncStatus;
   includeInResonance: boolean;
   embeddingStatus: PersonalEmbeddingStatus;
   embeddedChunks: number;

@@ -30,6 +30,7 @@ import {
   extractDocumentFromBytesAsync,
   processPersonalDocument,
   quantizeVectorInt8,
+  sha256Hex,
   type PersonalSourceFormat,
   type PersonalWorkMetadata,
   type PersonalWorkMetadataPatch,
@@ -39,6 +40,7 @@ import { getDatabase } from '../db/database';
 import {
   clearPersonalWorkVectors,
   deletePersonalWork,
+  findPersonalWorkByAnyHash,
   findPersonalWorkByHash,
   getEmbeddedPassageIdsForBook,
   getLibraryPassages,
@@ -48,6 +50,7 @@ import {
   savePersonalWork,
   updatePersonalEmbeddingState,
   updatePersonalWorkMetadata,
+  updatePersonalWorkSourceLink,
 } from '../db/queries/libraryQueries';
 import {
   embedPassage,
@@ -73,6 +76,12 @@ import {
   releaseBackgroundTask,
   updateBackgroundTask,
 } from '../utils/backgroundKeepAlive';
+import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
+import {
+  detectSourceOriginFromUri,
+  getSafTreeDisplayNameNative,
+  listSafDirectoryTreeNative,
+} from './safScanner';
 
 // ── Managed directories ─────────────────────────────────────────────────────
 
@@ -84,6 +93,18 @@ const PERSONAL_STAGING_DIR = `${PERSONAL_LIBRARY_ROOT}staging/`;
 const KEY_FOLDER_URI = 'personal_library_folder_uri';
 const KEY_FOLDER_LABEL = 'personal_library_folder_label';
 const KEY_BATCH_QUEUE = 'personal_batch_queue_v1';
+const KEY_AUTO_SCAN_FREQUENCY = 'personal_auto_scan_frequency';
+const KEY_AUTO_IMPORT_ENABLED = 'personal_auto_import_enabled';
+const KEY_LAST_AUTO_SCAN_AT = 'personal_last_auto_scan_at';
+
+export type FolderAutoScanFrequency = 'on_open' | 'daily' | 'weekly' | 'manual';
+
+const AUTO_SCAN_INTERVAL_MS: Record<FolderAutoScanFrequency, number> = {
+  on_open: 60 * 1000, // debounce rapid foreground switches to 1 min
+  daily: 24 * 60 * 60 * 1000,
+  weekly: 7 * 24 * 60 * 60 * 1000,
+  manual: Number.POSITIVE_INFINITY,
+};
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -95,6 +116,8 @@ export interface DiscoveredFolderFile {
   /** Relative subfolder path inside the connected folder (null if root, picked, or inbox). */
   subfolder: string | null;
   sizeBytes: number;
+  /** Optional provider last-modified timestamp (ms) for fast unchanged-file skip. */
+  lastModifiedMs?: number | null;
   alreadyImportedBookId: string | null;
 }
 
@@ -138,8 +161,12 @@ export interface InspectedDocument {
   file: DiscoveredFolderFile;
   rawBytes: Uint8Array;
   fileHash: string;
+  /** Cryptographic SHA-256 of `rawBytes` for reliable move/restore re-linking. */
+  contentSha256: string;
   processed: ProcessedPersonalDocument;
   duplicateWork: PersonalWorkMetadata | null;
+  /** Non-null when this file matches a restored metadata stub awaiting hydration in place. */
+  hydrateStubWork?: PersonalWorkMetadata | null;
 }
 
 export interface PersonalImportMetadataForm {
@@ -164,6 +191,10 @@ export interface PersonalLibraryState {
   initialized: boolean;
   connectedFolderUri: string | null;
   connectedFolderLabel: string | null;
+  folderPermissionLost: boolean;
+  autoScanFrequency: FolderAutoScanFrequency;
+  autoImportEnabled: boolean;
+  lastAutoScanAt: number | null;
   pickedFiles: DiscoveredFolderFile[];
   discoveredFiles: DiscoveredFolderFile[];
   scanning: boolean;
@@ -188,11 +219,20 @@ export interface PersonalLibraryState {
 
   initialize: () => Promise<void>;
   refreshWorks: () => Promise<void>;
+  setAutoScanFrequency: (freq: FolderAutoScanFrequency) => void;
+  setAutoImportEnabled: (enabled: boolean) => void;
+  runAutoScanIfDue: (options?: {
+    trigger?: 'launch' | 'foreground' | 'connect' | 'manual';
+    force?: boolean;
+  }) => Promise<void>;
   pickFiles: () => Promise<DiscoveredFolderFile[]>;
   clearPickedFiles: () => void;
   connectDeviceFolder: () => Promise<boolean>;
   disconnectDeviceFolder: () => Promise<void>;
-  scanFolders: () => Promise<DiscoveredFolderFile[]>;
+  scanFolders: (options?: {
+    forceRestart?: boolean;
+    autoImport?: boolean;
+  }) => Promise<DiscoveredFolderFile[]>;
   cancelScan: () => void;
   inspectFile: (
     file: DiscoveredFolderFile,
@@ -244,15 +284,16 @@ const sessionRetriedErrorBooks = new Set<string>();
 let batchLoopRunning = false;
 let batchCancelFlag = false;
 let activeScanRunId = 0;
+let activeScanPromise: Promise<DiscoveredFolderFile[]> | null = null;
 
 function yieldToUi(ms = 20): Promise<void> {
   const delay = AppState.currentState === 'active' ? ms : Math.min(ms, 4);
   return new Promise((resolve) => setTimeout(resolve, delay));
 }
 
-const MAX_SCAN_DEPTH = 6;
-const MAX_SCAN_FOLDERS = 250;
-const MAX_SCAN_FILES = 1000;
+const MAX_SCAN_DEPTH = 10;
+const MAX_SCAN_FOLDERS = 300;
+const MAX_SCAN_FILES = 1500;
 
 async function ensurePersonalDirs(): Promise<void> {
   for (const dir of [
@@ -554,6 +595,10 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
   initialized: false,
   connectedFolderUri: null,
   connectedFolderLabel: null,
+  folderPermissionLost: false,
+  autoScanFrequency: 'daily',
+  autoImportEnabled: true,
+  lastAutoScanAt: null,
   pickedFiles: [],
   discoveredFiles: [],
   scanning: false,
@@ -575,18 +620,44 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
   async initialize() {
     if (get().initialized) return;
     await ensurePersonalDirs();
-    const [folderUri, savedFolderLabel, works] = await Promise.all([
+    const [
+      folderUri,
+      savedFolderLabel,
+      rawFreq,
+      rawAutoImport,
+      rawLastAutoScan,
+      works,
+    ] = await Promise.all([
       readSetting(KEY_FOLDER_URI),
       readSetting(KEY_FOLDER_LABEL),
+      readSetting(KEY_AUTO_SCAN_FREQUENCY),
+      readSetting(KEY_AUTO_IMPORT_ENABLED),
+      readSetting(KEY_LAST_AUTO_SCAN_AT),
       getPersonalWorks(),
     ]);
 
+    const autoScanFrequency: FolderAutoScanFrequency =
+      rawFreq === 'on_open' || rawFreq === 'daily' || rawFreq === 'weekly' || rawFreq === 'manual'
+        ? rawFreq
+        : 'daily';
+    const autoImportEnabled = rawAutoImport === null ? true : rawAutoImport === 'true';
+    const parsedLastAuto = rawLastAutoScan ? Number(rawLastAutoScan) : null;
+    const lastAutoScanAt =
+      parsedLastAuto !== null && Number.isFinite(parsedLastAuto) ? parsedLastAuto : null;
+
     // Repair any ugly opaque label persisted by earlier versions (e.g. `//com.google...`)
-    const folderLabel = folderUri
+    let folderLabel = folderUri
       ? savedFolderLabel && !savedFolderLabel.startsWith('//') && !isOpaqueProviderName(savedFolderLabel)
         ? savedFolderLabel
         : friendlyFolderLabel(folderUri)
       : null;
+
+    if (folderUri && (!folderLabel || folderLabel.includes('folder'))) {
+      const nativeLabel = await getSafTreeDisplayNameNative(folderUri).catch(() => null);
+      if (nativeLabel && !isOpaqueProviderName(nativeLabel)) {
+        folderLabel = nativeLabel;
+      }
+    }
 
     if (folderUri && folderLabel && folderLabel !== savedFolderLabel) {
       void writeSetting(KEY_FOLDER_LABEL, folderLabel);
@@ -596,6 +667,10 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       initialized: true,
       connectedFolderUri: folderUri,
       connectedFolderLabel: folderLabel,
+      folderPermissionLost: false,
+      autoScanFrequency,
+      autoImportEnabled,
+      lastAutoScanAt,
       works,
     });
 
@@ -606,11 +681,52 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
     // Resume any interrupted personal batch imports or pending embeddings right away
     void get().resumeBackgroundWork();
+
+    // Quietly check the connected folder if due on launch (or if stub books await re-hydration)
+    if (folderUri) {
+      const hasStubs = works.some((w) => w.syncStatus === 'needs_source_file');
+      void get().runAutoScanIfDue({ trigger: 'launch', force: hasStubs });
+    }
   },
 
   async refreshWorks() {
     const works = await getPersonalWorks();
     set((s) => ({ works, libraryRevision: s.libraryRevision + 1 }));
+  },
+
+  setAutoScanFrequency(freq) {
+    set({ autoScanFrequency: freq });
+    void writeSetting(KEY_AUTO_SCAN_FREQUENCY, freq);
+    notifyDurableDataChanged('settings');
+  },
+
+  setAutoImportEnabled(enabled) {
+    set({ autoImportEnabled: enabled });
+    void writeSetting(KEY_AUTO_IMPORT_ENABLED, enabled ? 'true' : 'false');
+    notifyDurableDataChanged('settings');
+  },
+
+  async runAutoScanIfDue(options = {}) {
+    const state = get();
+    if (!state.connectedFolderUri) return;
+    if (state.batchImporting || batchLoopRunning || state.scanning) return;
+
+    const trigger = options.trigger ?? 'foreground';
+    const force = options.force === true;
+    if (!force && trigger !== 'connect' && trigger !== 'manual') {
+      const interval = AUTO_SCAN_INTERVAL_MS[state.autoScanFrequency];
+      if (!Number.isFinite(interval)) return; // 'manual'
+      const last = state.lastAutoScanAt ?? state.lastScannedAt ?? 0;
+      if (Date.now() - last < interval) return;
+    }
+
+    try {
+      await get().scanFolders({
+        autoImport: state.autoImportEnabled,
+      });
+    } catch {
+      // Non-fatal: background auto-scan stays quiet when offline or unavailable
+    }
   },
 
   async pickFiles() {
@@ -624,7 +740,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       const works = await getPersonalWorks();
       const importedByName = new Map<string, string>();
       for (const w of works) {
-        importedByName.set(w.sourceFilename.toLowerCase(), w.bookId);
+        if (w.syncStatus !== 'needs_source_file') {
+          importedByName.set(w.sourceFilename.toLowerCase(), w.bookId);
+        }
       }
 
       const added: DiscoveredFolderFile[] = [];
@@ -768,21 +886,29 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
   },
 
   async connectDeviceFolder() {
-    set({ scanError: null });
+    set({ scanError: null, folderPermissionLost: false });
     try {
       const directory = await ExpoDirectory.pickDirectoryAsync();
       if (!directory || !directory.uri) {
         return false;
       }
-      const label = friendlyFolderLabel(directory.uri);
+      const nativeName = await getSafTreeDisplayNameNative(directory.uri).catch(() => null);
+      const label =
+        nativeName && !isOpaqueProviderName(nativeName)
+          ? nativeName
+          : friendlyFolderLabel(directory.uri);
       await writeSetting(KEY_FOLDER_URI, directory.uri);
       await writeSetting(KEY_FOLDER_LABEL, label);
       set({
         connectedFolderUri: directory.uri,
         connectedFolderLabel: label,
+        folderPermissionLost: false,
         scanError: null,
       });
-      await get().scanFolders();
+      await get().scanFolders({
+        forceRestart: true,
+        autoImport: get().autoImportEnabled,
+      });
       return true;
     } catch (err) {
       if (isPickerCancelledError(err)) {
@@ -802,353 +928,534 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     set({
       connectedFolderUri: null,
       connectedFolderLabel: null,
+      folderPermissionLost: false,
       scanError: null,
     });
-    await get().scanFolders();
+    await get().scanFolders({ forceRestart: true });
   },
 
   cancelScan() {
     activeScanRunId++;
+    activeScanPromise = null;
     if (get().scanning) {
       set({ scanning: false, scanProgress: null });
     }
   },
 
-  async scanFolders() {
+  async scanFolders(options = {}) {
+    // Coalesce concurrent scan calls onto the active promise instead of aborting
+    // a newly-started connect scan (fixes modal mount race condition).
+    if (activeScanPromise && !options.forceRestart) {
+      return activeScanPromise;
+    }
+
     const runId = ++activeScanRunId;
-    set({
-      scanning: true,
-      scanProgress: { foldersScanned: 0, filesFound: 0 },
-      scanNotice: null,
-      scanError: null,
-    });
-    await ensurePersonalDirs();
-    if (activeScanRunId !== runId) return get().discoveredFiles;
-    const works = await getPersonalWorks();
-    if (activeScanRunId !== runId) return get().discoveredFiles;
-    const importedByName = new Map<string, string>();
-    for (const w of works) {
-      importedByName.set(w.sourceFilename.toLowerCase(), w.bookId);
-    }
-
-    const discovered: DiscoveredFolderFile[] = [];
-    const seenUris = new Set<string>();
-
-    // 0. Include any individually picked files from the current session
-    for (const picked of get().pickedFiles) {
-      if (seenUris.has(picked.uri)) continue;
-      seenUris.add(picked.uri);
-      discovered.push({
-        ...picked,
-        alreadyImportedBookId: isGenericPlaceholderName(picked.filename)
-          ? picked.alreadyImportedBookId
-          : importedByName.get(picked.filename.toLowerCase()) ?? picked.alreadyImportedBookId,
+    const task = (async (): Promise<DiscoveredFolderFile[]> => {
+      set({
+        scanning: true,
+        scanProgress: { foldersScanned: 0, filesFound: 0 },
+        scanNotice: null,
+        scanError: null,
       });
-    }
+      await ensurePersonalDirs();
+      if (activeScanRunId !== runId) return get().discoveredFiles;
+      const works = await getPersonalWorks();
+      if (activeScanRunId !== runId) return get().discoveredFiles;
 
-    // 1. Recursively scan connected folder & subfolders (device storage, Google Drive, iCloud, etc.)
-    const folderUri = get().connectedFolderUri;
-    let scanNotice: string | null = null;
-    if (folderUri) {
-      try {
-        interface QueueItem {
-          dir: ExpoDirectory;
-          relativePath: string;
-          depth: number;
+      const hasPendingStubs = works.some((w) => w.syncStatus === 'needs_source_file');
+      const importedBySourceUri = new Map<string, PersonalWorkMetadata>();
+      const importedByName = new Map<string, string>();
+      for (const w of works) {
+        if (w.syncStatus === 'needs_source_file') continue;
+        if (w.sourceUri) importedBySourceUri.set(w.sourceUri, w);
+        importedByName.set(w.sourceFilename.toLowerCase(), w.bookId);
+      }
+
+      const matchAlreadyImportedBookId = (
+        uri: string,
+        filename: string,
+        sizeBytes: number,
+        lastModifiedMs?: number | null
+      ): string | null => {
+        const byUri = importedBySourceUri.get(uri);
+        if (byUri) {
+          const sizeChanged =
+            sizeBytes > 0 && byUri.fileSizeBytes > 0 && sizeBytes !== byUri.fileSizeBytes;
+          const mtimeChanged =
+            typeof lastModifiedMs === 'number' &&
+            lastModifiedMs > 0 &&
+            typeof byUri.sourceMtimeMs === 'number' &&
+            byUri.sourceMtimeMs > 0 &&
+            lastModifiedMs > byUri.sourceMtimeMs + 2000;
+          if (!sizeChanged && !mtimeChanged) {
+            return byUri.bookId;
+          }
         }
-        const rootUri = normalizeSafDirUri(folderUri);
-        const queue: QueueItem[] = [
-          { dir: new ExpoDirectory(rootUri), relativePath: '', depth: 0 },
-        ];
-        const visitedDirUris = new Set<string>([rootUri]);
-        let foldersScanned = 0;
-        let folderFilesFound = 0;
-        let fallbackFileIdx = 1;
-        let fallbackFolderIdx = 1;
-        let headerPeeksUsed = 0;
-        let skippedGoogleDocs = 0;
-        let hitLimit = false;
-        let failedSubfolders = 0;
-        let lastProgressAt = 0;
+        // Only match by filename when there are no restored stubs waiting to hydrate by SHA-256
+        if (!hasPendingStubs && filename && !isGenericPlaceholderName(filename)) {
+          return importedByName.get(filename.toLowerCase()) ?? null;
+        }
+        return null;
+      };
 
-        while (queue.length > 0) {
+      const discovered: DiscoveredFolderFile[] = [];
+      const seenUris = new Set<string>();
+
+      // 0. Include any individually picked files from the current session
+      for (const picked of get().pickedFiles) {
+        if (seenUris.has(picked.uri)) continue;
+        seenUris.add(picked.uri);
+        discovered.push({
+          ...picked,
+          alreadyImportedBookId:
+            matchAlreadyImportedBookId(
+              picked.uri,
+              picked.filename,
+              picked.sizeBytes,
+              picked.lastModifiedMs
+            ) ?? picked.alreadyImportedBookId,
+        });
+      }
+
+      // 1. Recursively scan connected folder & subfolders (device storage, Google Drive, iCloud, etc.)
+      const folderUri = get().connectedFolderUri;
+      let scanNotice: string | null = null;
+      if (folderUri) {
+        try {
+          const rootUri = normalizeSafDirUri(folderUri);
+          const nativeScan = await listSafDirectoryTreeNative({
+            treeUri: rootUri,
+            maxDepth: MAX_SCAN_DEPTH,
+            maxFolders: MAX_SCAN_FOLDERS,
+            maxFiles: MAX_SCAN_FILES,
+          });
+
           if (activeScanRunId !== runId) {
             return get().discoveredFiles;
           }
-          if (foldersScanned >= MAX_SCAN_FOLDERS || folderFilesFound >= MAX_SCAN_FILES) {
-            hitLimit = true;
-            break;
-          }
 
-          // Yield a full frame before synchronous directory listing so touch events never freeze
-          await yieldToUi(24);
-          if (activeScanRunId !== runId) {
-            return get().discoveredFiles;
-          }
-
-          const current = queue.shift()!;
-          let entries: (ExpoDirectory | ExpoFile)[];
-          try {
-            entries = current.dir.list();
-          } catch (dirErr) {
-            // Root folder failure should surface clearly; unreadable subfolder is non-fatal
-            if (current.depth === 0) {
-              throw dirErr;
-            }
-            failedSubfolders++;
-            continue;
-          }
-
-          foldersScanned++;
-          const hasSubdirs = entries.some((e) => e instanceof ExpoDirectory);
-          const hasOpaqueEntry = entries.some(
-            (e) =>
-              e instanceof ExpoFile &&
-              isOpaqueProviderName(extractFilenameFromUri(e.uri))
-          );
-
-          // On cloud providers like Google Drive, entry URIs are opaque IDs, while
-          // `dir.info().files` queries Android DocumentFile.name for real display names.
-          // Calling it only on leaf folders (no subdirs) keeps it shallow & fast.
-          let resolvedNames: string[] | null = null;
-          if (hasOpaqueEntry && !hasSubdirs && entries.length > 0 && entries.length <= 150) {
-            await yieldToUi(20);
-            if (activeScanRunId !== runId) {
-              return get().discoveredFiles;
-            }
-            try {
-              const info = current.dir.info();
-              if (Array.isArray(info.files) && info.files.length === entries.length) {
-                resolvedNames = info.files;
+          if (nativeScan) {
+            // Native Android DocumentsContract tree scan succeeded (fast IO thread, real filenames, EXTRA_LOADING wait!)
+            if (nativeScan.rootDisplayName && !isOpaqueProviderName(nativeScan.rootDisplayName)) {
+              const curLabel = get().connectedFolderLabel;
+              if (curLabel !== nativeScan.rootDisplayName) {
+                set({ connectedFolderLabel: nativeScan.rootDisplayName });
+                void writeSetting(KEY_FOLDER_LABEL, nativeScan.rootDisplayName);
               }
-            } catch {
-              // Fall back to MIME/header detection + clean placeholder names
             }
-          }
 
-          for (let i = 0; i < entries.length; i++) {
-            // Yield cooperatively every 4 entries so Close / Swipe / Back taps fire immediately
-            if (i > 0 && i % 4 === 0) {
-              await yieldToUi(16);
+            if (nativeScan.permissionLost) {
+              set({
+                folderPermissionLost: true,
+                scanError:
+                  'Folder access permission expired. Tap "Change folder" to reconnect your folder.',
+              });
+            } else {
+              set({ folderPermissionLost: false });
+              let skippedGoogleDocs = 0;
+              let headerPeeksUsed = 0;
+              let fallbackFileIdx = 1;
+              let folderFilesFound = 0;
+
+              for (const entry of nativeScan.entries) {
+                if (activeScanRunId !== runId) {
+                  return get().discoveredFiles;
+                }
+                const uri = entry.uri;
+                if (!uri || seenUris.has(uri)) continue;
+
+                const mimeLower = (entry.mimeType || '').toLowerCase();
+                if (mimeLower.startsWith('application/vnd.google-apps.')) {
+                  if (mimeLower === 'application/vnd.google-apps.document') {
+                    skippedGoogleDocs++;
+                  }
+                  continue;
+                }
+
+                const displayName = (entry.displayName || '').trim();
+                let format: PersonalSourceFormat | null =
+                  (displayName && !isOpaqueProviderName(displayName)
+                    ? detectPersonalFormat(displayName)
+                    : null) ?? detectPersonalFormatFromMime(entry.mimeType || null);
+
+                if (
+                  !format &&
+                  (!displayName || isOpaqueProviderName(displayName)) &&
+                  isGenericBinaryMime(entry.mimeType || null) &&
+                  headerPeeksUsed < MAX_HEADER_PEEKS_PER_SCAN
+                ) {
+                  headerPeeksUsed++;
+                  format = await peekHeaderFormatAsync(uri);
+                  if (activeScanRunId !== runId) {
+                    return get().discoveredFiles;
+                  }
+                }
+
+                if (!format) continue;
+
+                seenUris.add(uri);
+                folderFilesFound++;
+                const filename =
+                  displayName && !isOpaqueProviderName(displayName)
+                    ? displayName
+                    : makeFallbackFilename(uri, format, fallbackFileIdx++);
+                const sizeBytes = Number.isFinite(entry.sizeBytes) && entry.sizeBytes > 0 ? entry.sizeBytes : 0;
+                const lastModifiedMs =
+                  Number.isFinite(entry.lastModifiedMs) && entry.lastModifiedMs > 0
+                    ? entry.lastModifiedMs
+                    : null;
+
+                discovered.push({
+                  uri,
+                  filename,
+                  format,
+                  source: 'device_folder',
+                  subfolder: entry.relativePath ? entry.relativePath : null,
+                  sizeBytes,
+                  lastModifiedMs,
+                  alreadyImportedBookId: matchAlreadyImportedBookId(
+                    uri,
+                    filename,
+                    sizeBytes,
+                    lastModifiedMs
+                  ),
+                });
+              }
+
+              set({
+                scanProgress: {
+                  foldersScanned: nativeScan.foldersScanned,
+                  filesFound: folderFilesFound,
+                },
+              });
+
+              const notices: string[] = [];
+              if (nativeScan.hitLimit) {
+                notices.push(
+                  `Showing the first ${folderFilesFound} books across ${nativeScan.foldersScanned} folders. For massive cloud trees, link a more specific subfolder or use "Choose files".`
+                );
+              } else if (nativeScan.failedSubfolders > 0) {
+                notices.push(
+                  `Scanned ${nativeScan.foldersScanned} folder${nativeScan.foldersScanned === 1 ? '' : 's'} (${nativeScan.failedSubfolders} subfolder${nativeScan.failedSubfolders === 1 ? '' : 's'} could not be opened).`
+                );
+              }
+              if (skippedGoogleDocs > 0) {
+                notices.push(
+                  `Skipped ${skippedGoogleDocs} native Google Doc${skippedGoogleDocs === 1 ? '' : 's'} (export as EPUB, PDF, or DOCX to import).`
+                );
+              }
+              scanNotice = notices.length > 0 ? notices.join(' ') : null;
+            }
+          } else {
+            // Fallback path for iOS / web / Expo Go using expo-file-system Directory traversal
+            interface QueueItem {
+              dir: ExpoDirectory;
+              relativePath: string;
+              depth: number;
+            }
+            const queue: QueueItem[] = [
+              { dir: new ExpoDirectory(rootUri), relativePath: '', depth: 0 },
+            ];
+            const visitedDirUris = new Set<string>([rootUri]);
+            let foldersScanned = 0;
+            let folderFilesFound = 0;
+            let fallbackFileIdx = 1;
+            let fallbackFolderIdx = 1;
+            let headerPeeksUsed = 0;
+            let skippedGoogleDocs = 0;
+            let hitLimit = false;
+            let failedSubfolders = 0;
+            let lastProgressAt = 0;
+
+            while (queue.length > 0) {
               if (activeScanRunId !== runId) {
                 return get().discoveredFiles;
               }
-            }
-
-            const entry = entries[i];
-
-            if (entry instanceof ExpoDirectory) {
-              const cleanSubUri = normalizeSafDirUri(entry.uri);
-              if (
-                current.depth < MAX_SCAN_DEPTH &&
-                !visitedDirUris.has(cleanSubUri) &&
-                foldersScanned + queue.length < MAX_SCAN_FOLDERS
-              ) {
-                visitedDirUris.add(cleanSubUri);
-                const resolvedDirName = resolvedNames?.[i]?.trim() || '';
-                const uriLeaf = extractFilenameFromUri(cleanSubUri);
-                const folderName =
-                  resolvedDirName && !isOpaqueProviderName(resolvedDirName)
-                    ? resolvedDirName
-                    : uriLeaf && !isOpaqueProviderName(uriLeaf)
-                      ? uriLeaf
-                      : `Subfolder ${fallbackFolderIdx++}`;
-                const nextRelative = current.relativePath
-                  ? `${current.relativePath}/${folderName}`
-                  : folderName;
-                queue.push({
-                  dir:
-                    cleanSubUri === entry.uri ? entry : new ExpoDirectory(cleanSubUri),
-                  relativePath: nextRelative,
-                  depth: current.depth + 1,
-                });
+              if (foldersScanned >= MAX_SCAN_FOLDERS || folderFilesFound >= MAX_SCAN_FILES) {
+                hitLimit = true;
+                break;
               }
-              continue;
-            }
 
-            if (folderFilesFound >= MAX_SCAN_FILES) {
-              hitLimit = true;
-              break;
-            }
+              await yieldToUi(24);
+              if (activeScanRunId !== runId) {
+                return get().discoveredFiles;
+              }
 
-            const uri = entry.uri;
-            if (seenUris.has(uri)) continue;
-
-            const resolvedName = resolvedNames?.[i]?.trim() || '';
-            const uriLeaf = extractFilenameFromUri(uri);
-            const candidateName =
-              resolvedName && !isOpaqueProviderName(resolvedName)
-                ? resolvedName
-                : !isOpaqueProviderName(uriLeaf)
-                  ? uriLeaf
-                  : '';
-
-            // Fast path: if filename already identifies the format, skip synchronous SAF `entry.type` IPC!
-            let format: PersonalSourceFormat | null = candidateName
-              ? detectPersonalFormat(candidateName)
-              : null;
-
-            let mimeType: string | null = null;
-            if (!format) {
+              const current = queue.shift()!;
+              let entries: (ExpoDirectory | ExpoFile)[];
               try {
-                mimeType = entry.type ?? null;
-              } catch {
-                mimeType = null;
-              }
-
-              if (mimeType?.toLowerCase().startsWith('application/vnd.google-apps.')) {
-                if (mimeType.toLowerCase() === 'application/vnd.google-apps.document') {
-                  skippedGoogleDocs++;
+                entries = current.dir.list();
+              } catch (dirErr) {
+                if (current.depth === 0) {
+                  throw dirErr;
                 }
+                failedSubfolders++;
                 continue;
               }
 
-              format = detectPersonalFormatFromMime(mimeType);
-            }
+              foldersScanned++;
+              const hasSubdirs = entries.some((e) => e instanceof ExpoDirectory);
+              const hasOpaqueEntry = entries.some(
+                (e) =>
+                  e instanceof ExpoFile &&
+                  isOpaqueProviderName(extractFilenameFromUri(e.uri))
+              );
 
-            // Google Drive frequently reports `.epub` and `.md` as `application/octet-stream`
-            // or `application/zip`. Peek the first 256 bytes ASYNCHRONOUSLY so JS never freezes.
-            if (
-              !format &&
-              !candidateName &&
-              isGenericBinaryMime(mimeType) &&
-              headerPeeksUsed < MAX_HEADER_PEEKS_PER_SCAN
-            ) {
-              headerPeeksUsed++;
-              format = await peekHeaderFormatAsync(uri);
-              if (activeScanRunId !== runId) {
-                return get().discoveredFiles;
-              }
-            }
-
-            if (!format) continue;
-
-            seenUris.add(uri);
-            folderFilesFound++;
-            const filename =
-              candidateName || makeFallbackFilename(uri, format, fallbackFileIdx++);
-
-            // Skip synchronous `entry.size` IPC on Android SAF `content://` URIs during walk
-            // (exact byte size is read asynchronously during inspect/import).
-            let sizeBytes = 0;
-            if (!uri.startsWith('content://')) {
-              try {
-                if (typeof entry.size === 'number' && entry.size > 0) {
-                  sizeBytes = entry.size;
+              let resolvedNames: string[] | null = null;
+              if (hasOpaqueEntry && !hasSubdirs && entries.length > 0 && entries.length <= 150) {
+                await yieldToUi(20);
+                if (activeScanRunId !== runId) {
+                  return get().discoveredFiles;
                 }
-              } catch {
-                // ignore
+                try {
+                  const info = current.dir.info();
+                  if (Array.isArray(info.files) && info.files.length === entries.length) {
+                    resolvedNames = info.files;
+                  }
+                } catch {
+                  // Fall back to MIME/header detection
+                }
               }
+
+              for (let i = 0; i < entries.length; i++) {
+                if (i > 0 && i % 4 === 0) {
+                  await yieldToUi(16);
+                  if (activeScanRunId !== runId) {
+                    return get().discoveredFiles;
+                  }
+                }
+
+                const entry = entries[i];
+
+                if (entry instanceof ExpoDirectory) {
+                  const cleanSubUri = normalizeSafDirUri(entry.uri);
+                  if (
+                    current.depth < MAX_SCAN_DEPTH &&
+                    !visitedDirUris.has(cleanSubUri) &&
+                    foldersScanned + queue.length < MAX_SCAN_FOLDERS
+                  ) {
+                    visitedDirUris.add(cleanSubUri);
+                    const resolvedDirName = resolvedNames?.[i]?.trim() || '';
+                    const uriLeaf = extractFilenameFromUri(cleanSubUri);
+                    const folderName =
+                      resolvedDirName && !isOpaqueProviderName(resolvedDirName)
+                        ? resolvedDirName
+                        : uriLeaf && !isOpaqueProviderName(uriLeaf)
+                          ? uriLeaf
+                          : `Subfolder ${fallbackFolderIdx++}`;
+                    const nextRelative = current.relativePath
+                      ? `${current.relativePath}/${folderName}`
+                      : folderName;
+                    queue.push({
+                      dir:
+                        cleanSubUri === entry.uri ? entry : new ExpoDirectory(cleanSubUri),
+                      relativePath: nextRelative,
+                      depth: current.depth + 1,
+                    });
+                  }
+                  continue;
+                }
+
+                if (folderFilesFound >= MAX_SCAN_FILES) {
+                  hitLimit = true;
+                  break;
+                }
+
+                const uri = entry.uri;
+                if (seenUris.has(uri)) continue;
+
+                const resolvedName = resolvedNames?.[i]?.trim() || '';
+                const uriLeaf = extractFilenameFromUri(uri);
+                const candidateName =
+                  resolvedName && !isOpaqueProviderName(resolvedName)
+                    ? resolvedName
+                    : !isOpaqueProviderName(uriLeaf)
+                      ? uriLeaf
+                      : '';
+
+                let format: PersonalSourceFormat | null = candidateName
+                  ? detectPersonalFormat(candidateName)
+                  : null;
+
+                let mimeType: string | null = null;
+                if (!format) {
+                  try {
+                    mimeType = entry.type ?? null;
+                  } catch {
+                    mimeType = null;
+                  }
+
+                  if (mimeType?.toLowerCase().startsWith('application/vnd.google-apps.')) {
+                    if (mimeType.toLowerCase() === 'application/vnd.google-apps.document') {
+                      skippedGoogleDocs++;
+                    }
+                    continue;
+                  }
+
+                  format = detectPersonalFormatFromMime(mimeType);
+                }
+
+                if (
+                  !format &&
+                  !candidateName &&
+                  isGenericBinaryMime(mimeType) &&
+                  headerPeeksUsed < MAX_HEADER_PEEKS_PER_SCAN
+                ) {
+                  headerPeeksUsed++;
+                  format = await peekHeaderFormatAsync(uri);
+                  if (activeScanRunId !== runId) {
+                    return get().discoveredFiles;
+                  }
+                }
+
+                if (!format) continue;
+
+                seenUris.add(uri);
+                folderFilesFound++;
+                const filename =
+                  candidateName || makeFallbackFilename(uri, format, fallbackFileIdx++);
+
+                let sizeBytes = 0;
+                if (!uri.startsWith('content://')) {
+                  try {
+                    if (typeof entry.size === 'number' && entry.size > 0) {
+                      sizeBytes = entry.size;
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }
+
+                discovered.push({
+                  uri,
+                  filename,
+                  format,
+                  source: 'device_folder',
+                  subfolder: current.relativePath || null,
+                  sizeBytes,
+                  alreadyImportedBookId: matchAlreadyImportedBookId(uri, filename, sizeBytes),
+                });
+              }
+
+              const now = Date.now();
+              if (now - lastProgressAt >= 250 || queue.length === 0) {
+                lastProgressAt = now;
+                set({
+                  scanProgress: {
+                    foldersScanned,
+                    filesFound: folderFilesFound,
+                  },
+                });
+              }
+              await yieldToUi(20);
             }
 
-            discovered.push({
-              uri,
-              filename,
-              format,
-              source: 'device_folder',
-              subfolder: current.relativePath || null,
-              sizeBytes,
-              alreadyImportedBookId: candidateName
-                ? importedByName.get(filename.toLowerCase()) ?? null
-                : null,
-            });
+            const notices: string[] = [];
+            if (hitLimit) {
+              notices.push(
+                `Showing the first ${folderFilesFound} books across ${foldersScanned} folders. For massive cloud trees, link a more specific subfolder or use "Choose files".`
+              );
+            } else if (failedSubfolders > 0) {
+              notices.push(
+                `Scanned ${foldersScanned} folder${foldersScanned === 1 ? '' : 's'} (${failedSubfolders} subfolder${failedSubfolders === 1 ? '' : 's'} could not be opened).`
+              );
+            }
+            if (skippedGoogleDocs > 0) {
+              notices.push(
+                `Skipped ${skippedGoogleDocs} native Google Doc${skippedGoogleDocs === 1 ? '' : 's'} (export as EPUB, PDF, or DOCX to import).`
+              );
+            }
+            scanNotice = notices.length > 0 ? notices.join(' ') : null;
           }
-
-          // Throttle progress updates to at most every 250ms
-          const now = Date.now();
-          if (now - lastProgressAt >= 250 || queue.length === 0) {
-            lastProgressAt = now;
-            set({
-              scanProgress: {
-                foldersScanned,
-                filesFound: folderFilesFound,
-              },
-            });
+        } catch (err) {
+          if (activeScanRunId !== runId) {
+            return get().discoveredFiles;
           }
-          await yieldToUi(20);
+          const rawMsg = err instanceof Error ? err.message : '';
+          const provider = providerLabelFromUri(folderUri);
+          set({
+            scanError: provider
+              ? `Could not read ${provider} folder (${rawMsg || 'permission or connection error'}). Try tapping "Change folder" to re-link it, or use "Choose files" above to import books directly.`
+              : rawMsg
+                ? `Could not read connected folder: ${rawMsg}`
+                : 'Could not read connected folder. Try reconnecting it.',
+          });
         }
-
-        const notices: string[] = [];
-        if (hitLimit) {
-          notices.push(
-            `Showing the first ${folderFilesFound} books across ${foldersScanned} folders. For massive cloud trees, link a more specific subfolder or use "Choose files".`
-          );
-        } else if (failedSubfolders > 0) {
-          notices.push(
-            `Scanned ${foldersScanned} folder${foldersScanned === 1 ? '' : 's'} (${failedSubfolders} subfolder${failedSubfolders === 1 ? '' : 's'} could not be opened).`
-          );
-        }
-        if (skippedGoogleDocs > 0) {
-          notices.push(
-            `Skipped ${skippedGoogleDocs} native Google Doc${skippedGoogleDocs === 1 ? '' : 's'} (export as EPUB, PDF, or DOCX to import).`
-          );
-        }
-        scanNotice = notices.length > 0 ? notices.join(' ') : null;
-      } catch (err) {
-        if (activeScanRunId !== runId) {
-          return get().discoveredFiles;
-        }
-        const rawMsg = err instanceof Error ? err.message : '';
-        const provider = providerLabelFromUri(folderUri);
-        set({
-          scanError: provider
-            ? `Could not read ${provider} folder (${rawMsg || 'permission or connection error'}). Try tapping "Change folder" to re-link it, or use "Choose files" above to import books directly.`
-            : rawMsg
-              ? `Could not read connected folder: ${rawMsg}`
-              : 'Could not read connected folder. Try reconnecting it.',
-        });
       }
-    }
 
-    if (activeScanRunId !== runId) {
-      return get().discoveredFiles;
-    }
+      if (activeScanRunId !== runId) {
+        return get().discoveredFiles;
+      }
 
-    // 2. Scan managed Resonance Inbox folder
+      // 2. Scan managed Resonance Inbox folder
+      try {
+        const inboxFiles = await FileSystem.readDirectoryAsync(PERSONAL_INBOX_DIR);
+        for (const name of inboxFiles) {
+          const format = detectPersonalFormat(name);
+          if (!format) continue;
+          const uri = `${PERSONAL_INBOX_DIR}${name}`;
+          if (seenUris.has(uri)) continue;
+          seenUris.add(uri);
+          let sizeBytes = 0;
+          try {
+            const info = await FileSystem.getInfoAsync(uri);
+            const sz = (info as { size?: number }).size;
+            if (typeof sz === 'number') sizeBytes = sz;
+          } catch {
+            // ignore
+          }
+          discovered.push({
+            uri,
+            filename: name,
+            format,
+            source: 'inbox',
+            subfolder: null,
+            sizeBytes,
+            alreadyImportedBookId: matchAlreadyImportedBookId(uri, name, sizeBytes),
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+
+      if (activeScanRunId !== runId) {
+        return get().discoveredFiles;
+      }
+
+      const now = Date.now();
+      const sorted = sortDiscoveredFiles(discovered);
+      void writeSetting(KEY_LAST_AUTO_SCAN_AT, String(now));
+      set({
+        discoveredFiles: sorted,
+        works,
+        scanning: false,
+        lastScannedAt: now,
+        lastAutoScanAt: now,
+        scanProgress: null,
+        scanNotice,
+      });
+
+      // Auto-import newly discovered / stub-hydrating books from the connected folder
+      if (options.autoImport && !batchLoopRunning && !get().folderPermissionLost) {
+        const toAutoImport = sorted.filter(
+          (f) => f.source === 'device_folder' && f.alreadyImportedBookId === null
+        );
+        if (toAutoImport.length > 0) {
+          void get().startBatchImport(toAutoImport);
+        }
+      }
+
+      return sorted;
+    })();
+
+    activeScanPromise = task;
     try {
-      const inboxFiles = await FileSystem.readDirectoryAsync(PERSONAL_INBOX_DIR);
-      for (const name of inboxFiles) {
-        const format = detectPersonalFormat(name);
-        if (!format) continue;
-        const uri = `${PERSONAL_INBOX_DIR}${name}`;
-        if (seenUris.has(uri)) continue;
-        seenUris.add(uri);
-        let sizeBytes = 0;
-        try {
-          const info = await FileSystem.getInfoAsync(uri);
-          const sz = (info as { size?: number }).size;
-          if (typeof sz === 'number') sizeBytes = sz;
-        } catch {
-          // ignore
-        }
-        discovered.push({
-          uri,
-          filename: name,
-          format,
-          source: 'inbox',
-          subfolder: null,
-          sizeBytes,
-          alreadyImportedBookId: importedByName.get(name.toLowerCase()) ?? null,
-        });
+      return await task;
+    } finally {
+      if (activeScanPromise === task) {
+        activeScanPromise = null;
       }
-    } catch {
-      // non-fatal
     }
-
-    if (activeScanRunId !== runId) {
-      return get().discoveredFiles;
-    }
-
-    const sorted = sortDiscoveredFiles(discovered);
-    set({
-      discoveredFiles: sorted,
-      works,
-      scanning: false,
-      lastScannedAt: Date.now(),
-      scanProgress: null,
-      scanNotice,
-    });
-    return sorted;
   },
 
   async inspectFile(file, options) {
@@ -1164,10 +1471,37 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     await yieldToUi(16);
 
     const fileHash = computeContentFingerprint(rawBytes);
-    const duplicateWork = await findPersonalWorkByHash(fileHash);
+    const contentSha256 = sha256Hex(rawBytes);
+    const matchedWork = await findPersonalWorkByAnyHash({ contentSha256, fileHash });
     if (options?.isCancelled?.()) {
       throw new Error('Import cancelled.');
     }
+
+    // If this matches a restored metadata stub, hydrate it in place under its original
+    // bookId so 100% of highlights, margin notes, bookmarks, and reading progress stay linked!
+    const hydrateStubWork =
+      matchedWork && matchedWork.syncStatus === 'needs_source_file' ? matchedWork : null;
+    const duplicateWork =
+      matchedWork && matchedWork.syncStatus !== 'needs_source_file' ? matchedWork : null;
+
+    // If already imported and ready (e.g. user moved/renamed the file in Google Drive),
+    // silently update its source link so future scans skip it without re-downloading!
+    if (duplicateWork) {
+      const origin = detectSourceOriginFromUri(file.uri, file.source);
+      void updatePersonalWorkSourceLink(duplicateWork.bookId, {
+        sourceUri: file.uri.startsWith(PERSONAL_STAGING_DIR) ? undefined : file.uri,
+        sourceMtimeMs: file.lastModifiedMs ?? undefined,
+        sourceOrigin: origin,
+        contentSha256,
+        sourceFilename: isGenericPlaceholderName(file.filename) ? undefined : file.filename,
+      });
+      set((s) => ({
+        discoveredFiles: s.discoveredFiles.map((f) =>
+          f.uri === file.uri ? { ...f, alreadyImportedBookId: duplicateWork.bookId } : f
+        ),
+      }));
+    }
+
     await yieldToUi(16);
 
     let lastPctSent = 5;
@@ -1210,18 +1544,26 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       },
       rawBytes,
       fileHash,
+      contentSha256,
       processed,
       duplicateWork,
+      hydrateStubWork,
     };
   },
 
   async commitImport(inspected, meta, options = {}) {
     await ensurePersonalDirs();
+    const stub = inspected.hydrateStubWork ?? null;
     const bookId =
       options.replaceExistingBookId ??
+      stub?.bookId ??
       makePersonalBookId(meta.title || inspected.file.filename);
     const ext = inspected.file.format;
     const localFilePath = `${PERSONAL_FILES_DIR}${bookId}.${ext}`;
+    const sourceOrigin = detectSourceOriginFromUri(inspected.file.uri, inspected.file.source);
+    const sourceUri = inspected.file.uri.startsWith(PERSONAL_STAGING_DIR)
+      ? null
+      : inspected.file.uri;
 
     // Fast path: move an already-staged local file via native OS rename (< 2ms),
     // otherwise write bytes cleanly with UI yields.
@@ -1267,10 +1609,16 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       localFilePath,
       fileSizeBytes: inspected.rawBytes.byteLength,
       fileHash: inspected.fileHash,
+      contentSha256: inspected.contentSha256,
+      sourceOrigin,
+      sourceUri,
+      sourceMtimeMs: inspected.file.lastModifiedMs ?? null,
+      syncStatus: 'ready',
       includeInResonance: meta.includeInResonance,
       ocrRequired: inspected.processed.ocrRequired,
       warnings: inspected.processed.warnings,
       chunks: inspected.processed.chunks,
+      importedAt: stub?.importedAt,
     });
 
     // Mark the imported file in-memory so it flips from "New" to "In Library"
@@ -1304,6 +1652,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
     clearLibraryVectors();
     await get().refreshWorks();
+    notifyDurableDataChanged('personal_library');
 
     // Defer background embedding until a batch finishes so SQLite transactions and
     // ONNX inference never collide with active file reads/parses.
@@ -1497,11 +1846,12 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               errorSamples.push(`${file.filename}: no readable text found`);
             }
           } else {
+            const stub = result.hydrateStubWork ?? null;
             set({
               batchProgress: {
                 currentIndex: processedSoFar + 1,
                 total,
-                currentFilename: result.processed.suggestedTitle || file.filename,
+                currentFilename: stub?.title || result.processed.suggestedTitle || file.filename,
                 stage: 'saving',
                 stagePct: 98,
                 imported: importedCount,
@@ -1514,15 +1864,20 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             const saved = await get().commitImport(
               result,
               {
-                title: result.processed.suggestedTitle,
-                author: result.processed.suggestedAuthor,
-                era: result.processed.suggestedEra || 'Personal',
-                collection: 'Personal Library',
-                tags: result.processed.suggestedTags,
-                notes: result.processed.suggestedNotes,
-                includeInResonance: !result.processed.ocrRequired,
+                title: stub?.title || result.processed.suggestedTitle,
+                author: stub?.author || result.processed.suggestedAuthor,
+                era: stub?.era || result.processed.suggestedEra || 'Personal',
+                collection: stub?.collection || 'Personal Library',
+                tags: stub?.tags?.length ? stub.tags : result.processed.suggestedTags,
+                notes: stub?.notes || result.processed.suggestedNotes,
+                includeInResonance: stub
+                  ? stub.includeInResonance
+                  : !result.processed.ocrRequired,
               },
-              { deferEmbedding: true }
+              {
+                replaceExistingBookId: stub?.bookId,
+                deferEmbedding: true,
+              }
             );
             importedCount++;
             lastBookId = saved.bookId;
@@ -1664,6 +2019,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       ? encoder.encode(rawText)
       : Uint8Array.from(rawText.split('').map((c) => c.charCodeAt(0) & 0xff));
     const fileHash = computeContentFingerprint(rawBytes);
+    const contentSha256 = sha256Hex(rawBytes);
     const extraction = extractDocumentFromBytes(rawBytes, safeName, format);
     const processed = processPersonalDocument(extraction);
 
@@ -1690,6 +2046,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       localFilePath,
       fileSizeBytes: rawBytes.byteLength,
       fileHash,
+      contentSha256,
+      sourceOrigin: 'paste',
+      syncStatus: 'ready',
       includeInResonance: meta.includeInResonance,
       ocrRequired: false,
       warnings: processed.warnings,
@@ -1698,6 +2057,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
     clearLibraryVectors();
     await get().refreshWorks();
+    notifyDurableDataChanged('personal_library');
     void get().processEmbeddingQueue();
     return saved;
   },
@@ -1707,6 +2067,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     if (updated) {
       clearLibraryVectors();
       await get().refreshWorks();
+      notifyDurableDataChanged('personal_library');
     }
     return updated;
   },
@@ -1724,6 +2085,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       }));
       clearLibraryVectors();
       await get().refreshWorks();
+      notifyDurableDataChanged('personal_library');
     }
     return ok;
   },

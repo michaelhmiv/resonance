@@ -625,6 +625,23 @@ export const MIGRATIONS: Migration[] = [
         ON journal_segments (journal_id, parent_date, position_index);
     `,
   },
+  {
+    version: 9,
+    description:
+      'durable personal_books content_sha256, source_origin, source_uri, source_mtime_ms, and sync_status for move/restore re-linking',
+    sql: `
+      ALTER TABLE personal_books ADD COLUMN content_sha256 TEXT;
+      ALTER TABLE personal_books ADD COLUMN source_origin TEXT NOT NULL DEFAULT 'local';
+      ALTER TABLE personal_books ADD COLUMN source_uri TEXT;
+      ALTER TABLE personal_books ADD COLUMN source_mtime_ms INTEGER;
+      ALTER TABLE personal_books ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'ready';
+
+      CREATE INDEX IF NOT EXISTS idx_personal_books_sha256
+        ON personal_books (content_sha256);
+      CREATE INDEX IF NOT EXISTS idx_personal_books_source_uri
+        ON personal_books (source_uri);
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

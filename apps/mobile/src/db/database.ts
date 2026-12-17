@@ -25,9 +25,15 @@ export async function openDatabase(): Promise<DatabaseConnection> {
   }
 
   const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
-  // Foreign keys on so ON DELETE CASCADE (journal_segment_vectors, passages)
-  // actually cascades.
-  await db.execAsync('PRAGMA foreign_keys = ON;');
+  // Foreign keys on so ON DELETE CASCADE cascades cleanly; WAL + busy_timeout
+  // prevent SQLITE_BUSY collisions between live typing, background embeddings,
+  // folder sync, and automatic backups while improving crash recovery.
+  await db.execAsync(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+  `);
 
   const result: MigrationResult = await runMigrations(db);
   if (result.applied.length > 0) {

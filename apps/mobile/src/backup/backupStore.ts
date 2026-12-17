@@ -44,6 +44,7 @@ const KEYS = {
   wifiOnlyBlobs: 'backup_wifi_only_blobs',
   encryptionEnabled: 'backup_encryption_enabled',
   lastBackupAt: 'backup_last_backup_at',
+  dirty: 'backup_dirty',
   firstErrorAt: 'backup_first_error_at',
   lastErrorKind: 'backup_last_error_kind',
   lastErrorMessage: 'backup_last_error_message',
@@ -124,7 +125,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   progress: null,
   connectedEmail: null,
   autoBackupEnabled: false,
-  includePersonalFiles: true, // Q3: default-on (Wi-Fi only)
+  includePersonalFiles: true, // Q3: default-on for local books (Wi-Fi only); Drive-synced books are never duplicated
   includeDiaryMedia: false, // Q2: opt-in toggle
   wifiOnlyBlobs: true, // Q17: Wi-Fi only for large blobs by default
   encryptionEnabled: false,
@@ -174,21 +175,31 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
         ? errKindRaw
         : null;
 
+    const loadedDirty = parseBool(KEYS.dirty, false);
+    const loadedAuto = parseBool(KEYS.autoBackupEnabled, false);
+    const loadedEmail = account?.email ?? null;
+
     set({
       loaded: true,
-      connectedEmail: account?.email ?? null,
-      autoBackupEnabled: parseBool(KEYS.autoBackupEnabled, false),
+      connectedEmail: loadedEmail,
+      autoBackupEnabled: loadedAuto,
       includePersonalFiles: parseBool(KEYS.includePersonalFiles, true),
       includeDiaryMedia: parseBool(KEYS.includeDiaryMedia, false),
       wifiOnlyBlobs: parseBool(KEYS.wifiOnlyBlobs, true),
       encryptionEnabled: parseBool(KEYS.encryptionEnabled, false) && Boolean(encMaterial),
       hasConfiguredPassphrase: Boolean(encMaterial),
       lastBackupAt: parseNum(KEYS.lastBackupAt),
+      dirty: loadedDirty,
       firstConsecutiveErrorAt: parseNum(KEYS.firstErrorAt),
       lastErrorKind,
       lastErrorMessage: map.get(KEYS.lastErrorMessage) ?? null,
       snapshots,
     });
+
+    // If edits were queued before the last app restart/kill, quietly catch up now
+    if (loadedDirty && loadedAuto && loadedEmail) {
+      void get().runAutoBackupIfDue();
+    }
   },
 
   async refreshSnapshots() {
@@ -199,12 +210,14 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   async connectGoogleDrive() {
     const account = await googleDriveProvider.connect();
     persistKey(KEYS.autoBackupEnabled, 'true');
+    persistKey(KEYS.dirty, 'true');
     persistKey(KEYS.firstErrorAt, null);
     persistKey(KEYS.lastErrorKind, null);
     persistKey(KEYS.lastErrorMessage, null);
     set({
       connectedEmail: account.email ?? 'Google Account',
       autoBackupEnabled: true,
+      dirty: true,
       firstConsecutiveErrorAt: null,
       lastErrorKind: null,
       lastErrorMessage: null,
@@ -227,6 +240,9 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   setAutoBackupEnabled(v) {
     set({ autoBackupEnabled: v });
     persistKey(KEYS.autoBackupEnabled, v ? 'true' : 'false');
+    if (v && get().dirty) {
+      void get().runAutoBackupIfDue();
+    }
   },
 
   setIncludePersonalFiles(v) {
@@ -258,7 +274,10 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   },
 
   markDirtyAndScheduleAutoBackup() {
-    set({ dirty: true });
+    if (!get().dirty) {
+      set({ dirty: true });
+      persistKey(KEYS.dirty, 'true');
+    }
     const state = get();
     if (!state.autoBackupEnabled || !state.connectedEmail) return;
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -303,6 +322,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
 
       const now = Date.now();
       persistKey(KEYS.lastBackupAt, String(now));
+      persistKey(KEYS.dirty, 'false');
       persistKey(KEYS.firstErrorAt, null);
       persistKey(KEYS.lastErrorKind, null);
       persistKey(KEYS.lastErrorMessage, null);

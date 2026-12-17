@@ -24,6 +24,8 @@
     "verify:cloud-credits": "node scripts/verify-cloud-credits-contract.mjs",
     "verify:credits-api": "node scripts/verify-credits-api.mjs",
     "verify:online-echo-router": "node scripts/verify-online-echo-router.mjs",
+    "verify:backup-sync": "node scripts/verify-backup-sync.mjs",
+    "verify:persistence-and-portability": "node scripts/verify-persistence-and-portability.mjs",
     "simulate:adaptive-resonance": "node scripts/simulate-adaptive-resonance-live.mjs"
   },
   "version": "2.0.0",

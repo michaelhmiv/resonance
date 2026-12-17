@@ -34,6 +34,7 @@ import { getDatabase } from '../db/database';
 import {
   applyMergedStateToDatabase,
   collectLocalDurableState,
+  loadBookTitleLookup,
 } from './backupSerializer';
 import {
   BACKUPS_ROOT_DIR,
@@ -79,6 +80,7 @@ export async function exportManualBackup(options: {
   includeDiaryMedia: boolean;
   encrypt: boolean;
   customPassphrase?: string;
+  excludeGoogleDriveSyncedBooks?: boolean;
 }): Promise<ManualExportResult> {
   await ensureBackupsDir();
 
@@ -99,10 +101,14 @@ export async function exportManualBackup(options: {
     }
   }
 
-  const collected = await collectLocalDurableState({
-    includePersonalFiles: options.includePersonalFiles,
-    includeDiaryMedia: options.includeDiaryMedia,
-  });
+  const [collected, bookLookup] = await Promise.all([
+    collectLocalDurableState({
+      includePersonalFiles: options.includePersonalFiles,
+      includeDiaryMedia: options.includeDiaryMedia,
+      excludeGoogleDriveSyncedBooks: options.excludeGoogleDriveSyncedBooks ?? true,
+    }),
+    loadBookTitleLookup(),
+  ]);
 
   const stamp = new Date().toISOString().slice(0, 10);
   const destPath = `${BACKUPS_ROOT_DIR}resonance-backup-${stamp}.resbackup`;
@@ -112,6 +118,7 @@ export async function exportManualBackup(options: {
     state: collected.state,
     blobs: collected.blobs,
     encryption,
+    bookLookup,
   });
 
   let shared = false;
@@ -193,6 +200,7 @@ export async function restoreFromBackupFile(params: {
     bookmarksMerged: mergedRes.merged.bookmarks.length,
     personalBooksAdded: mergedRes.personalBooksAdded.length,
     personalBooksRestoredFiles: applied.personalBooksRestored,
+    personalBooksStubbed: applied.personalBooksStubbed,
     diaryMediaRestoredFiles: extracted.diaryMediaRestoredFiles,
     settingsApplied: params.applySettings,
     snapshotPath: snapshot.path,
@@ -202,6 +210,9 @@ export async function restoreFromBackupFile(params: {
 
 /**
  * Back up durable state + missing content-addressed blobs to Google Drive `appDataFolder` (Q16, Q17).
+ * Never duplicates personal book binaries already living in the user's Google Drive folder
+ * (`source_origin === 'google_drive_saf'`), while always backing up their metadata, OCR text,
+ * highlights, notes, bookmarks, and reading progress.
  */
 export async function backupToGoogleDrive(options: {
   includePersonalFiles: boolean;
@@ -225,6 +236,7 @@ export async function backupToGoogleDrive(options: {
   const collected = await collectLocalDurableState({
     includePersonalFiles: options.includePersonalFiles,
     includeDiaryMedia: options.includeDiaryMedia,
+    excludeGoogleDriveSyncedBooks: true,
   });
 
   const existingManifest = await googleDriveProvider.getRemoteManifest();
@@ -512,6 +524,7 @@ export async function restoreFromGoogleDrive(params: {
     bookmarksMerged: mergedRes.merged.bookmarks.length,
     personalBooksAdded: mergedRes.personalBooksAdded.length,
     personalBooksRestoredFiles: applied.personalBooksRestored,
+    personalBooksStubbed: applied.personalBooksStubbed,
     diaryMediaRestoredFiles,
     settingsApplied: params.applySettings,
     snapshotPath: snapshot.path,

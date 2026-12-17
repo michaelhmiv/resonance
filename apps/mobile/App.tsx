@@ -39,8 +39,10 @@ import {
 import { useReembedStore } from './src/openrouter/reembedService';
 import { useDiaryMediaStore } from './src/diary/diaryMediaService';
 import { backfillUnembeddedHighlights } from './src/embedding/highlightEmbeddingService';
-import { registerOnJournalFlushed } from './src/journal/journalStore';
+import { useJournalStore } from './src/journal/journalStore';
+import { registerOnDurableDataChanged } from './src/backup/backupDirtyNotifier';
 import { useBackupStore } from './src/backup/backupStore';
+import { useMarkdownMirrorStore } from './src/export/markdownMirrorService';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppLockGate } from './src/components/AppLockGate';
 
@@ -81,6 +83,7 @@ function AppContent(): ReactNode {
           useOpenRouterStore.getState().load(),
           useDiaryMediaStore.getState().loadAll(),
           useBackupStore.getState().load(),
+          useMarkdownMirrorStore.getState().load(),
         ]).finally(() => {
           void useOfflineEngineStore.getState().initialize();
           void usePersonalLibraryStore.getState().initialize();
@@ -99,32 +102,47 @@ function AppContent(): ReactNode {
       });
   }, [fontsLoaded, setLoading, setReady, setError]);
 
-  // Keep downloads, catalog syncs, personal batch imports, embeddings, and queued
-  // diary media resilient across backgrounding / foregrounding.
+  // Keep downloads, catalog syncs, personal batch imports, embeddings, queued
+  // diary media, auto-backup, and live Markdown folder mirror resilient across
+  // edits, backgrounding, and foregrounding.
   useEffect(() => {
     if (status !== 'ready') return;
     const unsubReady = useOfflineEngineStore.getState().registerOnReady(() => {
       void backfillUnembeddedHighlights();
     });
-    const unsubJournalFlush = registerOnJournalFlushed(() => {
+    const unsubDurable = registerOnDurableDataChanged((reason) => {
       useBackupStore.getState().markDirtyAndScheduleAutoBackup();
+      // Live Markdown mirror reflects user-authored text/highlights/bookmarks/books/media
+      if (reason !== 'reading_progress' && reason !== 'settings') {
+        useMarkdownMirrorStore.getState().markDirtyAndScheduleMirror();
+      }
     });
     const sub = AppState.addEventListener('change', (nextState) => {
       useOfflineEngineStore.getState().handleAppStateChange(nextState);
       if (nextState === 'background' || nextState === 'inactive') {
-        void useBackupStore.getState().runAutoBackupIfDue();
+        // Always flush pending debounced keystrokes immediately before backgrounding!
+        void useJournalStore
+          .getState()
+          .flush()
+          .catch(() => {})
+          .finally(() => {
+            void useBackupStore.getState().runAutoBackupIfDue();
+            void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+          });
       } else if (nextState === 'active') {
         void usePersonalLibraryStore.getState().resumeBackgroundWork();
+        void usePersonalLibraryStore.getState().runAutoScanIfDue({ trigger: 'foreground' });
         void useReembedStore.getState().resumePendingReembed();
         void useDiaryMediaStore.getState().processPendingMediaQueue();
         void backfillUnembeddedHighlights();
         void syncCreditBalanceIfNeeded();
         void useBackupStore.getState().runAutoBackupIfDue();
+        void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
       }
     });
     return () => {
       unsubReady();
-      unsubJournalFlush();
+      unsubDurable();
       sub.remove();
     };
   }, [status]);

@@ -52,6 +52,7 @@ import {
 } from '@resonance/theme';
 import {
   DEFAULT_READER_PREFERENCES,
+  bindHighlightsToBlocks,
   buildScriptureBlocks,
   extractQuoteAffixes,
   formatPassageCitation,
@@ -59,6 +60,7 @@ import {
   parseReaderPreferences,
   reconstructBookDocument,
   resolveBibleBookName,
+  resolveBookmarkBlockIndex,
   searchBlocksKeyword,
   serializeReaderPreferences,
   stepRangeByWord,
@@ -857,33 +859,53 @@ export function ReadingView({
     };
   }, []);
 
-  // ── Memoized Highlight Lookups (Supports Multiple Highlights per Block) ─
-  const highlightsByRef = useMemo(() => {
-    const map = new Map<string, Highlight[]>();
-    for (const h of highlights) {
-      const list = map.get(h.verse_ref) ?? [];
-      list.push(h);
-      map.set(h.verse_ref, list);
+  // ── Memoized Highlight Lookups (Deterministic + Book-Wide W3C Quote Rescue) ─
+  const boundHighlights = useMemo(
+    () =>
+      bindHighlightsToBlocks(blocks, highlights, {
+        bookId,
+        isScripture,
+      }),
+    [blocks, highlights, bookId, isScripture]
+  );
+
+  const highlightsByRef = boundHighlights.byAnchorRef;
+
+  // Silently self-heal legacy SQLite rowid refs or W3C-rescued anchors in the background
+  // so future opens bind in O(1) and remain portable across restores.
+  const healedIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (boundHighlights.healed.length === 0) return;
+    const toHeal = boundHighlights.healed.filter(
+      (item) => !healedIdsRef.current.has(item.highlightId)
+    );
+    if (toHeal.length === 0) return;
+    for (const item of toHeal) {
+      healedIdsRef.current.add(item.highlightId);
+      void dataLayer
+        .updateHighlight(item.highlightId, {
+          verseRef: item.verseRef,
+          chapterId: item.chapterId,
+          startOffset: item.startOffset,
+          endOffset: item.endOffset,
+          quotePrefix: item.quotePrefix,
+          quoteSuffix: item.quoteSuffix,
+        })
+        .catch(() => {});
     }
-    return map;
-  }, [highlights]);
+  }, [boundHighlights.healed, dataLayer]);
 
   const highlightCountsByChapter = useMemo(() => {
     const counts: Record<number, number> = {};
     if (isScripture) return counts;
-    const blockByRef = new Map<string, ReadingBlock>();
     for (const b of blocks) {
-      blockByRef.set(b.anchorRef, b);
-      if (b.legacyRef) blockByRef.set(b.legacyRef, b);
-    }
-    for (const h of highlights) {
-      const blk = blockByRef.get(h.verse_ref);
-      if (blk) {
-        counts[blk.chapterIndex] = (counts[blk.chapterIndex] ?? 0) + 1;
+      const list = highlightsByRef.get(b.anchorRef);
+      if (list && list.length > 0) {
+        counts[b.chapterIndex] = (counts[b.chapterIndex] ?? 0) + list.length;
       }
     }
     return counts;
-  }, [blocks, highlights, isScripture]);
+  }, [blocks, highlightsByRef, isScripture]);
 
   // ── Bookmarks ──────────────────────────────────────────────────────────
   const headerTitle = useMemo(() => {
@@ -901,7 +923,7 @@ export function ReadingView({
   const bookmarkRef = useMemo(() => {
     if (mode.kind === 'scripture') return `${mode.bookName} ${mode.chapter}`;
     const curBlk = blocks[currentBlockIdx];
-    if (curBlk && curBlk.passageId != null) return `${mode.bookId}#p${curBlk.passageId}`;
+    if (curBlk) return curBlk.anchorRef;
     return libraryBook?.title ?? mode.bookId;
   }, [mode, libraryBook, blocks, currentBlockIdx]);
 
@@ -911,10 +933,16 @@ export function ReadingView({
     return chTitle ? `${headerTitle} — ${chTitle}` : headerTitle;
   }, [mode, headerTitle, chapters, currentChapterIdx]);
 
-  const isBookmarked = useMemo(
-    () => bookmarks.some((b) => b.verse_ref === bookmarkRef),
-    [bookmarks, bookmarkRef]
-  );
+  const isBookmarked = useMemo(() => {
+    const curBlk = blocks[currentBlockIdx];
+    const legacyBmRef =
+      mode.kind === 'library' && curBlk?.passageId != null
+        ? `${mode.bookId}#p${curBlk.passageId}`
+        : null;
+    return bookmarks.some(
+      (b) => b.verse_ref === bookmarkRef || (legacyBmRef != null && b.verse_ref === legacyBmRef)
+    );
+  }, [bookmarks, bookmarkRef, blocks, currentBlockIdx, mode]);
 
   const bookBookmarks = useMemo(() => {
     return bookmarks.filter((b) => {
@@ -922,6 +950,7 @@ export function ReadingView({
         return b.verse_ref.startsWith(`${mode.bookName} `);
       }
       return (
+        b.book_id === mode.bookId ||
         b.verse_ref.startsWith(`${mode.bookId}#`) ||
         b.verse_ref === mode.bookId ||
         (libraryBook?.title && b.verse_ref === libraryBook.title)
@@ -930,28 +959,60 @@ export function ReadingView({
   }, [bookmarks, mode, libraryBook]);
 
   const handleToggleBookmark = useCallback(async () => {
+    const curBlk = blocks[currentBlockIdx];
+    const legacyBmRef =
+      mode.kind === 'library' && curBlk?.passageId != null
+        ? `${mode.bookId}#p${curBlk.passageId}`
+        : null;
+
     if (isBookmarked) {
-      setBookmarks((prev) => prev.filter((b) => b.verse_ref !== bookmarkRef));
+      setBookmarks((prev) =>
+        prev.filter(
+          (b) => b.verse_ref !== bookmarkRef && (legacyBmRef == null || b.verse_ref !== legacyBmRef)
+        )
+      );
       try {
         await dataLayer.removeBookmark(bookmarkRef);
+        if (legacyBmRef && legacyBmRef !== bookmarkRef) {
+          await dataLayer.removeBookmark(legacyBmRef);
+        }
       } catch {
         // ignore
       }
     } else {
+      const ch = chapters[currentChapterIdx];
       const optimistic: Bookmark = {
         id: `bm-${Date.now()}`,
         verse_ref: bookmarkRef,
         label: bookmarkLabel,
+        book_id: bookId,
+        chapter_id: ch?.id ?? curBlk?.chapterId ?? null,
+        passage_id: curBlk?.passageId ?? null,
         created_at: Date.now(),
       };
       setBookmarks((prev) => [optimistic, ...prev]);
       try {
-        await dataLayer.saveBookmark(bookmarkRef, bookmarkLabel);
+        await dataLayer.saveBookmark(bookmarkRef, bookmarkLabel, {
+          bookId,
+          chapterId: ch?.id ?? curBlk?.chapterId ?? null,
+          passageId: curBlk?.passageId ?? null,
+        });
       } catch {
         setBookmarks((prev) => prev.filter((b) => b.id !== optimistic.id));
       }
     }
-  }, [isBookmarked, bookmarkRef, bookmarkLabel, dataLayer]);
+  }, [
+    isBookmarked,
+    bookmarkRef,
+    bookmarkLabel,
+    dataLayer,
+    blocks,
+    currentBlockIdx,
+    chapters,
+    currentChapterIdx,
+    bookId,
+    mode,
+  ]);
 
   const handleRemoveBookmark = useCallback(
     async (verseRef: string) => {
@@ -1019,14 +1080,20 @@ export function ReadingView({
           return;
         }
       }
-      const idx = blocks.findIndex(
+      // First check direct/legacy ref, then check rescued binding map by highlight ID
+      let idx = blocks.findIndex(
         (b) => b.anchorRef === hl.verse_ref || b.legacyRef === hl.verse_ref
       );
+      if (idx < 0) {
+        idx = blocks.findIndex((b) =>
+          (highlightsByRef.get(b.anchorRef) ?? []).some((x) => x.id === hl.id)
+        );
+      }
       if (idx >= 0) {
         jumpToBlockIndex(idx);
       }
     },
-    [isScripture, mode, blocks, jumpToBlockIndex, handleNavigateScriptureRef]
+    [isScripture, mode, blocks, highlightsByRef, jumpToBlockIndex, handleNavigateScriptureRef]
   );
 
   const handleJumpToBookmark = useCallback(
@@ -1039,12 +1106,8 @@ export function ReadingView({
         }
         return;
       }
-      const pMatch = /#p(\d+)$/.exec(bm.verse_ref);
-      if (pMatch) {
-        const pid = parseInt(pMatch[1], 10);
-        const idx = blocks.findIndex((b) => b.passageId === pid);
-        if (idx >= 0) jumpToBlockIndex(idx);
-      }
+      const idx = resolveBookmarkBlockIndex(blocks, bm.verse_ref);
+      if (idx >= 0) jumpToBlockIndex(idx);
     },
     [isScripture, onNavigateChapter, blocks, jumpToBlockIndex]
   );
@@ -1853,6 +1916,78 @@ export function ReadingView({
       {loading ? (
         <View style={styles.centerLoading}>
           <ActivityIndicator color={theme.accentMuted} />
+        </View>
+      ) : !isScripture && blocks.length === 0 && libraryBook?.syncStatus === 'needs_source_file' ? (
+        <View style={[styles.centerLoading, { paddingHorizontal: spacing.xl, gap: spacing.md }]}>
+          <Text
+            style={{
+              fontFamily: fontFamilies.serifSemibold,
+              fontSize: 22,
+              color: theme.textPrimary,
+              textAlign: 'center',
+            }}
+          >
+            {libraryBook.title ?? 'Synced Book'}
+          </Text>
+          <Text
+            style={{
+              fontFamily: fontFamilies.sans,
+              fontSize: 14,
+              lineHeight: 21,
+              color: theme.textSecondary,
+              textAlign: 'center',
+              maxWidth: 340,
+            }}
+          >
+            This book lives in your Google Drive or connected library folder. Connect or scan your folder in Settings → Library & Books to open its pages here.
+          </Text>
+          {highlights.length > 0 ? (
+            <Text
+              style={{
+                fontFamily: fontFamilies.sansMedium,
+                fontSize: 13,
+                lineHeight: 19,
+                color: theme.accent,
+                textAlign: 'center',
+                maxWidth: 340,
+              }}
+            >
+              {highlights.length} highlight{highlights.length === 1 ? '' : 's'} & margin note{highlights.length === 1 ? '' : 's'} are safely preserved and will reconnect automatically.
+            </Text>
+          ) : null}
+          {highlights.length > 0 || bookBookmarks.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                setDrawerState({
+                  open: true,
+                  tab: highlights.length > 0 ? 'highlights' : 'bookmarks',
+                });
+              }}
+              style={({ pressed }) => [
+                {
+                  marginTop: spacing.xs,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.sm,
+                  borderRadius: radii.md,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: theme.border,
+                  backgroundColor: theme.surface,
+                },
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+            >
+              <Text
+                style={{
+                  fontFamily: fontFamilies.sansMedium,
+                  fontSize: 13,
+                  color: theme.textPrimary,
+                }}
+              >
+                View saved highlights & notes
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : (
         <FlatList

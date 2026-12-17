@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Modal,
   Pressable,
   ScrollView,
@@ -27,6 +28,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -39,7 +41,12 @@ import {
 import { isVoyage4SharedSpace } from '@resonance/core';
 import { useSettingsStore } from '../settings/settingsStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
-import { usePersonalLibraryStore } from '../personal/personalLibraryService';
+import {
+  usePersonalLibraryStore,
+  type FolderAutoScanFrequency,
+} from '../personal/personalLibraryService';
+import { useBackupStore } from '../backup/backupStore';
+import { useMarkdownMirrorStore } from '../export/markdownMirrorService';
 import { PersonalLibraryImportModal } from '../components/PersonalLibraryImportModal';
 import { LibraryCatalogModal } from '../components/LibraryCatalogModal';
 import { EmbeddingProgressCard } from '../components/EmbeddingProgressCard';
@@ -63,7 +70,6 @@ import {
   getStorageInfo,
   clearAllJournalData,
   clearResonanceVectors,
-  exportJournalToFile,
   formatBytes,
   type StorageInfo,
 } from '../db/queries/settingsQueries';
@@ -80,6 +86,26 @@ import { LICENSE_GROUPS } from './settings/licenses';
 
 // ── Screen ────────────────────────────────────────────────────────────────
 
+type SettingsCategory =
+  | null
+  | 'library'
+  | 'reading'
+  | 'backup'
+  | 'privacy'
+  | 'storage'
+  | 'acknowledgments'
+  | 'developer';
+
+const CATEGORY_TITLES: Record<Exclude<SettingsCategory, null>, string> = {
+  library: 'Library & Books',
+  reading: 'Reading & Display',
+  backup: 'Backup & Export',
+  privacy: 'Privacy & Security',
+  storage: 'Storage',
+  acknowledgments: 'Acknowledgments & Licenses',
+  developer: 'Developer Options',
+};
+
 export function SettingsScreen(): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -87,6 +113,19 @@ export function SettingsScreen(): ReactNode {
 
   const loaded = useSettingsStore((s) => s.loaded);
   const load = useSettingsStore((s) => s.load);
+  const readingTranslation = useSettingsStore((s) => s.readingTranslation);
+  const theme = useSettingsStore((s) => s.theme);
+  const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
+  const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
+
+  const installedWorkIds = useOfflineEngineStore((s) => s.installedWorkIds);
+  const personalWorks = usePersonalLibraryStore((s) => s.works);
+  const backupConnectedEmail = useBackupStore((s) => s.connectedEmail);
+  const backupAutoEnabled = useBackupStore((s) => s.autoBackupEnabled);
+  const mdMirrorLocalUri = useMarkdownMirrorStore((s) => s.localFolderUri);
+  const mdDriveMirrorEnabled = useMarkdownMirrorStore((s) => s.driveMirrorEnabled);
+
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>(null);
   const [reembedTrigger, setReembedTrigger] = useState<{
     modelId: string;
     nonce: number;
@@ -99,6 +138,16 @@ export function SettingsScreen(): ReactNode {
     }
   }, [loaded, load]);
 
+  // Android hardware back button returns from a category sub-page to the Settings hub.
+  useEffect(() => {
+    if (!activeCategory) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setActiveCategory(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [activeCategory]);
+
   if (!loaded) {
     return (
       <View style={[styles.container, styles.center]}>
@@ -106,6 +155,81 @@ export function SettingsScreen(): ReactNode {
       </View>
     );
   }
+
+  if (activeCategory !== null) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.subPageHeader}>
+          <Pressable
+            onPress={() => setActiveCategory(null)}
+            hitSlop={10}
+            style={({ pressed }) => [
+              styles.subPageBackBtn,
+              pressed && styles.subPageBackBtnPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Settings"
+          >
+            <Feather name="chevron-left" size={20} color={colors.accent} />
+            <Text style={styles.subPageBackText}>Settings</Text>
+          </Pressable>
+          <Text style={styles.subPageTitle} numberOfLines={1}>
+            {CATEGORY_TITLES[activeCategory]}
+          </Text>
+          <View style={styles.subPageSpacer} />
+        </View>
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={[
+            styles.content,
+            { paddingTop: spacing.md, paddingBottom: spacing.xxl + insets.bottom },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          {activeCategory === 'library' ? (
+            <>
+              <OfflineEngineSection />
+              <PersonalLibrarySection />
+            </>
+          ) : activeCategory === 'reading' ? (
+            <ReadingPreferencesSection />
+          ) : activeCategory === 'backup' ? (
+            <BackupSettingsSection />
+          ) : activeCategory === 'privacy' ? (
+            <PrivacyDataSection />
+          ) : activeCategory === 'storage' ? (
+            <StorageSection />
+          ) : activeCategory === 'acknowledgments' ? (
+            <LicensesSection />
+          ) : activeCategory === 'developer' ? (
+            <DeveloperOptionsSection
+              onOpenReembedSheet={(modelId) => {
+                setActiveCategory(null);
+                setReembedTrigger({ modelId, nonce: Date.now() });
+              }}
+            />
+          ) : null}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  const librarySummary =
+    personalWorks.length > 0
+      ? `${installedWorkIds.length} Church · ${personalWorks.length} personal`
+      : `${installedWorkIds.length} Church books`;
+  const themeLabel = theme === 'auto' ? 'Auto' : theme === 'dark' ? 'Dark' : 'Light';
+  const anyMarkdownMirror = Boolean(mdMirrorLocalUri || mdDriveMirrorEnabled);
+  const backupSummary =
+    backupConnectedEmail && anyMarkdownMirror
+      ? 'Drive & Markdown auto-sync'
+      : backupConnectedEmail && backupAutoEnabled
+        ? 'Google Drive · Auto'
+        : backupConnectedEmail
+          ? 'Google Drive connected'
+          : anyMarkdownMirror
+            ? 'Markdown auto-sync On'
+            : 'Drive & Markdown export';
 
   return (
     <ScrollView
@@ -117,19 +241,59 @@ export function SettingsScreen(): ReactNode {
       keyboardShouldPersistTaps="handled"
     >
       <OpenRouterSettingsSection reembedTrigger={reembedTrigger} />
-      <OfflineEngineSection />
-      <PersonalLibrarySection />
-      <ReadingPreferencesSection />
-      <BackupSettingsSection />
-      <PrivacyDataSection />
-      <StorageSection />
-      <AccessibilitySection />
-      <DeveloperOptionsSection
-        onOpenReembedSheet={(modelId) =>
-          setReembedTrigger({ modelId, nonce: Date.now() })
-        }
-      />
-      <LicensesSection />
+
+      <Section title="General">
+        <CategoryRow
+          icon="book-open"
+          label="Library & Books"
+          summary={librarySummary}
+          onPress={() => setActiveCategory('library')}
+        />
+        <RowDivider />
+        <CategoryRow
+          icon="type"
+          label="Reading & Display"
+          summary={`${readingTranslation} · ${themeLabel}`}
+          onPress={() => setActiveCategory('reading')}
+        />
+        <RowDivider />
+        <CategoryRow
+          icon="upload-cloud"
+          label="Backup & Export"
+          summary={backupSummary}
+          onPress={() => setActiveCategory('backup')}
+        />
+        <RowDivider />
+        <CategoryRow
+          icon="lock"
+          label="Privacy & Security"
+          summary={appLockEnabled ? 'App Lock On' : 'App Lock & data reset'}
+          onPress={() => setActiveCategory('privacy')}
+        />
+        <RowDivider />
+        <CategoryRow
+          icon="hard-drive"
+          label="Storage"
+          summary="On-device footprint"
+          onPress={() => setActiveCategory('storage')}
+        />
+      </Section>
+
+      <Section title="About & Advanced">
+        <CategoryRow
+          icon="file-text"
+          label="Acknowledgments & Licenses"
+          summary="Scripture, works & software"
+          onPress={() => setActiveCategory('acknowledgments')}
+        />
+        <RowDivider />
+        <CategoryRow
+          icon="sliders"
+          label="Developer Options"
+          summary={developerOptionsEnabled ? 'On' : 'Off'}
+          onPress={() => setActiveCategory('developer')}
+        />
+      </Section>
 
       <Text style={styles.footer}>
         Resonance — local-first, zero data stored, ad-free.{'\n'}
@@ -137,6 +301,45 @@ export function SettingsScreen(): ReactNode {
         directly to zero-data-retention providers.
       </Text>
     </ScrollView>
+  );
+}
+
+function CategoryRow({
+  icon,
+  label,
+  summary,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Feather>['name'];
+  label: string;
+  summary?: string;
+  onPress: () => void;
+}): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.categoryRow, pressed && styles.categoryRowPressed]}
+      accessibilityRole="button"
+      accessibilityLabel={summary ? `${label}, ${summary}` : label}
+    >
+      <View style={styles.categoryIconWrap}>
+        <Feather name={icon} size={16} color={colors.accent} />
+      </View>
+      <View style={styles.categoryTextWrap}>
+        <Text style={styles.categoryLabel} numberOfLines={1}>
+          {label}
+        </Text>
+        {summary ? (
+          <Text style={styles.categorySummary} numberOfLines={1}>
+            {summary}
+          </Text>
+        ) : null}
+      </View>
+      <Feather name="chevron-right" size={16} color={colors.textTertiary} />
+    </Pressable>
   );
 }
 
@@ -475,18 +678,47 @@ function OfflineEngineSection(): ReactNode {
 
 // ── 2. Personal Library Folder (EPUB, PDF, DOCX, HTML, MD, TXT) ────────────
 
+const AUTO_SCAN_OPTIONS: { value: FolderAutoScanFrequency; label: string }[] = [
+  { value: 'on_open', label: 'On open' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'manual', label: 'Manual' },
+];
+
+function formatFolderRelativeTime(ts: number | null): string {
+  if (!ts) return 'Not yet';
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.round(diffHr / 24);
+  return `${diffDays}d ago`;
+}
+
 function PersonalLibrarySection(): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const {
+    connectedFolderUri,
     connectedFolderLabel,
+    folderPermissionLost,
+    autoScanFrequency,
+    autoImportEnabled,
+    lastAutoScanAt,
+    lastScannedAt,
+    scanProgress,
+    scanNotice,
+    scanError,
     works,
     scanning,
     batchImporting,
     batchProgress,
     embeddingActiveBookId,
     initialize,
+    setAutoScanFrequency,
+    setAutoImportEnabled,
     scanFolders,
     processEmbeddingQueue,
     pauseEmbeddingQueue,
@@ -510,14 +742,20 @@ function PersonalLibrarySection(): ReactNode {
   }, [initialize]);
 
   const readyCount = works.filter((w) => w.embeddingStatus === 'ready').length;
+  const stubCount = works.filter((w) => w.syncStatus === 'needs_source_file').length;
   const pendingCount = works.filter(
     (w) =>
+      w.syncStatus !== 'needs_source_file' &&
       w.totalChunks > 0 &&
       !w.ocrRequired &&
       (w.embeddingStatus === 'pending' || w.embeddingStatus === 'embedding')
   ).length;
   const errorCount = works.filter(
-    (w) => w.totalChunks > 0 && !w.ocrRequired && w.embeddingStatus === 'error'
+    (w) =>
+      w.syncStatus !== 'needs_source_file' &&
+      w.totalChunks > 0 &&
+      !w.ocrRequired &&
+      w.embeddingStatus === 'error'
   ).length;
 
   // If auto-embed is enabled and the embedder is ready, kick off any queued works automatically.
@@ -548,15 +786,20 @@ function PersonalLibrarySection(): ReactNode {
   const manualEmbedCount = pendingCount + errorCount;
   useOpenRouterStore((s) => s.embeddingModel);
   const activeBookModel = getActiveEmbeddingModelId('books');
+  const lastCheckedAt = Math.max(lastScannedAt ?? 0, lastAutoScanAt ?? 0) || null;
 
   return (
     <Section
       title="Personal Library"
-      description="Import EPUB, PDF, DOCX, Markdown, or TXT files from your device or cloud folder."
+      description="Import EPUB, PDF, DOCX, Markdown, or TXT files from your device or Google Drive folder. Subfolders are scanned automatically."
     >
       <InfoRow
         label="Connected folder"
-        value={connectedFolderLabel ?? 'Not linked'}
+        value={
+          folderPermissionLost
+            ? 'Reconnect required'
+            : connectedFolderLabel ?? 'Not linked'
+        }
       />
       <RowDivider />
       <InfoRow
@@ -564,9 +807,26 @@ function PersonalLibrarySection(): ReactNode {
         value={
           works.length === 0
             ? 'None yet'
-            : `${works.length} (${readyCount} embedded)`
+            : stubCount > 0
+              ? `${works.length} (${stubCount} awaiting folder)`
+              : `${works.length} (${readyCount} embedded)`
         }
       />
+      {connectedFolderUri || lastCheckedAt ? (
+        <>
+          <RowDivider />
+          <InfoRow
+            label="Last checked"
+            value={
+              scanning
+                ? scanProgress
+                  ? `Scanning (${scanProgress.filesFound} found)…`
+                  : 'Scanning…'
+                : formatFolderRelativeTime(lastCheckedAt)
+            }
+          />
+        </>
+      ) : null}
       {batchImporting && batchProgress ? (
         <>
           <RowDivider />
@@ -582,6 +842,20 @@ function PersonalLibrarySection(): ReactNode {
           />
         </>
       ) : null}
+      <RowDivider />
+      <SegmentedRow
+        label="Auto-check folder"
+        options={AUTO_SCAN_OPTIONS}
+        selected={autoScanFrequency}
+        onChoose={setAutoScanFrequency}
+      />
+      <RowDivider />
+      <ToggleRow
+        label="Auto-import new books"
+        hint="Automatically imports newly discovered books and re-attaches highlights if files move or rename."
+        value={autoImportEnabled}
+        onToggle={setAutoImportEnabled}
+      />
       <RowDivider />
       <ToggleRow
         label={developerOptionsEnabled ? 'Auto-embed added files' : 'Auto-index added files'}
@@ -602,8 +876,19 @@ function PersonalLibrarySection(): ReactNode {
       />
       <RowDivider />
       <ActionRow
-        label={scanning ? 'Scanning folder…' : 'Scan folder for new books'}
-        onPress={() => void scanFolders()}
+        label={
+          scanning
+            ? scanProgress
+              ? `Scanning folder… (${scanProgress.filesFound} found)`
+              : 'Scanning folder…'
+            : 'Scan folder for new books'
+        }
+        onPress={() =>
+          void scanFolders({
+            forceRestart: true,
+            autoImport: autoImportEnabled,
+          })
+        }
       />
       {manualEmbedCount > 0 && !autoEmbedPersonalFiles && !embeddingActiveBookId ? (
         <>
@@ -626,6 +911,20 @@ function PersonalLibrarySection(): ReactNode {
           />
         </>
       ) : null}
+      {folderPermissionLost ? (
+        <QuietNote>
+          Folder permission expired (often after an app reinstall). Tap &ldquo;Import files or
+          manage folder&rdquo; to reconnect your folder — all highlights and notes stay linked.
+        </QuietNote>
+      ) : null}
+      {stubCount > 0 ? (
+        <QuietNote>
+          {stubCount} restored book{stubCount === 1 ? ' has' : 's have'} your highlights and notes
+          saved. Connect or scan your folder to re-attach their text automatically.
+        </QuietNote>
+      ) : null}
+      {scanError ? <QuietNote>{scanError}</QuietNote> : null}
+      {!scanError && scanNotice ? <QuietNote>{scanNotice}</QuietNote> : null}
       <EmbeddingProgressCard style={styles.embeddingCard} />
       <QuietNote>
         Edit any book&apos;s title, author, era, shelf, tags, or echo toggle anytime
@@ -659,28 +958,43 @@ const THEME_OPTIONS = [
   { value: 'dark' as const, label: 'Dark' },
 ];
 
+const TEXT_SCALE_OPTIONS = [
+  { value: 'small' as const, label: 'S' },
+  { value: 'medium' as const, label: 'M' },
+  { value: 'large' as const, label: 'L' },
+  { value: 'extra_large' as const, label: 'XL' },
+];
+
 function ReadingPreferencesSection(): ReactNode {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const readingFontSize = useSettingsStore((s) => s.readingFontSize);
   const readingTranslation = useSettingsStore((s) => s.readingTranslation);
   const theme = useSettingsStore((s) => s.theme);
+  const textScale = useSettingsStore((s) => s.textScale);
   const setReadingFontSize = useSettingsStore((s) => s.setReadingFontSize);
   const setReadingTranslation = useSettingsStore((s) => s.setReadingTranslation);
   const setTheme = useSettingsStore((s) => s.setTheme);
+  const setTextScale = useSettingsStore((s) => s.setTextScale);
+
+  const previewSize = (() => {
+    const map: Record<typeof textScale, number> = {
+      small: 13,
+      medium: 15,
+      large: 17,
+      extra_large: 19,
+    };
+    return map[textScale];
+  })();
 
   return (
-    <Section title="Reading Preferences">
+    <Section title="Reading & Display">
       <SegmentedRow
         label="Default translation"
         options={TRANSLATION_OPTIONS}
         selected={readingTranslation}
         onChoose={setReadingTranslation}
-      />
-      <RowDivider />
-      <SegmentedRow
-        label="Reading font size"
-        options={FONT_SIZE_OPTIONS}
-        selected={readingFontSize}
-        onChoose={setReadingFontSize}
       />
       <RowDivider />
       <SegmentedRow
@@ -690,6 +1004,23 @@ function ReadingPreferencesSection(): ReactNode {
         onChoose={setTheme}
       />
       <QuietNote>Auto follows your device appearance.</QuietNote>
+      <RowDivider />
+      <SegmentedRow
+        label="Reading font size"
+        options={FONT_SIZE_OPTIONS}
+        selected={readingFontSize}
+        onChoose={setReadingFontSize}
+      />
+      <RowDivider />
+      <SegmentedRow
+        label="Text scale"
+        options={TEXT_SCALE_OPTIONS}
+        selected={textScale}
+        onChoose={setTextScale}
+      />
+      <Text style={[styles.previewText, { fontSize: previewSize }]}>
+        The Lord is my shepherd; I shall not want.
+      </Text>
     </Section>
   );
 }
@@ -710,7 +1041,7 @@ function PrivacyDataSection(): ReactNode {
   const setAppLockEnabled = useSettingsStore((s) => s.setAppLockEnabled);
 
   const [status, setStatus] = useState<string | null>(null);
-  const [confirmType, setConfirmType] = useState<null | 'journal' | 'vectors'>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [lockCaps, setLockCaps] = useState<AppLockCapabilities | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
   const [passcodeModal, setPasscodeModal] = useState<PasscodeModalState>(null);
@@ -725,25 +1056,10 @@ function PrivacyDataSection(): ReactNode {
     void refreshLockCaps();
   }, [refreshLockCaps]);
 
-  const handleExport = useCallback(async () => {
-    const result = await exportJournalToFile();
-    setStatus(
-      result.path
-        ? `Exported ${result.segmentCount} segment(s) to your device.`
-        : 'Nothing to export yet.'
-    );
-  }, []);
-
   const confirmClearJournal = useCallback(async () => {
     await clearAllJournalData();
-    setConfirmType(null);
+    setConfirmClearOpen(false);
     setStatus('Journal cleared.');
-  }, []);
-
-  const confirmClearVectors = useCallback(async () => {
-    await clearResonanceVectors();
-    setConfirmType(null);
-    setStatus('Resonance vectors cleared.');
   }, []);
 
   const handleToggleAppLock = useCallback(
@@ -870,23 +1186,9 @@ function PrivacyDataSection(): ReactNode {
 
   return (
     <Section
-      title="Privacy & Data"
-      description="What you write never leaves this device. Export, erase, or lock your data."
+      title="Privacy & Security"
+      description="Your journal lives on this device. Lock the app or erase local journal data. For Drive backups and plain-text Markdown exports, open Backup & Export."
     >
-      <ActionRow label="Export readable journal (.txt)" onPress={handleExport} />
-      <RowDivider />
-      <ActionRow
-        label="Clear all journal data"
-        destructive
-        onPress={() => setConfirmType('journal')}
-      />
-      <RowDivider />
-      <ActionRow
-        label="Clear resonance vectors"
-        destructive
-        onPress={() => setConfirmType('vectors')}
-      />
-      <RowDivider />
       <ToggleRow
         label="App lock"
         hint={appLockHint}
@@ -937,20 +1239,22 @@ function PrivacyDataSection(): ReactNode {
           />
         </>
       ) : null}
+      <RowDivider />
+      <ActionRow
+        label="Clear all journal data"
+        destructive
+        onPress={() => setConfirmClearOpen(true)}
+      />
       {status ? <QuietNote>{status}</QuietNote> : null}
 
       <ConfirmModal
-        visible={confirmType !== null}
-        title={confirmType === 'journal' ? 'Clear journal?' : 'Clear resonance vectors?'}
-        body={
-          confirmType === 'journal'
-            ? 'This permanently removes every journal entry on this device. This cannot be undone.'
-            : 'Embeddings of your writing will be deleted and rebuilt on next indexing. Your entries stay.'
-        }
+        visible={confirmClearOpen}
+        title="Clear journal?"
+        body="This permanently removes every journal entry, voice recording, photo, and video on this device. This cannot be undone."
         confirmLabel="Clear"
         destructive
-        onConfirm={confirmType === 'journal' ? confirmClearJournal : confirmClearVectors}
-        onCancel={() => setConfirmType(null)}
+        onConfirm={() => void confirmClearJournal()}
+        onCancel={() => setConfirmClearOpen(false)}
       />
 
       <PasscodeSetupModal
@@ -1024,58 +1328,6 @@ function StorageSection(): ReactNode {
   );
 }
 
-// ── 6. Accessibility ──────────────────────────────────────────────────────
-
-const TEXT_SCALE_OPTIONS = [
-  { value: 'small' as const, label: 'S' },
-  { value: 'medium' as const, label: 'M' },
-  { value: 'large' as const, label: 'L' },
-  { value: 'extra_large' as const, label: 'XL' },
-];
-
-function AccessibilitySection(): ReactNode {
-  const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
-  const textScale = useSettingsStore((s) => s.textScale);
-  const reduceMotion = useSettingsStore((s) => s.reduceMotion);
-  const setTextScale = useSettingsStore((s) => s.setTextScale);
-  const setReduceMotion = useSettingsStore((s) => s.setReduceMotion);
-
-  // A live preview of the accessibility text scale.
-  const previewSize = (() => {
-    const map: Record<typeof textScale, number> = {
-      small: 13,
-      medium: 15,
-      large: 17,
-      extra_large: 19,
-    };
-    return map[textScale];
-  })();
-
-  return (
-    <Section title="Accessibility">
-      <SegmentedRow
-        label="Text scale"
-        options={TEXT_SCALE_OPTIONS}
-        selected={textScale}
-        onChoose={setTextScale}
-      />
-      <Text style={[styles.previewText, { fontSize: previewSize }]}>
-        The Lord is my shepherd; I shall not want.
-      </Text>
-      <RowDivider />
-      <ToggleRow
-        label="Reduce motion"
-        hint="Soften transitions; avoid entrance animations."
-        value={reduceMotion}
-        onToggle={setReduceMotion}
-      />
-      <QuietNote>These apply across the app on your next interaction.</QuietNote>
-    </Section>
-  );
-}
-
 // ── Developer Options (Opt-In, OFF by default) ────────────────────────────
 
 function DeveloperOptionsSection({
@@ -1085,6 +1337,14 @@ function DeveloperOptionsSection({
 }): ReactNode {
   const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
   const setDeveloperOptionsEnabled = useSettingsStore((s) => s.setDeveloperOptionsEnabled);
+  const [confirmClearVectorsOpen, setConfirmClearVectorsOpen] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const handleClearVectors = useCallback(async () => {
+    await clearResonanceVectors();
+    setConfirmClearVectorsOpen(false);
+    setStatus('Resonance vectors cleared.');
+  }, []);
 
   return (
     <>
@@ -1098,10 +1358,32 @@ function DeveloperOptionsSection({
           value={developerOptionsEnabled}
           onToggle={(v) => setDeveloperOptionsEnabled(v)}
         />
+        {developerOptionsEnabled ? (
+          <>
+            <RowDivider />
+            <ActionRow
+              label="Clear resonance vectors"
+              destructive
+              onPress={() => setConfirmClearVectorsOpen(true)}
+            />
+          </>
+        ) : null}
+        {status ? <QuietNote>{status}</QuietNote> : null}
       </Section>
+
       {developerOptionsEnabled ? (
         <ResonanceEngineOverviewCard onOpenReembedSheet={onOpenReembedSheet} />
       ) : null}
+
+      <ConfirmModal
+        visible={confirmClearVectorsOpen}
+        title="Clear resonance vectors?"
+        body="Embeddings of your writing will be deleted and rebuilt on next indexing. Your entries stay."
+        confirmLabel="Clear"
+        destructive
+        onConfirm={() => void handleClearVectors()}
+        onCancel={() => setConfirmClearVectorsOpen(false)}
+      />
     </>
   );
 }
@@ -1216,6 +1498,73 @@ function createStyles(colors: ThemeColors) {
     container: {
       flex: 1,
       backgroundColor: colors.background,
+    },
+    subPageHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: layout.screenPaddingX,
+      paddingVertical: spacing.sm + 2,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    subPageBackBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      minWidth: 76,
+      paddingVertical: 4,
+    },
+    subPageBackBtnPressed: {
+      opacity: 0.55,
+    },
+    subPageBackText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      color: colors.accent,
+    },
+    subPageTitle: {
+      flex: 1,
+      textAlign: 'center',
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 17,
+      color: colors.textPrimary,
+    },
+    subPageSpacer: {
+      minWidth: 76,
+    },
+    categoryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: spacing.sm + 4,
+      gap: spacing.sm + 2,
+      minHeight: 48,
+    },
+    categoryRowPressed: {
+      opacity: 0.6,
+    },
+    categoryIconWrap: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      backgroundColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    categoryTextWrap: {
+      flex: 1,
+    },
+    categoryLabel: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 15,
+      color: colors.textPrimary,
+    },
+    categorySummary: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      color: colors.textTertiary,
+      marginTop: 1,
     },
     content: {
       paddingHorizontal: layout.screenPaddingX,

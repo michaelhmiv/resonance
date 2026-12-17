@@ -44,6 +44,7 @@ export * from './cloud-credits';
 export * from './backup-types';
 export * from './backup-merge';
 export * from './backup-crypto';
+export * from './markdown-export';
 
 // ── Online Echo Architecture v2 (DeepSeek F3 + Gemini Decision 2 Multimodal) ─
 export * from './online-echo-router';

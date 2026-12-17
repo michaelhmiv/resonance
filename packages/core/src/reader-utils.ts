@@ -442,10 +442,7 @@ export function reconstructBookDocument(
 
       const ch = chapters[activeChapterIdx];
       const blockIndex = blocks.length;
-      const anchorRef =
-        rawParas.length === 1
-          ? String(p.id)
-          : `${bookId}#c${stableChunkNum}:p${paraIdx}`;
+      const anchorRef = `${bookId}#c${stableChunkNum}:p${paraIdx}`;
 
       blocks.push({
         id: `p:${p.id}:${paraIdx}`,
@@ -758,12 +755,314 @@ export function resolveHighlightOffsets(
     }
   }
 
-  // 3. Legacy full-block fallback
+  // 3. Whitespace-normalized W3C quote fallback (handles line-wrap / NBSP / smart-space shifts)
+  if (highlight.selected_text && highlight.selected_text.trim().length > 0) {
+    const normalizedMatch = findNormalizedQuoteRange(
+      blockText,
+      highlight.selected_text,
+      highlight.quote_prefix ?? null,
+      highlight.quote_suffix ?? null
+    );
+    if (normalizedMatch) {
+      return normalizedMatch;
+    }
+  }
+
+  // 4. Legacy full-block fallback
   if (highlight.start_offset == null && highlight.end_offset == null) {
     return { start: 0, end: blockText.length };
   }
 
   return null;
+}
+
+/**
+ * Normalize whitespace (collapse runs of whitespace to single ASCII space) while
+ * keeping an index map back to the original string so matched spans map cleanly
+ * to exact character offsets in `text`.
+ */
+function normalizeWithIndexMap(text: string): { norm: string; toOrig: number[] } {
+  const chars: string[] = [];
+  const toOrig: number[] = [];
+  let inSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      if (!inSpace && chars.length > 0) {
+        chars.push(' ');
+        toOrig.push(i);
+        inSpace = true;
+      }
+    } else {
+      chars.push(ch);
+      toOrig.push(i);
+      inSpace = false;
+    }
+  }
+  while (chars.length > 0 && chars[chars.length - 1] === ' ') {
+    chars.pop();
+    toOrig.pop();
+  }
+  return { norm: chars.join(''), toOrig };
+}
+
+function findNormalizedQuoteRange(
+  blockText: string,
+  selectedText: string,
+  quotePrefix: string | null,
+  quoteSuffix: string | null
+): TextRange | null {
+  const target = selectedText.replace(/\s+/g, ' ').trim();
+  if (!target) return null;
+  const { norm, toOrig } = normalizeWithIndexMap(blockText);
+  if (!norm) return null;
+
+  const normPrefix = quotePrefix ? quotePrefix.replace(/\s+/g, ' ').trim() : '';
+  const normSuffix = quoteSuffix ? quoteSuffix.replace(/\s+/g, ' ').trim() : '';
+
+  let idx = norm.indexOf(target);
+  if (idx < 0) return null;
+
+  let bestIdx = idx;
+  let bestScore = -1;
+  let searchFrom = 0;
+  while ((idx = norm.indexOf(target, searchFrom)) >= 0) {
+    let score = 0;
+    if (normPrefix) {
+      const preSlice = norm.slice(Math.max(0, idx - normPrefix.length - 1), idx).trimEnd();
+      if (preSlice.endsWith(normPrefix)) score += 2;
+    }
+    if (normSuffix) {
+      const postSlice = norm
+        .slice(idx + target.length, idx + target.length + normSuffix.length + 1)
+        .trimStart();
+      if (postSlice.startsWith(normSuffix)) score += 2;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = idx;
+    }
+    searchFrom = idx + 1;
+  }
+
+  const origStart = toOrig[bestIdx];
+  const lastNormIdx = bestIdx + target.length - 1;
+  const origEnd = (toOrig[lastNormIdx] ?? origStart) + 1;
+  if (origStart == null || origEnd <= origStart || origEnd > blockText.length) {
+    return null;
+  }
+  return { start: origStart, end: origEnd };
+}
+
+export interface HealedHighlightAnchor {
+  highlightId: string;
+  verseRef: string;
+  chapterId: string | null;
+  startOffset: number;
+  endOffset: number;
+  quotePrefix: string;
+  quoteSuffix: string;
+}
+
+export interface BoundHighlightsResult {
+  /** Map keyed by `block.anchorRef` for O(1) rendering. */
+  byAnchorRef: Map<string, Highlight[]>;
+  /** Highlights whose stored `verse_ref` or offsets were upgraded/rescued and should be silently healed in DB. */
+  healed: HealedHighlightAnchor[];
+}
+
+/**
+ * Bind a book's highlights onto its rendered `ReadingBlock[]`:
+ *  1. Pass 1: Fast match by deterministic `block.anchorRef` or legacy SQLite `block.legacyRef`.
+ *     Highlights matching only via `legacyRef` are queued in `healed` to upgrade cleanly to
+ *     the portable `${bookId}#c<chunk>:p<para>` anchor.
+ *  2. Pass 2 (W3C TextQuoteSelector Rescue): Any highlight for this book whose `verse_ref` no
+ *     longer matches any block (e.g. restored from backup after SQLite reassigned `passages.id`,
+ *     or after a parser/chunking update) is searched across its chapter first and then the whole
+ *     book using `quote_prefix + selected_text + quote_suffix`, bound immediately for rendering,
+ *     and queued in `healed` for silent self-healing in SQLite.
+ */
+export function bindHighlightsToBlocks(
+  blocks: ReadingBlock[],
+  highlights: Highlight[],
+  options?: { bookId?: string | null; isScripture?: boolean }
+): BoundHighlightsResult {
+  const byAnchorRef = new Map<string, Highlight[]>();
+  const healed: HealedHighlightAnchor[] = [];
+  if (blocks.length === 0 || highlights.length === 0) {
+    return { byAnchorRef, healed };
+  }
+
+  const blockByAnchor = new Map<string, ReadingBlock>();
+  const blockByLegacy = new Map<string, ReadingBlock>();
+  for (const blk of blocks) {
+    blockByAnchor.set(blk.anchorRef, blk);
+    if (blk.legacyRef) blockByLegacy.set(blk.legacyRef, blk);
+  }
+
+  const pushBound = (anchorRef: string, hl: Highlight) => {
+    const list = byAnchorRef.get(anchorRef);
+    if (list) {
+      if (!list.some((x) => x.id === hl.id)) list.push(hl);
+    } else {
+      byAnchorRef.set(anchorRef, [hl]);
+    }
+  };
+
+  const unmatched: Highlight[] = [];
+
+  // Pass 1: Direct deterministic or legacy ref match
+  for (const h of highlights) {
+    const direct = blockByAnchor.get(h.verse_ref);
+    if (direct) {
+      pushBound(direct.anchorRef, h);
+      continue;
+    }
+
+    const legacy = blockByLegacy.get(h.verse_ref);
+    if (legacy) {
+      const resolved = resolveHighlightOffsets(legacy.text, h);
+      const start = resolved?.start ?? h.start_offset ?? 0;
+      const end = resolved?.end ?? h.end_offset ?? legacy.text.length;
+      const affixes = extractQuoteAffixes(legacy.text, start, end);
+      const upgraded: Highlight = {
+        ...h,
+        verse_ref: legacy.anchorRef,
+        chapter_id: legacy.chapterId,
+        start_offset: start,
+        end_offset: end,
+        quote_prefix: h.quote_prefix ?? affixes.quotePrefix,
+        quote_suffix: h.quote_suffix ?? affixes.quoteSuffix,
+      };
+      pushBound(legacy.anchorRef, upgraded);
+      if (!options?.isScripture && !h.id.startsWith('opt-')) {
+        healed.push({
+          highlightId: h.id,
+          verseRef: legacy.anchorRef,
+          chapterId: legacy.chapterId,
+          startOffset: start,
+          endOffset: end,
+          quotePrefix: upgraded.quote_prefix ?? '',
+          quoteSuffix: upgraded.quote_suffix ?? '',
+        });
+      }
+      continue;
+    }
+
+    unmatched.push(h);
+  }
+
+  // Pass 2: Book-wide W3C TextQuoteSelector rescue
+  if (unmatched.length > 0 && !options?.isScripture) {
+    const searchableBlocks = blocks.filter((b) => b.kind !== 'divider' && b.text.length > 0);
+    for (const h of unmatched) {
+      if (options?.bookId && h.book_id && h.book_id !== options.bookId) continue;
+      const quote = h.selected_text?.trim();
+      if (!quote || quote.length < 4) continue;
+
+      const normQuote = quote.replace(/\s+/g, ' ');
+      const normPrefix = (h.quote_prefix ?? '').replace(/\s+/g, ' ').trim();
+      const normSuffix = (h.quote_suffix ?? '').replace(/\s+/g, ' ').trim();
+
+      let bestBlock: ReadingBlock | null = null;
+      let bestRange: TextRange | null = null;
+      let bestScore = -1;
+
+      for (const blk of searchableBlocks) {
+        // Quick reject before offset work
+        const hasExact = blk.text.includes(quote);
+        const range = hasExact
+          ? resolveHighlightOffsets(blk.text, { ...h, start_offset: null, end_offset: null })
+          : findNormalizedQuoteRange(blk.text, quote, h.quote_prefix ?? null, h.quote_suffix ?? null);
+        if (!range) continue;
+
+        let score = hasExact ? 10 : 6;
+        if (h.chapter_id && blk.chapterId === h.chapter_id) score += 3;
+
+        if (normPrefix) {
+          const pre = blk.text
+            .slice(Math.max(0, range.start - normPrefix.length - 8), range.start)
+            .replace(/\s+/g, ' ')
+            .trimEnd();
+          if (pre.endsWith(normPrefix)) score += 8;
+        }
+        if (normSuffix) {
+          const post = blk.text
+            .slice(range.end, range.end + normSuffix.length + 8)
+            .replace(/\s+/g, ' ')
+            .trimStart();
+          if (post.startsWith(normSuffix)) score += 8;
+        }
+
+        // Guard against rescuing a very short common phrase (e.g. "the Lord") without prefix/suffix confirmation
+        if (normQuote.length < 12 && score < 18) continue;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestBlock = blk;
+          bestRange = range;
+        }
+      }
+
+      if (bestBlock && bestRange) {
+        const affixes = extractQuoteAffixes(bestBlock.text, bestRange.start, bestRange.end);
+        const rescued: Highlight = {
+          ...h,
+          verse_ref: bestBlock.anchorRef,
+          chapter_id: bestBlock.chapterId,
+          start_offset: bestRange.start,
+          end_offset: bestRange.end,
+          quote_prefix: affixes.quotePrefix,
+          quote_suffix: affixes.quoteSuffix,
+        };
+        pushBound(bestBlock.anchorRef, rescued);
+        if (!h.id.startsWith('opt-')) {
+          healed.push({
+            highlightId: h.id,
+            verseRef: bestBlock.anchorRef,
+            chapterId: bestBlock.chapterId,
+            startOffset: bestRange.start,
+            endOffset: bestRange.end,
+            quotePrefix: affixes.quotePrefix,
+            quoteSuffix: affixes.quoteSuffix,
+          });
+        }
+      }
+    }
+  }
+
+  return { byAnchorRef, healed };
+}
+
+/**
+ * Resolve a bookmark's `verse_ref` to a rendered block index, supporting both
+ * portable deterministic anchors (`${bookId}#c<chunk>:p<para>`) and legacy
+ * passage-ID bookmarks (`${bookId}#p<passageId>`).
+ */
+export function resolveBookmarkBlockIndex(
+  blocks: ReadingBlock[],
+  verseRef: string
+): number {
+  const direct = blocks.findIndex(
+    (b) => b.anchorRef === verseRef || b.legacyRef === verseRef
+  );
+  if (direct >= 0) return direct;
+
+  const chunkMatch = /#c(\d+)(?::p(\d+))?$/.exec(verseRef);
+  if (chunkMatch) {
+    const chunkNum = Number(chunkMatch[1]);
+    const exactChunk = blocks.findIndex((b) => b.chunkIndex === chunkNum);
+    if (exactChunk >= 0) return exactChunk;
+  }
+
+  const passageMatch = /#p(\d+)$/.exec(verseRef);
+  if (passageMatch) {
+    const pid = Number(passageMatch[1]);
+    const byPid = blocks.findIndex((b) => b.passageId === pid);
+    if (byPid >= 0) return byPid;
+  }
+
+  return -1;
 }
 
 // ── In-Book Keyword Search ──────────────────────────────────────────────────

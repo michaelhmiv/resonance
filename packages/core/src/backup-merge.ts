@@ -646,33 +646,53 @@ export function mergePersonalBooks(
 
   const byId = new Map<string, BackupPersonalBook>();
   const byHash = new Map<string, string>();
+  const registerHashes = (b: BackupPersonalBook, id: string) => {
+    if (b.file_hash) byHash.set(`fnv:${b.file_hash}`, id);
+    if (b.content_sha256) byHash.set(`sha:${b.content_sha256}`, id);
+    // Also cross-match older backups where file_hash was overwritten with 64-char sha256
+    if (b.file_hash && /^[0-9a-f]{64}$/i.test(b.file_hash)) {
+      byHash.set(`sha:${b.file_hash.toLowerCase()}`, id);
+    }
+  };
   for (const b of local) {
     byId.set(b.book_id, { ...b });
-    if (b.file_hash) byHash.set(b.file_hash, b.book_id);
+    registerHashes(b, b.book_id);
   }
 
   const addedBookIds: string[] = [];
   for (const rb of remote) {
     const existingId = byId.has(rb.book_id)
       ? rb.book_id
-      : rb.file_hash
-        ? byHash.get(rb.file_hash)
-        : undefined;
+      : (rb.content_sha256 ? byHash.get(`sha:${rb.content_sha256.toLowerCase()}`) : undefined) ??
+        (rb.file_hash ? byHash.get(`fnv:${rb.file_hash}`) : undefined) ??
+        (rb.file_hash && /^[0-9a-f]{64}$/i.test(rb.file_hash)
+          ? byHash.get(`sha:${rb.file_hash.toLowerCase()}`)
+          : undefined);
     if (!existingId) {
       byId.set(rb.book_id, { ...rb });
-      if (rb.file_hash) byHash.set(rb.file_hash, rb.book_id);
+      registerHashes(rb, rb.book_id);
       addedBookIds.push(rb.book_id);
     } else {
       const cur = byId.get(existingId)!;
+      const mergedSha = rb.content_sha256 ?? cur.content_sha256 ?? null;
+      const mergedOrigin = rb.source_origin ?? cur.source_origin ?? null;
       if (rb.updated_at > cur.updated_at) {
-        byId.set(existingId, {
+        const next: BackupPersonalBook = {
           ...rb,
           book_id: existingId,
+          file_hash: cur.file_hash || rb.file_hash,
+          content_sha256: mergedSha,
+          source_origin: mergedOrigin,
           // Preserve OCR passages if either side has them
           ocr_passages: rb.ocr_passages ?? cur.ocr_passages,
-        });
-      } else if (!cur.ocr_passages && rb.ocr_passages) {
-        cur.ocr_passages = rb.ocr_passages;
+        };
+        byId.set(existingId, next);
+        registerHashes(next, existingId);
+      } else {
+        if (!cur.ocr_passages && rb.ocr_passages) cur.ocr_passages = rb.ocr_passages;
+        if (!cur.content_sha256 && mergedSha) cur.content_sha256 = mergedSha;
+        if (!cur.source_origin && mergedOrigin) cur.source_origin = mergedOrigin;
+        registerHashes(cur, existingId);
       }
     }
   }

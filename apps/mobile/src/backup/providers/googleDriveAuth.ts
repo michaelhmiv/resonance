@@ -16,6 +16,13 @@ import type { BackupProviderAccount } from '@resonance/core';
 export const DRIVE_APPDATA_SCOPE =
   'https://www.googleapis.com/auth/drive.appdata';
 
+/**
+ * Non-sensitive per-app file scope: grants access ONLY to the visible `Resonance/`
+ * Markdown folder & files created by Resonance itself (zero access to other Drive files).
+ */
+export const DRIVE_FILE_SCOPE =
+  'https://www.googleapis.com/auth/drive.file';
+
 const KEY_DRIVE_ACCOUNT_EMAIL = 'resonance_drive_account_email_v1';
 
 let configured = false;
@@ -60,6 +67,22 @@ export async function signInToGoogleDrive(): Promise<BackupProviderAccount> {
     await SecureStore.setItemAsync(KEY_DRIVE_ACCOUNT_EMAIL, email).catch(() => {});
   }
   return { email, displayName };
+}
+
+/**
+ * Request the non-sensitive `drive.file` scope so Resonance can maintain a
+ * visible, human-readable `Resonance/` Markdown mirror folder in Google Drive.
+ */
+export async function requestGoogleDriveFileMirrorScope(): Promise<void> {
+  ensureConfigured();
+  await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+  const current = GoogleSignin.getCurrentUser();
+  if (!current) {
+    await signInToGoogleDrive();
+  }
+  await GoogleSignin.addScopes({
+    scopes: [DRIVE_APPDATA_SCOPE, DRIVE_FILE_SCOPE],
+  });
 }
 
 export async function signOutFromGoogleDrive(): Promise<void> {

@@ -91,10 +91,16 @@ export async function saveHighlight(
 export async function removeHighlight(verseRef: string): Promise<void> {
   const db = getDatabase();
   if (!db) return;
+  const existing = await db
+    .getAllAsync<{ id: string }>(`SELECT id FROM highlights WHERE verse_ref = ?;`, [verseRef])
+    .catch(() => []);
   await db.runAsync(
     `DELETE FROM highlights WHERE verse_ref = ?;`,
     [verseRef]
   );
+  for (const row of existing) {
+    await recordTombstone('highlight', row.id, db);
+  }
 }
 
 /** All highlights for a single verse reference. */
@@ -222,25 +228,47 @@ export async function getAnnotationsForRefs(
 
 // ── Bookmarks ────────────────────────────────────────────────────────────────
 
-/** Create or update a bookmark for a passage/chapter reference. */
+/** Create or replace a bookmark for a passage/chapter reference (deduplicated). */
 export async function saveBookmark(
   verseRef: string,
-  label?: string
+  label?: string,
+  meta?: { bookId?: string | null; chapterId?: string | null; passageId?: number | null }
 ): Promise<void> {
   const db = getDatabase();
   if (!db) return;
-  await db.runAsync(
-    `INSERT INTO bookmarks (id, verse_ref, created_at, label)
-     VALUES (?, ?, ?, ?);`,
-    [makeId(), verseRef, now(), label ?? null]
-  );
+  const bookId = meta?.bookId ?? (verseRef.includes('#') ? verseRef.split('#')[0] : null);
+  const chapterId = meta?.chapterId ?? null;
+  const passageId = meta?.passageId ?? null;
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(`DELETE FROM bookmarks WHERE verse_ref = ?;`, [verseRef]);
+    try {
+      await db.runAsync(
+        `INSERT INTO bookmarks (id, verse_ref, created_at, label, book_id, chapter_id, passage_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [makeId(), verseRef, now(), label ?? null, bookId, chapterId, passageId]
+      );
+    } catch {
+      await db.runAsync(
+        `INSERT INTO bookmarks (id, verse_ref, created_at, label)
+         VALUES (?, ?, ?, ?);`,
+        [makeId(), verseRef, now(), label ?? null]
+      );
+    }
+  });
 }
 
-/** Remove a bookmark by its passage reference (e.g. on toggle off). */
+/** Remove a bookmark by its passage reference and record sync tombstones. */
 export async function removeBookmark(verseRef: string): Promise<void> {
   const db = getDatabase();
   if (!db) return;
+  const existing = await db
+    .getAllAsync<{ id: string }>(`SELECT id FROM bookmarks WHERE verse_ref = ?;`, [verseRef])
+    .catch(() => []);
   await db.runAsync(`DELETE FROM bookmarks WHERE verse_ref = ?;`, [verseRef]);
+  for (const row of existing) {
+    await recordTombstone('bookmark', row.id, db);
+  }
 }
 
 /** All bookmarks, newest first. */
@@ -249,12 +277,20 @@ export async function getBookmarks(): Promise<Bookmark[]> {
   if (!db) return [];
   try {
     return await db.getAllAsync<Bookmark>(
-      `SELECT id, verse_ref, created_at, label
+      `SELECT id, verse_ref, created_at, label, book_id, chapter_id, passage_id
        FROM bookmarks
        ORDER BY created_at DESC;`
     );
   } catch {
-    return [];
+    try {
+      return await db.getAllAsync<Bookmark>(
+        `SELECT id, verse_ref, created_at, label
+         FROM bookmarks
+         ORDER BY created_at DESC;`
+      );
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -600,6 +636,8 @@ export async function updateFullHighlight(
     style?: 'fill' | 'underline';
     quotePrefix?: string | null;
     quoteSuffix?: string | null;
+    verseRef?: string;
+    chapterId?: string | null;
   }
 ): Promise<FullHighlightRecord> {
   const db = getDatabase();
@@ -616,6 +654,9 @@ export async function updateFullHighlight(
         [id]
       );
       if (existing) {
+        const nextVerseRef = patch.verseRef ?? existing.verse_ref;
+        const nextChapterId =
+          patch.chapterId !== undefined ? patch.chapterId : existing.chapter_id ?? null;
         const nextColor = patch.color ?? existing.color;
         const nextStart = patch.startOffset ?? existing.start_offset;
         const nextEnd = patch.endOffset ?? existing.end_offset;
@@ -649,11 +690,13 @@ export async function updateFullHighlight(
 
         await db.runAsync(
           `UPDATE highlights
-           SET color = ?, start_offset = ?, end_offset = ?, selected_text = ?,
+           SET verse_ref = ?, chapter_id = ?, color = ?, start_offset = ?, end_offset = ?, selected_text = ?,
                note_text = ?, note_updated_at = ?, updated_at = ?,
                tags_json = ?, style = ?, quote_prefix = ?, quote_suffix = ?
            WHERE id = ?;`,
           [
+            nextVerseRef,
+            nextChapterId,
             nextColor,
             nextStart,
             nextEnd,
@@ -671,7 +714,7 @@ export async function updateFullHighlight(
 
         return {
           id: existing.id,
-          verse_ref: existing.verse_ref,
+          verse_ref: nextVerseRef,
           color: nextColor,
           start_offset: nextStart,
           end_offset: nextEnd,
@@ -681,7 +724,7 @@ export async function updateFullHighlight(
           created_at: toIso(existing.created_at),
           updated_at: toIso(ts),
           book_id: existing.book_id ?? null,
-          chapter_id: existing.chapter_id ?? null,
+          chapter_id: nextChapterId,
           quote_prefix: nextPrefix,
           quote_suffix: nextSuffix,
           tags: nextTags,
