@@ -66,6 +66,31 @@ MUNDANE_SLOTS = {
 
 MUNDANE_PREFIXES = ["", "Note: ", "Todo: ", "Log: ", "Today: "]
 
+PASSAGE_ID_KEYS = (
+    "id", "passage_id", "pid", "doc_id", "docid", "passageId",
+    "key", "uid", "ref", "chunk_id",
+)
+PASSAGE_TEXT_KEYS = (
+    "text", "passage", "body", "content", "chunk", "excerpt",
+    "verse_text", "passage_text", "doc",
+)
+QUERY_KEYS = (
+    "query", "q", "question", "reflection", "anchor", "prompt",
+    "text", "entry", "input",
+)
+POS_TEXT_KEYS = ("positive", "pos_text", "pos", "positive_text", "target")
+POS_ID_KEYS = (
+    "pos_id", "positive_id", "pid", "doc_id", "passage_id",
+    "pos_pid", "target_id",
+)
+POS_LIST_KEYS = ("positives", "pos_ids", "pos_passages", "relevant", "qrels")
+NEG_LIST_KEYS = (
+    "negatives", "hard_negatives", "neg_ids", "hard_neg_ids",
+    "negs", "neg_passages", "neg_pids",
+)
+NEG_SINGLE_KEYS = ("negative", "neg_text", "neg", "neg_id", "hard_neg")
+SCORE_KEYS = ("grade", "score", "label", "relevance", "rel", "rating")
+
 
 def _check_hygiene(path_str: str) -> None:
     lowered = path_str.lower()
@@ -75,19 +100,85 @@ def _check_hygiene(path_str: str) -> None:
         raise ValueError(f"Refusing MS MARCO lineage input: {path_str}")
 
 
+def _first_nonempty(row: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for k in keys:
+        if k in row and row[k] is not None and row[k] != "":
+            return row[k]
+    return None
+
+
+def _summarize_sample(row: dict[str, Any]) -> str:
+    parts = []
+    for k, v in row.items():
+        if isinstance(v, str):
+            preview = v[:40].replace("\n", " ")
+            parts.append(f"{k}:str(len={len(v)}, {preview!r})")
+        elif isinstance(v, list):
+            parts.append(f"{k}:list(len={len(v)})")
+        else:
+            parts.append(f"{k}:{type(v).__name__}({v!r})")
+    return "{" + ", ".join(parts) + "}"
+
+
 def _load_passages(passages_path: Path) -> dict[str, str]:
     passages: dict[str, str] = {}
+    sample_row: dict[str, Any] | None = None
     with passages_path.open("r", encoding="utf-8") as f:
-        for line in f:
+        for idx, line in enumerate(f):
             line = line.strip()
             if not line:
                 continue
             row = json.loads(line)
-            pid = str(row.get("id") or row.get("passage_id") or "")
-            text = str(row.get("text") or row.get("passage") or "").strip()
+            if sample_row is None and isinstance(row, dict):
+                sample_row = row
+                print(
+                    f"[data] {passages_path.name} sample schema: {_summarize_sample(row)}",
+                    flush=True,
+                )
+            if not isinstance(row, dict):
+                continue
+            pid_val = _first_nonempty(row, PASSAGE_ID_KEYS)
+            text_val = _first_nonempty(row, PASSAGE_TEXT_KEYS)
+            if text_val is None:
+                # Fallback: pick longest string field that looks like prose
+                str_fields = [
+                    (len(v.strip()), v.strip())
+                    for k, v in row.items()
+                    if isinstance(v, str) and len(v.strip()) >= 20
+                ]
+                if str_fields:
+                    str_fields.sort(reverse=True)
+                    text_val = str_fields[0][1]
+            pid = str(pid_val).strip() if pid_val is not None else str(idx)
+            text = str(text_val).strip() if text_val is not None else ""
             if pid and text:
                 passages[pid] = text
+    if not passages:
+        raise SystemExit(
+            f"Loaded 0 passages from {passages_path}. "
+            f"Sample row: {_summarize_sample(sample_row) if sample_row else 'empty'}"
+        )
     return passages
+
+
+def _resolve_passage_ref(val: Any, passages: dict[str, str]) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, dict):
+        t = _first_nonempty(val, PASSAGE_TEXT_KEYS)
+        if t:
+            return str(t).strip()
+        ref = _first_nonempty(val, PASSAGE_ID_KEYS)
+        if ref is not None:
+            return passages.get(str(ref).strip(), "")
+        return ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    if s in passages:
+        return passages[s]
+    # Treat as literal passage text only if it looks like prose rather than an ID
+    return s if (" " in s or len(s) >= 25) else ""
 
 
 def _extract_rows(
@@ -99,34 +190,53 @@ def _extract_rows(
     """Extract (query, passage, label, source, qid) pairs from phase4-iter3 JSONL."""
     out: list[dict[str, Any]] = []
     all_pids = list(passages.keys())
+    sample_row: dict[str, Any] | None = None
     with split_path.open("r", encoding="utf-8") as f:
         for idx, line in enumerate(f):
             line = line.strip()
             if not line:
                 continue
             row = json.loads(line)
-            query = str(row.get("query") or row.get("text") or "").strip()
+            if sample_row is None and isinstance(row, dict):
+                sample_row = row
+                print(
+                    f"[data] {split_path.name} sample schema: {_summarize_sample(row)}",
+                    flush=True,
+                )
+            if not isinstance(row, dict):
+                continue
+
+            query_val = _first_nonempty(row, QUERY_KEYS)
+            query = str(query_val).strip() if query_val is not None else ""
             if not query:
                 continue
-            source = str(row.get("source") or "phase4_iter3")
+            source = str(row.get("source") or row.get("src") or "phase4_iter3")
             qid = str(row.get("qid") or row.get("id") or f"{split_path.stem}_{idx}")
 
             # Resolve positive text(s)
-            pos_text = row.get("positive") or row.get("pos_text") or ""
-            pos_id = row.get("pos_id") or row.get("positive_id")
-            if not pos_text and pos_id is not None:
-                pos_text = passages.get(str(pos_id), "")
-            if not pos_text and isinstance(row.get("positives"), list) and row["positives"]:
-                first = row["positives"][0]
-                if isinstance(first, dict):
-                    pos_text = first.get("text") or passages.get(str(first.get("id", "")), "")
-                else:
-                    pos_text = passages.get(str(first), str(first))
+            pos_text = ""
+            pos_raw = _first_nonempty(row, POS_TEXT_KEYS)
+            if pos_raw is not None:
+                pos_text = _resolve_passage_ref(pos_raw, passages)
+            if not pos_text:
+                pos_id = _first_nonempty(row, POS_ID_KEYS)
+                if pos_id is not None:
+                    pos_text = passages.get(str(pos_id).strip(), "")
+            if not pos_text:
+                for key in POS_LIST_KEYS:
+                    vals = row.get(key)
+                    if isinstance(vals, list) and vals:
+                        pos_text = _resolve_passage_ref(vals[0], passages)
+                        if pos_text:
+                            break
+                    elif isinstance(vals, dict) and vals:
+                        first_k = next(iter(vals.keys()))
+                        pos_text = passages.get(str(first_k).strip(), "")
+                        if pos_text:
+                            break
 
-            if pos_text and str(pos_text).strip():
-                raw_score = row.get("grade")
-                if raw_score is None:
-                    raw_score = row.get("score")
+            if pos_text and pos_text.strip():
+                raw_score = _first_nonempty(row, SCORE_KEYS)
                 if raw_score is not None:
                     try:
                         val = float(raw_score)
@@ -139,7 +249,7 @@ def _extract_rows(
                     {
                         "qid": qid,
                         "query": query,
-                        "passage": str(pos_text).strip()[:1600],
+                        "passage": pos_text.strip()[:1600],
                         "label": round(float(label), 4),
                         "source": source,
                         "is_mundane": False,
@@ -148,23 +258,24 @@ def _extract_rows(
 
             # Resolve hard negatives when present, otherwise sample random passage
             neg_candidates: list[str] = []
-            for key in ("negatives", "hard_negatives", "neg_ids"):
+            for key in NEG_LIST_KEYS:
                 vals = row.get(key)
                 if isinstance(vals, list):
                     for v in vals:
-                        if isinstance(v, dict):
-                            t = v.get("text") or passages.get(str(v.get("id", "")), "")
-                        else:
-                            t = passages.get(str(v), "") if str(v) in passages else str(v)
-                        if t and str(t).strip() and str(t).strip() != str(pos_text).strip():
-                            neg_candidates.append(str(t).strip())
-            if not neg_candidates and row.get("negative"):
-                neg_candidates.append(str(row["negative"]).strip())
+                        t = _resolve_passage_ref(v, passages)
+                        if t and t != pos_text.strip():
+                            neg_candidates.append(t)
+            if not neg_candidates:
+                single_neg = _first_nonempty(row, NEG_SINGLE_KEYS)
+                if single_neg is not None:
+                    t = _resolve_passage_ref(single_neg, passages)
+                    if t and t != pos_text.strip():
+                        neg_candidates.append(t)
 
-            if not neg_candidates and all_pids:
+            if not neg_candidates and all_pids and pos_text:
                 for _ in range(max_neg_per_pos):
                     rp = passages[rng.choice(all_pids)]
-                    if rp != str(pos_text).strip():
+                    if rp != pos_text.strip():
                         neg_candidates.append(rp)
 
             for nt in neg_candidates[:max_neg_per_pos]:
@@ -178,6 +289,12 @@ def _extract_rows(
                         "is_mundane": False,
                     }
                 )
+    if not out:
+        print(
+            f"[data] WARNING: extracted 0 rows from {split_path.name}. "
+            f"Sample row: {_summarize_sample(sample_row) if sample_row else 'empty'}",
+            flush=True,
+        )
     return out
 
 
@@ -311,6 +428,14 @@ def main() -> int:
 
     train_rows = _extract_rows(train_path, passages, rng, args.max_neg_per_pos)
     dev_rows = _extract_rows(dev_path, passages, rng, args.max_neg_per_pos)
+    non_mundane_train = len(train_rows)
+    non_mundane_dev = len(dev_rows)
+    if non_mundane_train == 0 or non_mundane_dev == 0:
+        raise SystemExit(
+            f"Extracted 0 non-mundane rows (train={non_mundane_train}, dev={non_mundane_dev}). "
+            "Check sample schema logged above."
+        )
+
     rng.shuffle(train_rows)
     rng.shuffle(dev_rows)
 
