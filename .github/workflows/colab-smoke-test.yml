@@ -11,6 +11,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write
 
 jobs:
   list-specs:
@@ -170,21 +171,28 @@ jobs:
           done
 
           git -C "$WORKTREE" add "runs/${GITHUB_RUN_ID}"
-          if git -C "$WORKTREE" diff --cached --quiet; then
-            echo "No new result files to commit."
-            exit 0
+          if ! git -C "$WORKTREE" diff --cached --quiet; then
+            git -C "$WORKTREE" commit -m "results(smoke): run ${GITHUB_RUN_ID} (${RUN_STATUS})"
+            for attempt in 1 2 3; do
+              if git -C "$WORKTREE" push origin HEAD:refs/heads/colab-results; then
+                echo "Committed results to colab-results/runs/${GITHUB_RUN_ID}/"
+                break
+              fi
+              echo "Push attempt $attempt failed; rebasing..."
+              git -C "$WORKTREE" fetch origin colab-results
+              git -C "$WORKTREE" rebase origin/colab-results
+            done
           fi
 
-          git -C "$WORKTREE" commit -m "results(smoke): run ${GITHUB_RUN_ID} (${RUN_STATUS})"
-          for attempt in 1 2 3; do
-            if git -C "$WORKTREE" push origin HEAD:refs/heads/colab-results; then
-              echo "Committed results to colab-results/runs/${GITHUB_RUN_ID}/"
-              break
-            fi
-            echo "Push attempt $attempt failed; rebasing..."
-            git -C "$WORKTREE" fetch origin colab-results
-            git -C "$WORKTREE" rebase origin/colab-results
-          done
+      - name: Comment smoke-test summary on PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -f "$OUTPUT_DIR/summary.md" ]; then
+            gh pr comment "$PR_NUMBER" --body-file "$OUTPUT_DIR/summary.md"
+          fi
 
       - name: Upload smoke-test artifact
         if: always()
