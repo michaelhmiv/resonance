@@ -15,6 +15,10 @@ short-lived proxy token returned in `connectionInfo`:
   - HTTP header: X-Colab-Runtime-Proxy-Token: <token>
   - WebSocket query param: ?colab-runtime-proxy-token=<token>
 
+For `.py` scripts, execution runs detached inside the runtime and streams logs
+back via stateless HTTP `/api/contents` polling so transient WebSocket drops
+never kill long-running GPU training jobs.
+
 Supports optional repo-bundle upload and output/artifact pull-back via chunked
 Jupyter Contents API (`/api/contents`) transfers so training scripts can read
 checked-in datasets and publish `metrics.json`, `summary.md`, and model weights.
@@ -44,7 +48,7 @@ import time
 import urllib.parse
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -189,6 +193,7 @@ class ColabClient:
         runtime_id: str | None = None,
         version: str | None = None,
         poll_timeout_seconds: int = 600,
+        log_fn: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         if runtime_id and not RFC1034_RE.match(runtime_id):
             raise ValueError(
@@ -211,14 +216,18 @@ class ColabClient:
             body["version"] = version
 
         op = self._request("POST", "/v1beta/runtimes", params=params, json_body=body)
-        return self.wait_for_operation(op, timeout_seconds=poll_timeout_seconds)
+        return self.wait_for_operation(
+            op, timeout_seconds=poll_timeout_seconds, log_fn=log_fn
+        )
 
     def wait_for_operation(
         self,
         operation: dict[str, Any],
         *,
         timeout_seconds: int = 600,
+        log_fn: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
+        emit = log_fn or (lambda m: print(m, flush=True))
         if operation.get("done"):
             if "error" in operation:
                 raise ColabApiError(
@@ -240,7 +249,7 @@ class ColabClient:
                         f"Operation {op_name} failed: {json.dumps(current['error'])}"
                     )
                 return current.get("response", {})
-            print(f"[colab] Waiting for operation {op_name}...", flush=True)
+            emit(f"[colab] Waiting for operation {op_name}...")
             time.sleep(sleep_s)
             sleep_s = min(sleep_s * 1.5, 15.0)
 
@@ -277,13 +286,36 @@ def _build_jupyter_msg(msg_type: str, content: dict[str, Any], session_id: str) 
     return json.dumps(msg)
 
 
-def _is_token_expiring(connection_info: dict[str, Any], skew_seconds: int = 120) -> bool:
+def _is_token_expiring(connection_info: dict[str, Any], skew_seconds: int = 180) -> bool:
     expire_time = connection_info.get("expireTime")
     if not expire_time:
         return False
     expiry = _parse_rfc3339(expire_time)
     remaining = (expiry - dt.datetime.now(dt.timezone.utc)).total_seconds()
     return remaining <= skew_seconds
+
+
+def _refresh_conn(
+    colab: ColabClient,
+    runtime_name: str,
+    runtime: dict[str, Any],
+    *,
+    force: bool = False,
+    log_fn: Callable[[str], None] | None = None,
+) -> tuple[dict[str, Any], str, str]:
+    conn = runtime.get("connectionInfo") or {}
+    if force or _is_token_expiring(conn) or not conn.get("url") or not conn.get("token"):
+        if log_fn:
+            log_fn("[colab] Refreshing runtime proxy token...")
+        runtime = colab.get_runtime(runtime_name)
+        conn = runtime.get("connectionInfo") or {}
+    base_url = conn.get("url", "").rstrip("/")
+    proxy_token = conn.get("token", "")
+    if not base_url or not proxy_token:
+        raise ColabApiError(
+            f"Runtime {runtime_name} did not return connectionInfo.url and connectionInfo.token."
+        )
+    return runtime, base_url, proxy_token
 
 
 def _build_upload_tarball(paths: list[str]) -> bytes:
@@ -371,34 +403,33 @@ def _upload_bundle_code(
     runtime: dict[str, Any],
     paths: list[str],
     remote_workdir: str,
+    log_fn: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Upload tarball chunks via `/api/contents` and return kernel extraction code."""
-    conn = runtime.get("connectionInfo") or {}
-    if _is_token_expiring(conn):
-        runtime = colab.get_runtime(runtime_name)
-        conn = runtime.get("connectionInfo") or {}
-    base_url = conn["url"].rstrip("/")
-    proxy_token = conn["token"]
+    emit = log_fn or (lambda m: print(m, flush=True))
+    runtime, base_url, proxy_token = _refresh_conn(
+        colab, runtime_name, runtime, log_fn=emit
+    )
 
     data = _build_upload_tarball(paths)
     size_mb = len(data) / (1024 * 1024)
+    total_chunks = max(1, (len(data) + CONTENTS_CHUNK_BYTES - 1) // CONTENTS_CHUNK_BYTES)
     job_tag = f"res_bundle_{uuid.uuid4().hex[:8]}"
     chunk_names: list[str] = []
 
-    print(
-        f"[colab] Uploading bundle ({size_mb:.2f} MiB) from {len(paths)} path(s)...",
-        flush=True,
+    emit(
+        f"[colab] Uploading bundle ({size_mb:.2f} MiB, {total_chunks} chunk(s)) "
+        f"from {len(paths)} path(s)..."
     )
     for idx, offset in enumerate(range(0, len(data), CONTENTS_CHUNK_BYTES)):
-        conn = runtime.get("connectionInfo") or {}
-        if _is_token_expiring(conn):
-            runtime = colab.get_runtime(runtime_name)
-            conn = runtime.get("connectionInfo") or {}
-            proxy_token = conn["token"]
+        runtime, base_url, proxy_token = _refresh_conn(
+            colab, runtime_name, runtime, log_fn=emit
+        )
         chunk = data[offset : offset + CONTENTS_CHUNK_BYTES]
         cname = f"{job_tag}.part{idx:04d}"
         _contents_put_bytes(base_url, proxy_token, cname, chunk)
         chunk_names.append(cname)
+        emit(f"[colab] Uploaded chunk {idx + 1}/{total_chunks} ({cname})")
 
     extract_code = (
         "import os, pathlib, tarfile\n"
@@ -461,14 +492,13 @@ def _pull_packed_dir(
     runtime: dict[str, Any],
     archive_prefix: str,
     local_dest: Path,
+    log_fn: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Download chunked tarball created by `_build_pack_dir_code` and extract locally."""
-    conn = runtime.get("connectionInfo") or {}
-    if _is_token_expiring(conn):
-        runtime = colab.get_runtime(runtime_name)
-        conn = runtime.get("connectionInfo") or {}
-    base_url = conn["url"].rstrip("/")
-    proxy_token = conn["token"]
+    emit = log_fn or (lambda m: print(m, flush=True))
+    runtime, base_url, proxy_token = _refresh_conn(
+        colab, runtime_name, runtime, log_fn=emit
+    )
 
     manifest_rel = f"{archive_prefix}.manifest.json"
     manifest_bytes = _contents_get_bytes(base_url, proxy_token, manifest_rel)
@@ -483,11 +513,9 @@ def _pull_packed_dir(
 
     raw = bytearray()
     for cname in chunks:
-        conn = runtime.get("connectionInfo") or {}
-        if _is_token_expiring(conn):
-            runtime = colab.get_runtime(runtime_name)
-            conn = runtime.get("connectionInfo") or {}
-            proxy_token = conn["token"]
+        runtime, base_url, proxy_token = _refresh_conn(
+            colab, runtime_name, runtime, log_fn=emit
+        )
         part = _contents_get_bytes(base_url, proxy_token, cname)
         if part is None:
             raise ColabApiError(f"Expected remote output chunk missing: {cname}")
@@ -498,8 +526,128 @@ def _pull_packed_dir(
     with tarfile.open(fileobj=io.BytesIO(bytes(raw)), mode="r:gz") as tf:
         tf.extractall(local_dest)
     size_mb = len(raw) / (1024 * 1024)
-    print(f"[colab] Pulled {local_dest} ({size_mb:.2f} MiB)", flush=True)
+    emit(f"[colab] Pulled {local_dest} ({size_mb:.2f} MiB)")
     return runtime, True
+
+
+def _build_detached_launch_code(
+    script_path: Path,
+    script_args: str,
+    remote_workdir: str,
+    job_tag: str,
+) -> tuple[str, str, str]:
+    """Return `(launch_code, status_rel_name, log_rel_name)` for detached execution."""
+    source = script_path.read_text(encoding="utf-8")
+    argv_tail = shlex.split(script_args) if script_args else []
+    status_name = f"{job_tag}.status.json"
+    log_name = f"{job_tag}.log"
+    wrapper_name = f"_{job_tag}_runner.py"
+    wrapper_source = (
+        "import datetime, json, os, pathlib, subprocess, sys\n"
+        f"_workdir = pathlib.Path({remote_workdir!r})\n"
+        f"_script = _workdir / {script_path.name!r}\n"
+        f"_status = pathlib.Path('/content') / {status_name!r}\n"
+        f"_log = pathlib.Path('/content') / {log_name!r}\n"
+        f"_argv_tail = {argv_tail!r}\n"
+        "_env = os.environ.copy()\n"
+        "_env['PYTHONUNBUFFERED'] = '1'\n"
+        "_started = datetime.datetime.now(datetime.timezone.utc).isoformat()\n"
+        "_status.write_text(json.dumps({'state': 'running', 'started_at': _started}), encoding='utf-8')\n"
+        "with _log.open('w', encoding='utf-8', buffering=1) as _lf:\n"
+        "    _rc = subprocess.call([sys.executable, '-u', str(_script), *_argv_tail], cwd=str(_workdir), env=_env, stdout=_lf, stderr=subprocess.STDOUT)\n"
+        "_finished = datetime.datetime.now(datetime.timezone.utc).isoformat()\n"
+        "_status.write_text(json.dumps({'state': 'done', 'returncode': _rc, 'started_at': _started, 'finished_at': _finished}), encoding='utf-8')\n"
+    )
+    launch_code = (
+        "import pathlib, subprocess, sys\n"
+        f"_workdir = pathlib.Path({remote_workdir!r})\n"
+        "_workdir.mkdir(parents=True, exist_ok=True)\n"
+        f"_script_path = _workdir / {script_path.name!r}\n"
+        f"_script_path.write_text({source!r}, encoding='utf-8')\n"
+        f"_wrapper_path = _workdir / {wrapper_name!r}\n"
+        f"_wrapper_path.write_text({wrapper_source!r}, encoding='utf-8')\n"
+        "_proc = subprocess.Popen(\n"
+        "    [sys.executable, '-u', str(_wrapper_path)],\n"
+        "    cwd=str(_workdir),\n"
+        "    start_new_session=True,\n"
+        "    stdin=subprocess.DEVNULL,\n"
+        "    stdout=subprocess.DEVNULL,\n"
+        "    stderr=subprocess.DEVNULL,\n"
+        ")\n"
+        "print(f'[colab] Launched detached job pid={_proc.pid}', flush=True)\n"
+    )
+    return launch_code, status_name, log_name
+
+
+def _poll_detached_job(
+    colab: ColabClient,
+    runtime_name: str,
+    runtime: dict[str, Any],
+    status_name: str,
+    log_name: str,
+    *,
+    timeout_seconds: int,
+    log_fn: Callable[[str], None],
+    log_fp: Any,
+) -> tuple[dict[str, Any], int]:
+    """Poll remote detached job over stateless HTTP `/api/contents` until done."""
+    deadline = time.monotonic() + timeout_seconds
+    printed_len = 0
+    poll_interval = 10.0
+    last_heartbeat = time.monotonic()
+    consecutive_errors = 0
+
+    while time.monotonic() < deadline:
+        try:
+            runtime, base_url, proxy_token = _refresh_conn(
+                colab, runtime_name, runtime, log_fn=log_fn
+            )
+            log_bytes = _contents_get_bytes(base_url, proxy_token, log_name)
+            if log_bytes is not None and len(log_bytes) > printed_len:
+                new_text = log_bytes[printed_len:].decode("utf-8", errors="replace")
+                printed_len = len(log_bytes)
+                print(new_text, end="", flush=True)
+                log_fp.write(new_text)
+                log_fp.flush()
+                last_heartbeat = time.monotonic()
+
+            status_bytes = _contents_get_bytes(base_url, proxy_token, status_name)
+            if status_bytes is not None:
+                status = json.loads(status_bytes.decode("utf-8"))
+                if status.get("state") == "done":
+                    rc = int(status.get("returncode", 1))
+                    log_fn(f"[colab] Detached job finished with returncode={rc}")
+                    try:
+                        _contents_delete(base_url, proxy_token, status_name)
+                        _contents_delete(base_url, proxy_token, log_name)
+                    except Exception:
+                        pass
+                    return runtime, rc
+
+            consecutive_errors = 0
+            if time.monotonic() - last_heartbeat >= 60.0:
+                log_fn(f"[colab] Detached job still running (log bytes: {printed_len})...")
+                last_heartbeat = time.monotonic()
+
+        except Exception as poll_exc:
+            consecutive_errors += 1
+            log_fn(
+                f"[colab] Warning: transient poll error ({consecutive_errors}/10): {poll_exc}"
+            )
+            if consecutive_errors >= 10:
+                raise ColabApiError(
+                    f"Polling detached job failed {consecutive_errors} times consecutively: {poll_exc}"
+                ) from poll_exc
+            try:
+                runtime, _, _ = _refresh_conn(
+                    colab, runtime_name, runtime, force=True, log_fn=log_fn
+                )
+            except Exception:
+                pass
+
+        time.sleep(poll_interval)
+
+    raise TimeoutError(f"Detached job exceeded timeout of {timeout_seconds}s.")
 
 
 def execute_code_blocks(
@@ -510,23 +658,16 @@ def execute_code_blocks(
     *,
     timeout_seconds: int,
     log_fp: Any,
+    log_fn: Callable[[str], None],
     post_pull_targets: list[tuple[str, Path]] | None = None,
+    detached_poll: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Execute one or more code blocks sequentially on a Colab Jupyter kernel."""
+    """Execute one or more code blocks on a Colab Jupyter kernel with WS keepalive."""
     import websocket  # Imported lazily so --list-specs/--cleanup-only do not require it.
 
-    conn = runtime.get("connectionInfo") or {}
-    base_url = conn.get("url", "").rstrip("/")
-    proxy_token = conn.get("token", "")
-    if not base_url or not proxy_token:
-        runtime = colab.get_runtime(runtime_name)
-        conn = runtime.get("connectionInfo") or {}
-        base_url = conn.get("url", "").rstrip("/")
-        proxy_token = conn.get("token", "")
-    if not base_url or not proxy_token:
-        raise ColabApiError(
-            f"Runtime {runtime_name} did not return connectionInfo.url and connectionInfo.token."
-        )
+    runtime, base_url, proxy_token = _refresh_conn(
+        colab, runtime_name, runtime, log_fn=log_fn
+    )
 
     def _jupyter_headers() -> dict[str, str]:
         return {
@@ -545,27 +686,34 @@ def execute_code_blocks(
             f"Failed to start Jupyter kernel (HTTP {start_resp.status_code}): {start_resp.text}"
         )
     kernel_id = start_resp.json()["id"]
-    print(f"[jupyter] Started kernel {kernel_id} on {runtime_name}", flush=True)
+    log_fn(f"[jupyter] Started kernel {kernel_id} on {runtime_name}")
 
     session_id = str(uuid.uuid4())
     results: list[dict[str, Any]] = []
     ws = None
     deadline = time.monotonic() + timeout_seconds
 
+    def _connect_ws(*, force_refresh: bool = False) -> Any:
+        nonlocal runtime, base_url, proxy_token
+        runtime, base_url, proxy_token = _refresh_conn(
+            colab, runtime_name, runtime, force=force_refresh, log_fn=log_fn
+        )
+        ws_url = _jupyter_ws_url(base_url, kernel_id, proxy_token)
+        return websocket.create_connection(
+            ws_url,
+            header=[f"X-Colab-Runtime-Proxy-Token: {proxy_token}"],
+            timeout=20,
+        )
+
     def _run_one(code: str, idx_label: str) -> dict[str, Any]:
-        nonlocal runtime, conn, proxy_token, ws
-        if _is_token_expiring(conn):
-            print("[colab] Refreshing runtime proxy token...", flush=True)
-            runtime = colab.get_runtime(runtime_name)
-            conn = runtime.get("connectionInfo") or {}
-            proxy_token = conn.get("token", proxy_token)
+        nonlocal runtime, ws
+        if _is_token_expiring(runtime.get("connectionInfo") or {}):
             if ws is not None:
-                ws.close()
-            ws = websocket.create_connection(
-                _jupyter_ws_url(base_url, kernel_id, proxy_token),
-                header=[f"X-Colab-Runtime-Proxy-Token: {proxy_token}"],
-                timeout=30,
-            )
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+            ws = _connect_ws(force_refresh=True)
 
         payload_str = _build_jupyter_msg(
             "execute_request",
@@ -586,6 +734,7 @@ def execute_code_blocks(
         had_error = False
         reply_received = False
         idle_received = False
+        reconnects = 0
 
         while not (reply_received and idle_received):
             if time.monotonic() > deadline:
@@ -595,7 +744,31 @@ def execute_code_blocks(
             try:
                 raw = ws.recv()
             except websocket.WebSocketTimeoutException:
+                # Send keepalive ping on quiet periods so the Colab proxy stays open.
+                try:
+                    ws.ping()
+                except Exception:
+                    pass
                 continue
+            except (websocket.WebSocketConnectionClosedException, ConnectionResetError, OSError) as ws_exc:
+                reconnects += 1
+                if reconnects > 5:
+                    raise ColabApiError(
+                        f"WebSocket connection lost {reconnects} times during block {idx_label}: {ws_exc}"
+                    ) from ws_exc
+                log_fn(
+                    f"[jupyter] WebSocket dropped during block {idx_label} ({ws_exc}); "
+                    f"reconnecting ({reconnects}/5)..."
+                )
+                time.sleep(min(2 * reconnects, 10))
+                try:
+                    if ws is not None:
+                        ws.close()
+                except Exception:
+                    pass
+                ws = _connect_ws(force_refresh=True)
+                continue
+
             if not raw:
                 continue
             msg = json.loads(raw)
@@ -655,12 +828,7 @@ def execute_code_blocks(
         return {"index": idx_label, "outputs": outputs, "error": had_error}
 
     try:
-        ws_url = _jupyter_ws_url(base_url, kernel_id, proxy_token)
-        ws = websocket.create_connection(
-            ws_url,
-            header=[f"X-Colab-Runtime-Proxy-Token: {proxy_token}"],
-            timeout=30,
-        )
+        ws = _connect_ws(force_refresh=False)
 
         job_error: RuntimeError | None = None
         for idx, code in enumerate(code_blocks):
@@ -671,6 +839,23 @@ def execute_code_blocks(
                     f"Remote execution failed in block {idx + 1} of {len(code_blocks)}."
                 )
                 break
+
+        # If running a detached .py script, poll via stateless HTTP until completion.
+        if job_error is None and detached_poll is not None:
+            status_name, log_name = detached_poll
+            remaining = max(60, int(deadline - time.monotonic()))
+            runtime, rc = _poll_detached_job(
+                colab,
+                runtime_name,
+                runtime,
+                status_name,
+                log_name,
+                timeout_seconds=remaining,
+                log_fn=log_fn,
+                log_fp=log_fp,
+            )
+            if rc != 0:
+                job_error = RuntimeError(f"Detached script exited with returncode={rc}.")
 
         # Best-effort pull of colab-output/ and colab-artifacts/ even on partial failure.
         if post_pull_targets:
@@ -683,14 +868,10 @@ def execute_code_blocks(
                     )
                     if not pack_res["error"]:
                         runtime, _ = _pull_packed_dir(
-                            colab, runtime_name, runtime, prefix, local_dest
+                            colab, runtime_name, runtime, prefix, local_dest, log_fn=log_fn
                         )
                 except Exception as pull_exc:
-                    print(
-                        f"[colab] Warning: failed to pull {remote_dir}: {pull_exc}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    log_fn(f"[colab] Warning: failed to pull {remote_dir}: {pull_exc}")
 
         if job_error is not None:
             raise job_error
@@ -706,33 +887,11 @@ def execute_code_blocks(
                 headers=_jupyter_headers(),
                 timeout=30,
             )
-            print(f"[jupyter] Shut down kernel {kernel_id}", flush=True)
+            log_fn(f"[jupyter] Shut down kernel {kernel_id}")
         except Exception as exc:
-            print(
-                f"[jupyter] Warning: failed to shut down kernel {kernel_id}: {exc}",
-                file=sys.stderr,
-                flush=True,
-            )
+            log_fn(f"[jupyter] Warning: failed to shut down kernel {kernel_id}: {exc}")
 
     return results
-
-
-def _wrap_python_script(script_path: Path, script_args: str, remote_workdir: str) -> str:
-    """Wrap a local .py script so it runs cleanly inside a remote Colab kernel."""
-    source = script_path.read_text(encoding="utf-8")
-    argv = [script_path.name] + (shlex.split(script_args) if script_args else [])
-    return (
-        "import os, runpy, sys, pathlib\n"
-        f"_workdir = pathlib.Path({remote_workdir!r})\n"
-        "_workdir.mkdir(parents=True, exist_ok=True)\n"
-        "os.chdir(_workdir)\n"
-        f"_script_text = {source!r}\n"
-        f"_argv = {argv!r}\n"
-        f"_tmp_script = _workdir / {script_path.name!r}\n"
-        "_tmp_script.write_text(_script_text, encoding='utf-8')\n"
-        "sys.argv = _argv\n"
-        "runpy.run_path(str(_tmp_script), run_name='__main__')\n"
-    )
 
 
 def _read_env_credentials() -> tuple[str, str, str, str | None]:
@@ -951,6 +1110,7 @@ def main() -> int:
                             shape=cand_shape,
                             runtime_id=runtime_id,
                             version=args.runtime_version or None,
+                            log_fn=_log_line,
                         )
                         runtime_name = runtime.get("name", candidate_name)
                         created_runtime_name = runtime_name
@@ -1007,11 +1167,12 @@ def main() -> int:
         code_blocks: list[str] = []
         if upload_paths:
             runtime, extract_code = _upload_bundle_code(
-                colab, runtime_name, runtime, upload_paths, args.remote_workdir
+                colab, runtime_name, runtime, upload_paths, args.remote_workdir, log_fn=_log_line
             )
             code_blocks.append(extract_code)
 
         notebook_data: dict[str, Any] | None = None
+        detached_poll: tuple[str, str] | None = None
         if script_path.suffix.lower() == ".ipynb":
             notebook_data = json.loads(script_path.read_text(encoding="utf-8"))
             code_cells = [
@@ -1021,9 +1182,12 @@ def main() -> int:
             ]
             code_blocks.extend("".join(cell.get("source", [])) for cell in code_cells)
         else:
-            code_blocks.append(
-                _wrap_python_script(script_path, args.args, args.remote_workdir)
+            job_tag = f"res_job_{uuid.uuid4().hex[:8]}"
+            launch_code, status_name, log_name = _build_detached_launch_code(
+                script_path, args.args, args.remote_workdir, job_tag
             )
+            code_blocks.append(launch_code)
+            detached_poll = (status_name, log_name)
 
         pull_targets = [
             (f"{args.remote_workdir.rstrip('/')}/colab-output", output_dir),
@@ -1038,7 +1202,9 @@ def main() -> int:
                 code_blocks,
                 timeout_seconds=args.timeout_minutes * 60,
                 log_fp=log_fp,
+                log_fn=_log_line,
                 post_pull_targets=pull_targets,
+                detached_poll=detached_poll,
             )
 
         if notebook_data is not None:
