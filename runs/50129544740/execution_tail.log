@@ -1,0 +1,96 @@
+[colab] Creating runtime runtimes/res-6f0d9e603e9e (VARIANT_GPU, A100, SHAPE_STANDARD) [attempt 1/2]...
+[colab] Waiting for operation operations/f00483cc-7dec-46b2-89f6-cd9c896eafb5...
+[colab] Waiting for operation operations/f00483cc-7dec-46b2-89f6-cd9c896eafb5...
+[colab] Runtime ready: runtimes/res-6f0d9e603e9e
+[colab] Uploading bundle (15.92 MiB, 4 chunk(s)) from 2 path(s)...
+[colab] Uploaded chunk 1/4 (res_bundle_331cfa2e.part0000)
+[colab] Uploaded chunk 2/4 (res_bundle_331cfa2e.part0001)
+[colab] Uploaded chunk 3/4 (res_bundle_331cfa2e.part0002)
+[colab] Uploaded chunk 4/4 (res_bundle_331cfa2e.part0003)
+[colab] Uploaded target script (res_job_8c68abd5_target.py)
+[colab] Uploaded bootstrap script (_res_bootstrap_res_job_8c68abd5.py)
+[jupyter] Started kernel f5280482-0ff0-449d-a446-6bc8e5b54506 on runtimes/res-6f0d9e603e9e (launch attempt 1/4)
+[colab] Bootstrap spawned pid=1857 from /_res_bootstrap_res_job_8c68abd5.py
+[jupyter] Launch execute_reply status=ok
+[colab] Confirmed detached bootstrap running (res_job_8c68abd5.status.json).
+[bootstrap] Root dir: / | Workdir: /content/resonance_job
+[bootstrap] Unpacking 4 bundle chunk(s) into /content/resonance_job...
+[bootstrap] Bundle unpacked successfully.
+[bootstrap] Running: ['/usr/bin/python3', '-u', '/content/resonance_job/train_minilm_reranker.py', '--epochs', '3']
+[setup] Installing missing packages: ['onnx', 'onnxruntime']
+[train] Device: cuda | Base model: nreimers/MiniLM-L6-H384-uncased
+[train] Building dataset: /usr/bin/python3 scripts/reranker/build_reranker_data.py --data-dir scripts/phase4-iter3/data --out-dir reranker_data --max-train-rows 20000 --max-dev-rows 2500 --mundane-train 2500 --mundane-dev 300 --seed 42
+[data] Loading passages from scripts/phase4-iter3/data/passages3.jsonl...
+[data] passages3.jsonl sample schema: {ref:str(len=17, '1 Chronicles 10:1'), text:str(len=135, 'Now the Philistines fought against Israe')}
+[data] Loaded 42074 passages.
+[data] train3.jsonl sample schema: {id:str(len=9, 'tsk-01079'), source:str(len=3, 'tsk'), query:str(len=184, 'Therefore thus says the Lord Yahweh, "Be'), positive_refs:list(len=1), negative_refs:list(len=3), teacher:dict({'Ephesians 2:20': 0.7913, 'Jeremiah 51:10': 0.7585, 'Psalms 132:13-16': 0.8025, 'Deuteronomy 27:2': 0.7429})}
+[data] dev3.jsonl sample schema: {id:str(len=17, 'spurgeon-jan04-pm'), source:str(len=8, 'spurgeon'), query:str(len=926, 'This morning our desires went forth for '), positive_refs:list(len=1), negative_refs:list(len=8), teacher:dict({'Genesis 42:8': 0.7721, 'Romans 11:34': 0.704, 'Ephesians 1:15-19': 0.692, '1 Thessalonians 2:8-11': 0.7353, 'Genesis 3:5': 0.6614, '1 Thessalonians 1:2-8': 0.6918, '1 John 3:19': 0.6915, '2 Peter 1:2-8': 0.6893, '1 John 1:1-5': 0.692})}
+[data] Wrote 20000 train + 2500 dev rows to reranker_data
+[train] Loaded 20000 train, 2500 dev rows.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 17227.47it/s]
+[transformers] [1mBertForSequenceClassification LOAD REPORT[0m from: nreimers/MiniLM-L6-H384-uncased
+Key               | Status  | 
+------------------+---------+-
+classifier.weight | MISSING | 
+classifier.bias   | MISSING | 
+
+Notes:
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+[eval] Baseline: {"roc_auc": 0.5075, "spearman": 0.0119, "pos_recall_at_0_5": 0.0, "mundane_fp_rate_at_0_5": 0.0, "mundane_p95_prob": 0.4913, "n_dev": 2500, "n_mundane": 300}
+[train] epoch 1/3 step 50/313 loss=0.6636
+[train] epoch 1/3 step 100/313 loss=0.6341
+[train] epoch 1/3 step 150/313 loss=0.6283
+[train] epoch 1/3 step 200/313 loss=0.6194
+[train] epoch 1/3 step 250/313 loss=0.6122
+[train] epoch 1/3 step 300/313 loss=0.6044
+[train] epoch 1/3 step 313/313 loss=0.6025
+[eval] Epoch 1: {"roc_auc": 0.6682, "spearman": 0.2678, "pos_recall_at_0_5": 0.0079, "mundane_fp_rate_at_0_5": 0.0, "mundane_p95_prob": 0.0777, "n_dev": 2500, "n_mundane": 300, "epoch": 1, "train_loss": 0.6025}
+[train] epoch 2/3 step 50/313 loss=0.5540
+[train] epoch 2/3 step 100/313 loss=0.5453
+[train] epoch 2/3 step 150/313 loss=0.5428
+[train] epoch 2/3 step 200/313 loss=0.5397
+[train] epoch 2/3 step 250/313 loss=0.5371
+[train] epoch 2/3 step 300/313 loss=0.5363
+[train] epoch 2/3 step 313/313 loss=0.5352
+[eval] Epoch 2: {"roc_auc": 0.7482, "spearman": 0.3951, "pos_recall_at_0_5": 0.2599, "mundane_fp_rate_at_0_5": 0.0, "mundane_p95_prob": 0.0274, "n_dev": 2500, "n_mundane": 300, "epoch": 2, "train_loss": 0.5352}
+[train] epoch 3/3 step 50/313 loss=0.5004
+[train] epoch 3/3 step 100/313 loss=0.4945
+[train] epoch 3/3 step 150/313 loss=0.4893
+[train] epoch 3/3 step 200/313 loss=0.4863
+[train] epoch 3/3 step 250/313 loss=0.4833
+[train] epoch 3/3 step 300/313 loss=0.4835
+[train] epoch 3/3 step 313/313 loss=0.4819
+[eval] Epoch 3: {"roc_auc": 0.7723, "spearman": 0.4336, "pos_recall_at_0_5": 0.4789, "mundane_fp_rate_at_0_5": 0.0, "mundane_p95_prob": 0.0208, "n_dev": 2500, "n_mundane": 300, "epoch": 3, "train_loss": 0.4819}
+[onnx] Exporting FP32 ONNX to colab-artifacts/model_fp32.onnx...
+Traceback (most recent call last):
+  File "/content/resonance_job/train_minilm_reranker.py", line 467, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/content/resonance_job/train_minilm_reranker.py", line 415, in main
+    onnx_manifest = _export_and_quantize_onnx(model, tokenizer, artifacts_dir, args.max_length)
+  File "/content/resonance_job/train_minilm_reranker.py", line 178, in _export_and_quantize_onnx
+    torch.onnx.export(
+    ~~~~~~~~~~~~~~~~~^
+        model_cpu,
+        ^^^^^^^^^^
+    ...<6 lines>...
+        do_constant_folding=True,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.13/dist-packages/torch/onnx/__init__.py", line 289, in export
+    from torch.onnx._internal.exporter import _compat
+  File "/usr/local/lib/python3.13/dist-packages/torch/onnx/_internal/exporter/_compat.py", line 16, in <module>
+    from torch.onnx._internal.exporter import (
+    ...<6 lines>...
+    )
+  File "/usr/local/lib/python3.13/dist-packages/torch/onnx/_internal/exporter/_core.py", line 19, in <module>
+    import onnxscript
+ModuleNotFoundError: No module named 'onnxscript'
+[bootstrap] Target script exited with code 1.
+[bootstrap] Packed /content/resonance_job/colab-output -> 0 chunk(s)
+[bootstrap] Packed /content/resonance_job/colab-artifacts -> 0 chunk(s)
+[colab] Detached job finished with returncode=1
+[colab] ERROR: Remote job exited with returncode=1
+[colab] Deleting runtime runtimes/res-6f0d9e603e9e...
