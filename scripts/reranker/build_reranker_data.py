@@ -83,9 +83,9 @@ POS_ID_KEYS = (
     "pos_id", "positive_id", "pid", "doc_id", "passage_id",
     "pos_pid", "target_id",
 )
-POS_LIST_KEYS = ("positives", "pos_ids", "pos_passages", "relevant", "qrels")
+POS_LIST_KEYS = ("positive_refs", "positives", "pos_ids", "pos_passages", "relevant", "qrels")
 NEG_LIST_KEYS = (
-    "negatives", "hard_negatives", "neg_ids", "hard_neg_ids",
+    "negative_refs", "negatives", "hard_negatives", "neg_ids", "hard_neg_ids",
     "negs", "neg_passages", "neg_pids",
 )
 NEG_SINGLE_KEYS = ("negative", "neg_text", "neg", "neg_id", "hard_neg")
