@@ -1,0 +1,58 @@
+[colab] Creating runtime runtimes/res-7d68db1b97b1 (VARIANT_GPU, A100, SHAPE_STANDARD) [attempt 1/2]...
+[colab] Waiting for operation operations/c98cc67d-e8de-48f5-bc41-f393747adec5...
+[colab] Waiting for operation operations/c98cc67d-e8de-48f5-bc41-f393747adec5...
+[colab] Runtime ready: runtimes/res-7d68db1b97b1
+[colab] Uploading bundle (15.92 MiB, 4 chunk(s)) from 2 path(s)...
+[colab] Uploaded chunk 1/4 (res_bundle_8be5b142.part0000)
+[colab] Uploaded chunk 2/4 (res_bundle_8be5b142.part0001)
+[colab] Uploaded chunk 3/4 (res_bundle_8be5b142.part0002)
+[colab] Uploaded chunk 4/4 (res_bundle_8be5b142.part0003)
+[colab] Uploaded target script (res_job_28226377_target.py)
+[colab] Uploaded bootstrap script (_res_bootstrap_res_job_28226377.py)
+[jupyter] Started kernel 4aee1d23-4958-4731-86e5-4ecd080cc04b on runtimes/res-7d68db1b97b1 (launch attempt 1/4)
+[jupyter] Launch execute_reply status=ok
+[colab] Confirmed detached bootstrap running (res_job_28226377.status.json).
+[bootstrap] Root dir: / | Workdir: /content/resonance_job
+[bootstrap] Unpacking 4 bundle chunk(s) into /content/resonance_job...
+[bootstrap] Bundle unpacked successfully.
+[bootstrap] Running: ['/usr/bin/python3', '-u', '/content/resonance_job/train_minilm_reranker.py', '--epochs', '3']
+[setup] Installing missing packages: ['onnx', 'onnxruntime']
+[train] Device: cuda | Base model: nreimers/MiniLM-L6-H384-uncased
+[train] Building dataset: /usr/bin/python3 scripts/reranker/build_reranker_data.py --data-dir scripts/phase4-iter3/data --out-dir reranker_data --max-train-rows 20000 --max-dev-rows 2500 --mundane-train 2500 --mundane-dev 300 --seed 42
+[data] Loading passages from scripts/phase4-iter3/data/passages3.jsonl...
+[data] Loaded 0 passages.
+[data] Wrote 0 train + 0 dev rows to reranker_data
+[train] Loaded 0 train, 0 dev rows.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 14686.34it/s]
+[transformers] [1mBertForSequenceClassification LOAD REPORT[0m from: nreimers/MiniLM-L6-H384-uncased
+Key               | Status  | 
+------------------+---------+-
+classifier.bias   | MISSING | 
+classifier.weight | MISSING | 
+
+Notes:
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+Traceback (most recent call last):
+  File "/content/resonance_job/train_minilm_reranker.py", line 467, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/content/resonance_job/train_minilm_reranker.py", line 348, in main
+    train_loader = DataLoader(
+        PairDataset(train_rows),
+    ...<4 lines>...
+        pin_memory=torch.cuda.is_available(),
+    )
+  File "/usr/local/lib/python3.13/dist-packages/torch/utils/data/dataloader.py", line 401, in __init__
+    sampler = RandomSampler(dataset, generator=generator)  # type: ignore[arg-type]
+  File "/usr/local/lib/python3.13/dist-packages/torch/utils/data/sampler.py", line 149, in __init__
+    raise ValueError(
+        f"num_samples should be a positive integer value, but got num_samples={self.num_samples}"
+    )
+ValueError: num_samples should be a positive integer value, but got num_samples=0
+[bootstrap] Target script exited with code 1.
+[bootstrap] Packed /content/resonance_job/colab-output -> 0 chunk(s)
+[bootstrap] Packed /content/resonance_job/colab-artifacts -> 0 chunk(s)
+[colab] Detached job finished with returncode=1
+[colab] ERROR: Remote job exited with returncode=1
+[colab] Deleting runtime runtimes/res-7d68db1b97b1...
