@@ -67,6 +67,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write
 
 jobs:
   run-colab-gpu:
@@ -79,7 +80,7 @@ jobs:
       COLAB_CLIENT_SECRET: ${{ secrets.COLAB_CLIENT_SECRET }}
       COLAB_REFRESH_TOKEN: ${{ secrets.COLAB_REFRESH_TOKEN }}
       COLAB_QUOTA_PROJECT: ${{ secrets.COLAB_QUOTA_PROJECT }}
-      RUNTIME_STATE_FILE: ${{ runner.temp }}/colab_runtime_name.txt
+      RUNTIME_STATE_FILE: /tmp/colab_runtime_name.txt
       OUTPUT_DIR: colab-output
       ARTIFACTS_DIR: colab-artifacts
 
@@ -257,6 +258,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_STATUS: ${{ job.status }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           SCRIPT_PATH: ${{ steps.cfg.outputs.script_path }}
           VARIANT: ${{ steps.cfg.outputs.variant }}
           ACCELERATOR: ${{ steps.cfg.outputs.accelerator }}
@@ -314,30 +317,41 @@ jobs:
             done
           fi
 
-          if [ -n "$TRACKING_ISSUE" ]; then
-            BODY_FILE="$RUNNER_TEMP/issue_comment.md"
-            {
-              echo "### Colab GPU Job — Run \`${GITHUB_RUN_ID}\` (${RUN_STATUS})"
+          BODY_FILE="$RUNNER_TEMP/job_comment.md"
+          {
+            echo "### Colab GPU Job — Run \`${GITHUB_RUN_ID}\` (${RUN_STATUS})"
+            echo ""
+            echo "- **Script:** \`${SCRIPT_PATH}\`"
+            echo "- **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`"
+            echo "- **Results branch:** \`colab-results/runs/${GITHUB_RUN_ID}/\`"
+            echo "- **Actions run:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            if [ -f "$OUTPUT_DIR/metrics.json" ]; then
               echo ""
-              echo "- **Script:** \`${SCRIPT_PATH}\`"
-              echo "- **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`"
-              echo "- **Results branch:** \`colab-results/runs/${GITHUB_RUN_ID}/\`"
-              echo "- **Actions run:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-              if [ -f "$OUTPUT_DIR/metrics.json" ]; then
-                echo ""
-                echo "#### metrics.json"
-                echo '```json'
-                head -c 4000 "$OUTPUT_DIR/metrics.json"
-                echo ""
-                echo '```'
-              fi
-              if [ -f "$OUTPUT_DIR/summary.md" ]; then
-                echo ""
-                echo "#### summary.md"
-                head -c 4000 "$OUTPUT_DIR/summary.md"
-              fi
-            } > "$BODY_FILE"
-            gh issue comment "$TRACKING_ISSUE" --body-file "$BODY_FILE"
+              echo "#### metrics.json"
+              echo '```json'
+              head -c 4000 "$OUTPUT_DIR/metrics.json"
+              echo ""
+              echo '```'
+            fi
+            if [ -f "$OUTPUT_DIR/summary.md" ]; then
+              echo ""
+              echo "#### summary.md"
+              head -c 4000 "$OUTPUT_DIR/summary.md"
+            fi
+            if [ "$RUN_STATUS" != "success" ] && [ -f "$OUTPUT_DIR/execution_tail.log" ]; then
+              echo ""
+              echo "#### execution_tail.log (last 80 lines)"
+              echo '```text'
+              tail -n 80 "$OUTPUT_DIR/execution_tail.log"
+              echo '```'
+            fi
+          } > "$BODY_FILE"
+
+          if [ -n "$TRACKING_ISSUE" ]; then
+            gh issue comment "$TRACKING_ISSUE" --body-file "$BODY_FILE" || true
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
+            gh pr comment "$PR_NUMBER" --body-file "$BODY_FILE" || true
           fi
 
       - name: Upload job logs and artifacts
