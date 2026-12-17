@@ -1,5 +1,5 @@
 {
-  "run_label": "track1-minilm-v1-baseline",
+  "run_label": "track1-minilm-v1-run2",
   "script_path": "scripts/reranker/train_minilm_reranker.py",
   "variant": "VARIANT_GPU",
   "accelerator": "A100",
