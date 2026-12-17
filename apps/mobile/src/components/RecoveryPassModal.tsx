@@ -267,6 +267,9 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
     },
     title: {
+      flex: 1,
+      minWidth: 0,
+      marginRight: spacing.sm,
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 22,
       color: colors.textPrimary,
@@ -277,6 +280,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     body: {
       padding: spacing.lg,
@@ -297,9 +301,11 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.successSoft,
       borderWidth: 1,
       borderColor: colors.successBorder,
+      overflow: 'hidden',
     },
     successText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       lineHeight: 18,
@@ -312,6 +318,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1.5,
       borderColor: colors.accent,
       alignItems: 'center',
+      overflow: 'hidden',
     },
     passCode: {
       fontFamily: fontFamilies.sansSemibold,
@@ -350,6 +357,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 14,
       color: colors.surface,
+      textAlign: 'center',
     },
     ghostBtn: {
       flexDirection: 'row',
@@ -365,8 +373,11 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.surface,
     },
     ghostBtnText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
+      lineHeight: 18,
       color: colors.textPrimary,
     },
     btnDisabled: {

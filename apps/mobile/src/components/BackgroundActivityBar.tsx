@@ -237,19 +237,24 @@ export function BackgroundActivityBar({
     }
   }, [hasAnyActivity]);
 
-  // Gently auto-minimize long-running embedding / re-embedding into the small corner
-  // progress circle after a brief preview so it never covers parts of the app.
-  const isLongRunningEmbed =
-    !batchImporting && !batchError && !isEmbeddingError && (isEmbeddingActive || reembedRunning);
+  // Gently auto-minimize long-running embedding / re-embedding / multi-book imports
+  // into the compact corner progress ring so it never blocks screens indefinitely.
+  const isLongRunningJob =
+    !batchError &&
+    !isEmbeddingError &&
+    (isEmbeddingActive ||
+      reembedRunning ||
+      Boolean(batchImporting && batchProgress && batchProgress.total > 1));
   useEffect(() => {
-    if (!isLongRunningEmbed || minimized || userToggledRef.current) return;
+    if (!isLongRunningJob || minimized || userToggledRef.current) return;
+    const delayMs = batchImporting ? 8_000 : AUTO_MINIMIZE_DELAY_MS;
     const timer = setTimeout(() => {
       if (!userToggledRef.current) {
         setMinimized(true);
       }
-    }, AUTO_MINIMIZE_DELAY_MS);
+    }, delayMs);
     return () => clearTimeout(timer);
-  }, [isLongRunningEmbed, minimized]);
+  }, [isLongRunningJob, batchImporting, minimized]);
 
   // Auto-dismiss the standalone "Loaded & ready" notice after 12s once Stage 2 isn't running.
   useEffect(() => {
@@ -331,14 +336,16 @@ export function BackgroundActivityBar({
       >
         <View style={styles.card}>
           <View style={styles.row}>
-            <ActivityIndicator size="small" color={colors.accent} />
+            <View style={styles.spinnerSlot}>
+              <ActivityIndicator size="small" color={colors.accent} />
+            </View>
             <View style={styles.flexOne}>
               <Text style={styles.title} numberOfLines={1}>
                 {batchProgress.total === 1
                   ? 'Loading book into Library'
                   : `Loading ${batchProgress.currentIndex} of ${batchProgress.total} books`}
               </Text>
-              <Text style={styles.sub} numberOfLines={1}>
+              <Text style={styles.sub} numberOfLines={1} ellipsizeMode="middle">
                 {stageLabel} · {batchProgress.currentFilename}
               </Text>
             </View>
@@ -356,8 +363,8 @@ export function BackgroundActivityBar({
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${pct}%` }]} />
           </View>
-          <Text style={styles.caption} numberOfLines={1}>
-            Stage 1 of 2 · Keep using Resonance — embedding runs separately afterward
+          <Text style={styles.caption} numberOfLines={2}>
+            Stage 1 of 2 · Readable right away; indexing follows
           </Text>
         </View>
       </View>
@@ -608,7 +615,6 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.openPillText}>Retry</Text>
             </Pressable>
-            {minimizeBtn}
             <Pressable
               onPress={() => clearEmbeddingError()}
               hitSlop={8}
@@ -654,7 +660,9 @@ export function BackgroundActivityBar({
       >
         <View style={styles.card}>
           <View style={styles.row}>
-            <ActivityIndicator size="small" color={colors.accent} />
+            <View style={styles.spinnerSlot}>
+              <ActivityIndicator size="small" color={colors.accent} />
+            </View>
             <View style={styles.flexOne}>
               <Text style={styles.title} numberOfLines={1}>
                 {label}
@@ -727,7 +735,6 @@ export function BackgroundActivityBar({
             >
               <Text style={styles.openPillText}>Open</Text>
             </Pressable>
-            {minimizeBtn}
             <Pressable
               onPress={() => dismissLastImported()}
               hitSlop={8}
@@ -807,6 +814,7 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm + 2,
       gap: 7,
+      overflow: 'hidden',
       shadowColor: '#000000',
       shadowOpacity: 0.14,
       shadowRadius: 10,
@@ -821,6 +829,13 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
+    },
+    spinnerSlot: {
+      width: 22,
+      height: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
     },
     flexOne: {
       flex: 1,

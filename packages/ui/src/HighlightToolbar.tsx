@@ -128,6 +128,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    maxWidth: '100%',
+    overflow: 'hidden',
     paddingRight: spacing.sm,
     paddingLeft: spacing.lg,
     paddingVertical: spacing.sm,
@@ -138,12 +140,14 @@ const styles = StyleSheet.create({
   },
   ref: {
     flexShrink: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.sansMedium,
     fontSize: 12,
     color: colors.textTertiary,
     letterSpacing: 0.2,
   },
   swatches: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
@@ -167,6 +171,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   dismiss: {
+    flexShrink: 0,
     paddingLeft: spacing.xs,
   },
   journalAction: {

@@ -38,17 +38,17 @@ export function HighlightContextMenu({
 }: HighlightContextMenuProps): ReactNode | null {
   if (!highlight || !anchor) return null;
 
-  const W = 240;
   const H = 96;
   const M = 8;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const W = Math.min(256, Math.max(220, vw - M * 2));
   const preferAbove = anchor.top > H + M + 12;
   const top = preferAbove ? anchor.top - H - M : anchor.top + anchor.height + M;
   const centerX = anchor.left + anchor.width / 2;
   const left = Math.max(M, Math.min(centerX - W / 2, vw - W - M));
-  // Clamp to viewport bottom
-  const safeTop = Math.min(top, vh - H - M);
+  // Clamp to viewport top & bottom
+  const safeTop = Math.max(M, Math.min(top, vh - H - M));
 
   const hasNote = !!(highlight.note_text && highlight.note_text.trim().length > 0);
 
@@ -96,7 +96,7 @@ export function HighlightContextMenu({
             style={({ pressed }) => [styles.action, pressed && { opacity: 0.5 }]}
           >
             <NoteIcon size={14} color={colors.textSecondary} />
-            <Text style={styles.actionText}>
+            <Text style={styles.actionText} numberOfLines={1}>
               {hasNote ? 'Edit note' : 'Add note'}
             </Text>
           </Pressable>
@@ -109,7 +109,7 @@ export function HighlightContextMenu({
             style={({ pressed }) => [styles.action, pressed && { opacity: 0.5 }]}
           >
             <TrashIcon size={14} color={colors.textSecondary} />
-            <Text style={styles.actionText}>Delete</Text>
+            <Text style={styles.actionText} numberOfLines={1}>Delete</Text>
           </Pressable>
         </View>
 
@@ -136,6 +136,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.sm,
+    overflow: 'hidden',
   },
   row: {
     flexDirection: 'row',
@@ -164,15 +165,19 @@ const styles = StyleSheet.create({
   },
   action: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
     paddingVertical: 6,
+    paddingHorizontal: 8,
     borderRadius: radii.sm,
     backgroundColor: colors.background,
   },
   actionText: {
+    flexShrink: 1,
     fontFamily: fontFamilies.sans,
     fontSize: 13,
     color: colors.textPrimary,

@@ -104,7 +104,7 @@ export function MoveToJournalSheet({
       maxHeight="72%"
       header={
         <View style={styles.header}>
-          <View>
+          <View style={{ flex: 1, minWidth: 0, marginRight: spacing.sm }}>
             <Text style={styles.headerTitle}>Move to journal…</Text>
             <Text style={styles.headerSubtitle}>{entryLabel}</Text>
           </View>

@@ -119,6 +119,9 @@ export function ChapterPicker({
                       styles.chipText,
                       isCurrent && styles.chipTextActive,
                     ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
                   >
                     {ch}
                   </Text>
@@ -148,6 +151,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     paddingBottom: spacing.lg,
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
@@ -162,6 +166,7 @@ const styles = StyleSheet.create({
   },
   title: {
     flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 15,
     color: colors.textPrimary,
@@ -216,6 +221,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   sectionRowIdx: {
+    flexShrink: 0,
     fontFamily: fontFamilies.sansMedium,
     fontSize: 12,
     color: colors.textTertiary,
@@ -223,6 +229,7 @@ const styles = StyleSheet.create({
   },
   sectionRowTitle: {
     flex: 1,
+    minWidth: 0,
     fontFamily: fontFamilies.serif,
     fontSize: 16,
     color: colors.textPrimary,

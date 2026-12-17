@@ -707,6 +707,7 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
       padding: layout.cardPadding,
       gap: spacing.sm,
+      overflow: 'hidden',
     },
     colHeader: {
       flexDirection: 'row',
@@ -754,6 +755,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
+      maxWidth: '100%',
       minHeight: 36,
       backgroundColor: colors.accent,
       paddingHorizontal: 12,
@@ -761,6 +763,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: radii.sm,
     },
     colPrimaryBtnText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 12.5,
       color: colors.surface,

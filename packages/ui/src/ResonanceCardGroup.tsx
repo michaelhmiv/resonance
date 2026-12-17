@@ -135,7 +135,7 @@ function ResonanceCardItem({
       accessibilityLabel={`Resonance: ${card.source}`}
     >
       {card.provenance ? (
-        <Text style={styles.provenance}>{card.provenance}</Text>
+        <Text style={styles.provenance} numberOfLines={1}>{card.provenance}</Text>
       ) : null}
       <Text style={styles.quote} numberOfLines={3}>
         "{card.text}"
@@ -145,7 +145,7 @@ function ResonanceCardItem({
           Note: {card.noteText}
         </Text>
       ) : null}
-      <Text style={styles.source}>{card.source}</Text>
+      <Text style={styles.source} numberOfLines={1}>{card.source}</Text>
     </Pressable>
   );
 }
@@ -165,6 +165,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingBottom: spacing.xs,
     },
     headerText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       letterSpacing: 0.6,
@@ -187,6 +188,7 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radii.sm,
       padding: spacing.md,
+      overflow: 'hidden',
     },
     cardPressed: {
       backgroundColor: colors.surfaceElevated,

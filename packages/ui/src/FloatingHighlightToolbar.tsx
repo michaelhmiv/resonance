@@ -35,14 +35,19 @@ export function FloatingHighlightToolbar({
   // Position above the selection by default; flip below if too close to top.
   const TOOLBAR_HEIGHT = 48;
   const TOOLBAR_MARGIN = 8;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const preferAbove = selectionRect.top > TOOLBAR_HEIGHT + TOOLBAR_MARGIN + 12;
-  const top = preferAbove
+  const rawTop = preferAbove
     ? selectionRect.top - TOOLBAR_HEIGHT - TOOLBAR_MARGIN
     : selectionRect.top + selectionRect.height + TOOLBAR_MARGIN;
+  const top = Math.max(
+    spacing.sm,
+    Math.min(rawTop, vh - TOOLBAR_HEIGHT - spacing.sm),
+  );
 
   // Center horizontally on the selection, but clamp to viewport.
-  const TOOLBAR_WIDTH = 240;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
+  const TOOLBAR_WIDTH = Math.min(276, Math.max(220, vw - spacing.sm * 2));
   const centerX = selectionRect.left + selectionRect.width / 2;
   const left = Math.max(
     spacing.sm,
@@ -102,7 +107,7 @@ export function FloatingHighlightToolbar({
           accessibilityLabel="Cancel"
           style={({ pressed }) => [styles.cancel, pressed && { opacity: 0.5 }]}
         >
-          <Text style={styles.cancelText}>Cancel</Text>
+          <Text style={styles.cancelText} numberOfLines={1}>Cancel</Text>
         </Pressable>
       </View>
     </View>
@@ -117,6 +122,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: colors.surface,
     borderRadius: radii.md,
     borderWidth: 1,
@@ -124,8 +130,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xs,
     paddingVertical: spacing.xs,
     gap: 2,
+    overflow: 'hidden',
   },
   swatchWrap: {
+    flexShrink: 0,
     width: 32,
     height: 32,
     borderRadius: 16,
@@ -140,12 +148,14 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   divider: {
+    flexShrink: 0,
     width: 1,
     height: 22,
     backgroundColor: colors.border,
     marginHorizontal: spacing.xs,
   },
   iconBtn: {
+    flexShrink: 0,
     width: 32,
     height: 32,
     borderRadius: radii.sm,
@@ -153,6 +163,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancel: {
+    flexShrink: 1,
+    minWidth: 0,
     paddingVertical: 6,
     paddingHorizontal: spacing.sm,
   },

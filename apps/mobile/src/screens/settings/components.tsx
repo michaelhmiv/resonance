@@ -114,6 +114,8 @@ interface SegmentedProps<T extends string> {
   options: readonly { value: T; label: string }[];
   selected: T;
   onChoose: (value: T) => void;
+  /** Force vertical stacking (label above full-width segmented bar). Auto-detected when omitted. */
+  stacked?: boolean;
 }
 
 export function SegmentedRow<T extends string>({
@@ -121,14 +123,25 @@ export function SegmentedRow<T extends string>({
   options,
   selected,
   onChoose,
+  stacked,
 }: SegmentedProps<T>): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
+  const totalOptionChars = options.reduce((sum, opt) => sum + opt.label.length, 0);
+  const shouldStack = stacked ?? totalOptionChars > 14;
+
   return (
-    <View style={styles.row}>
-      <Text style={[styles.rowLabelText, styles.segmentedLabel]}>{label}</Text>
-      <View style={styles.segmented}>
+    <View style={shouldStack ? styles.rowStacked : styles.row}>
+      <Text
+        style={[
+          styles.rowLabelText,
+          !shouldStack && styles.segmentedLabel,
+        ]}
+      >
+        {label}
+      </Text>
+      <View style={[styles.segmented, shouldStack && styles.segmentedFullWidth]}>
         {options.map((opt) => {
           const active = opt.value === selected;
           return (
@@ -138,6 +151,7 @@ export function SegmentedRow<T extends string>({
               hitSlop={4}
               style={({ pressed }) => [
                 styles.segmentPill,
+                shouldStack && styles.segmentPillFlex,
                 active && styles.segmentPillActive,
                 pressed && styles.segmentPillPressed,
               ]}
@@ -145,6 +159,9 @@ export function SegmentedRow<T extends string>({
               accessibilityState={{ selected: active }}
             >
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
                 style={[
                   styles.segmentText,
                   active && styles.segmentTextActive,
@@ -248,16 +265,30 @@ export function ActionRow({
 interface InfoRowProps {
   label: string;
   value: string;
+  /** Max lines for the value text before ellipsizing (default 2). */
+  valueLines?: number;
+  ellipsizeMode?: 'head' | 'middle' | 'tail' | 'clip';
 }
 
-export function InfoRow({ label, value }: InfoRowProps): ReactNode {
+export function InfoRow({
+  label,
+  value,
+  valueLines = 2,
+  ellipsizeMode = 'tail',
+}: InfoRowProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View style={styles.row}>
-      <Text style={styles.rowLabelText}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
+      <Text style={[styles.rowLabelText, styles.infoLabel]}>{label}</Text>
+      <Text
+        style={styles.infoValue}
+        numberOfLines={valueLines}
+        ellipsizeMode={ellipsizeMode}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -306,6 +337,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: radii.md,
       paddingVertical: spacing.xs,
       paddingHorizontal: spacing.lg,
+      overflow: 'hidden',
     },
     row: {
       flexDirection: 'row',
@@ -315,8 +347,13 @@ function createStyles(colors: ThemeColors) {
       minHeight: 46,
       gap: spacing.md,
     },
+    rowStacked: {
+      paddingVertical: spacing.md,
+      gap: spacing.sm,
+    },
     rowLabel: {
       flex: 1,
+      minWidth: 0,
       gap: 2,
     },
     rowLabelText: {
@@ -325,8 +362,13 @@ function createStyles(colors: ThemeColors) {
       lineHeight: 20,
       color: colors.textPrimary,
     },
-    segmentedLabel: {
+    infoLabel: {
       flexShrink: 1,
+      maxWidth: '52%',
+    },
+    segmentedLabel: {
+      flex: 1,
+      minWidth: 0,
     },
     rowTextDestructive: {
       color: colors.danger,
@@ -344,8 +386,12 @@ function createStyles(colors: ThemeColors) {
       opacity: 0.45,
     },
     infoValue: {
+      flex: 1,
+      minWidth: 0,
+      textAlign: 'right',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
+      lineHeight: 19,
       color: colors.textSecondary,
     },
     rowDivider: {
@@ -357,21 +403,30 @@ function createStyles(colors: ThemeColors) {
     // Segmented control
     segmented: {
       flexDirection: 'row',
+      flexShrink: 0,
       backgroundColor: colors.background,
       borderRadius: radii.sm,
       padding: 2,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
     },
+    segmentedFullWidth: {
+      width: '100%',
+    },
     segmentPill: {
       minHeight: 34,
       justifyContent: 'center',
       alignItems: 'center',
       paddingVertical: 6,
-      paddingHorizontal: 11,
+      paddingHorizontal: 10,
       borderRadius: radii.sm - 1,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: 'transparent',
+    },
+    segmentPillFlex: {
+      flex: 1,
+      minWidth: 0,
+      paddingHorizontal: 6,
     },
     segmentPillActive: {
       backgroundColor: colors.accentSoft,
@@ -384,7 +439,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12.5,
       color: colors.textTertiary,
-      letterSpacing: 0.3,
+      letterSpacing: 0.2,
     },
     segmentTextActive: {
       color: colors.accent,

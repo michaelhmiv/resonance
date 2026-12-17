@@ -956,10 +956,10 @@ export function OpenRouterSettingsSection({
                     </View>
 
                     <View style={styles.divider} />
-                    <View style={{ gap: spacing.xs, paddingVertical: spacing.xs }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <View style={styles.block}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs }}>
                         <Text style={styles.label}>Vector space</Text>
-                        <Text style={styles.hint}>Single space · Zero re-embed</Text>
+                        <Text style={[styles.hint, { flexShrink: 1 }]}>Single space · Zero re-embed</Text>
                       </View>
                       <Text style={styles.hint}>
                         Local Voyage-4-Nano 512d for all Scripture, library &amp; diary candidate recall.
@@ -1005,7 +1005,7 @@ export function OpenRouterSettingsSection({
                   onPress={() => setAdvancedOpen((v) => !v)}
                   style={styles.actionRow}
                 >
-                  <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                  <View style={{ flex: 1, minWidth: 0, paddingRight: spacing.sm }}>
                     <Text style={styles.label}>Features, Privacy &amp; Spend</Text>
                     <Text style={[styles.hint, budgetWarn && styles.errorText]}>
                       {enabledFeaturesCount}/{Object.keys(features).length} features · ZDR{' '}
@@ -1128,13 +1128,23 @@ export function OpenRouterSettingsSection({
                         </View>
                       ) : null}
                       <View style={styles.usageRow}>
-                        <Text style={[styles.hint, budgetWarn && styles.errorText]}>
+                        <Text
+                          style={[
+                            styles.hint,
+                            { flex: 1, minWidth: 0 },
+                            budgetWarn && styles.errorText,
+                          ]}
+                        >
                           {isCreditsMode
                             ? `Month: ~${formatCredits(rawUsdToCredits(usage.monthCostUsd), { compact: true })} · Lifetime: ~${formatCredits(rawUsdToCredits(usage.totalCostUsd), { compact: true })} (${usage.requestCount} calls)`
                             : `Month: ${formatUsd(usage.monthCostUsd)} · Lifetime: ${formatUsd(usage.totalCostUsd)} (${usage.requestCount} calls)`}
                         </Text>
                         {usage.requestCount > 0 ? (
-                          <Pressable onPress={() => void resetUsageLog()} hitSlop={8}>
+                          <Pressable
+                            onPress={() => void resetUsageLog()}
+                            hitSlop={8}
+                            style={{ flexShrink: 0 }}
+                          >
                             <Text style={styles.linkText}>Reset</Text>
                           </Pressable>
                         ) : null}
@@ -1170,7 +1180,7 @@ export function OpenRouterSettingsSection({
           ]}
         >
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>
+            <Text style={styles.modalTitle} numberOfLines={2}>
               Choose{' '}
               {pickerSlot === 'embedding'
                 ? 'Embedding'
@@ -1712,6 +1722,7 @@ function createStyles(colors: ThemeColors) {
     },
     btnRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: spacing.sm,
       marginTop: spacing.sm,
@@ -1724,8 +1735,11 @@ function createStyles(colors: ThemeColors) {
       borderRadius: radii.sm,
       alignItems: 'center',
       justifyContent: 'center',
+      maxWidth: '100%',
     },
     primaryBtnText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.surface,
@@ -1773,6 +1787,7 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: 8,
       flex: 1,
+      minWidth: 0,
     },
     statusDot: {
       width: 8,
@@ -1827,6 +1842,7 @@ function createStyles(colors: ThemeColors) {
       paddingVertical: 8,
       borderRadius: radii.sm,
       borderWidth: 1,
+      overflow: 'hidden',
     },
     diaryStatusPillActive: {
       backgroundColor: colors.successSoft,
@@ -1838,6 +1854,7 @@ function createStyles(colors: ThemeColors) {
     },
     diaryStatusText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       lineHeight: 17,
@@ -1854,8 +1871,11 @@ function createStyles(colors: ThemeColors) {
       justifyContent: 'space-between',
       minHeight: 48,
       padding: spacing.md,
+      gap: spacing.sm,
     },
     actionLabel: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
       color: colors.accent,
@@ -1874,9 +1894,11 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accentSoft,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
     },
     reembedCalloutText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.accent,
@@ -1885,6 +1907,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       marginTop: 6,
     },
     linkText: {
@@ -1900,6 +1923,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.md,
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -1911,10 +1935,14 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     modalTitle: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.serifSemibold,
-      fontSize: 22,
+      fontSize: 20,
+      lineHeight: 26,
       color: colors.textPrimary,
     },
     modalSearchWrap: {

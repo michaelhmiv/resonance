@@ -283,6 +283,9 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
     },
     title: {
+      flex: 1,
+      minWidth: 0,
+      marginRight: spacing.sm,
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 22,
       color: colors.textPrimary,
@@ -293,6 +296,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     tabsRow: {
       flexDirection: 'row',
@@ -302,8 +306,10 @@ function createStyles(colors: ThemeColors) {
     },
     tabBtn: {
       flex: 1,
+      minWidth: 0,
       minHeight: 40,
       paddingVertical: 9,
+      paddingHorizontal: 6,
       borderRadius: radii.sm,
       borderWidth: 1,
       borderColor: colors.border,
@@ -325,6 +331,7 @@ function createStyles(colors: ThemeColors) {
     },
     filterRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       paddingHorizontal: spacing.lg,
       paddingTop: spacing.sm,
       gap: 6,

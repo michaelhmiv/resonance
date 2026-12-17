@@ -95,7 +95,7 @@ export function PassageEchoesSheet({
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={styles.titleRow}>
               <SparklesIcon size={17} color={theme.accent} />
-              <Text style={[styles.title, { color: theme.textPrimary }]}>
+              <Text style={[styles.title, { color: theme.textPrimary }]} numberOfLines={1}>
                 Resonant Echoes
               </Text>
             </View>
@@ -123,7 +123,7 @@ export function PassageEchoesSheet({
                 { backgroundColor: theme.background, borderColor: theme.border },
               ]}
             >
-              <Text style={[styles.anchorRef, { color: theme.textTertiary }]}>
+              <Text style={[styles.anchorRef, { color: theme.textTertiary }]} numberOfLines={1}>
                 {sourceLabel}
               </Text>
               <Text
@@ -275,25 +275,31 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     borderTopWidth: StyleSheet.hairlineWidth,
     maxHeight: '82%',
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   titleRow: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   title: {
+    flexShrink: 1,
     fontFamily: fontFamilies.serifSemibold,
     fontSize: 19,
   },
   closeBtn: {
+    flexShrink: 0,
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -310,6 +316,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.md,
     gap: 4,
+    overflow: 'hidden',
   },
   anchorRef: {
     fontFamily: fontFamilies.sansSemibold,
@@ -350,6 +357,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.md,
     gap: 6,
+    overflow: 'hidden',
   },
   echoMetaRow: {
     flexDirection: 'row',
@@ -360,6 +368,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.sansSemibold,
     fontSize: 12.5,
     flex: 1,
+    minWidth: 0,
   },
   provenance: {
     fontFamily: fontFamilies.sans,
@@ -383,8 +392,10 @@ const styles = StyleSheet.create({
   },
   cardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingTop: 2,
   },
   cardActionBtn: {

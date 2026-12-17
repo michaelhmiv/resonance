@@ -412,7 +412,7 @@ export function WordScreen({
           accessibilityLabel={`Continue reading ${lastReadPosition.verseRef}`}
         >
           <View style={styles.continueTextCol}>
-            <Text style={styles.continueLabel}>Continue Reading</Text>
+            <Text style={styles.continueLabel} numberOfLines={1}>Continue Reading</Text>
             <Text style={styles.continueRef} numberOfLines={1}>
               {lastReadPosition.verseRef}
             </Text>
@@ -506,6 +506,7 @@ export function WordScreen({
                     styles.toggleText,
                     active && styles.toggleTextActive,
                   ]}
+                  numberOfLines={1}
                 >
                   {label}
                 </Text>
@@ -587,7 +588,8 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: layout.screenPaddingX,
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
@@ -595,6 +597,8 @@ const createStyles = (colors: ThemeColors) =>
     },
     toggle: {
       flexDirection: 'row',
+      flexShrink: 1,
+      minWidth: 0,
       borderRadius: radii.md,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
@@ -603,9 +607,10 @@ const createStyles = (colors: ThemeColors) =>
     },
     toggleItem: {
       minHeight: 34,
+      minWidth: 0,
       justifyContent: 'center',
       paddingVertical: 6,
-      paddingHorizontal: 14,
+      paddingHorizontal: 11,
       borderRadius: radii.sm,
     },
     toggleItemActive: {
@@ -613,7 +618,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     toggleText: {
       fontFamily: fontFamilies.sansMedium,
-      fontSize: 13.5,
+      fontSize: 13,
       color: colors.textSecondary,
     },
     toggleTextActive: {
@@ -622,11 +627,12 @@ const createStyles = (colors: ThemeColors) =>
     headerRight: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.xs,
+      flexShrink: 0,
+      gap: 2,
     },
     iconBtn: {
-      width: 40,
-      height: 40,
+      width: 36,
+      height: 36,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: radii.sm,
@@ -644,9 +650,11 @@ const createStyles = (colors: ThemeColors) =>
       paddingLeft: spacing.md,
       paddingRight: spacing.xs,
       paddingVertical: spacing.sm,
+      overflow: 'hidden',
     },
     continueCardMain: {
       flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -654,6 +662,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     continueTextCol: {
       flex: 1,
+      minWidth: 0,
       gap: 1,
     },
     continueLabel: {
@@ -669,11 +678,13 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
     },
     continueAction: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.accent,
     },
     continueDismissBtn: {
+      flexShrink: 0,
       width: 36,
       height: 36,
       alignItems: 'center',
@@ -688,6 +699,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       gap: 6,
+      overflow: 'hidden',
     },
     bgStatusRow: {
       flexDirection: 'row',
@@ -706,6 +718,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textSecondary,
     },
     bgStatusPct: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 12.5,
       color: colors.accent,

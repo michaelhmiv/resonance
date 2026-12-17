@@ -23,6 +23,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   fontFamilies,
   radii,
@@ -68,6 +69,7 @@ function formatRelativeTime(ts: number | null): string {
 export function BackupSettingsSection(): ReactNode {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
 
   const {
     loaded,
@@ -743,7 +745,13 @@ export function BackupSettingsSection(): ReactNode {
           style={{ flex: 1 }}
         >
           <Pressable
-            style={styles.backdrop}
+            style={[
+              styles.backdrop,
+              {
+                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
+                paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
+              },
+            ]}
             onPress={() => {
               if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
             }}
@@ -881,7 +889,13 @@ export function BackupSettingsSection(): ReactNode {
           style={{ flex: 1 }}
         >
           <Pressable
-            style={styles.backdrop}
+            style={[
+              styles.backdrop,
+              {
+                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
+                paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
+              },
+            ]}
             onPress={() => setExportModalOpen(false)}
           >
             <Pressable style={styles.card} onPress={() => {}}>
@@ -961,7 +975,13 @@ export function BackupSettingsSection(): ReactNode {
           style={{ flex: 1 }}
         >
           <Pressable
-            style={styles.backdrop}
+            style={[
+              styles.backdrop,
+              {
+                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
+                paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
+              },
+            ]}
             onPress={() => setRestorePreview(null)}
           >
             <Pressable style={styles.card} onPress={() => {}}>
@@ -1074,6 +1094,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.border,
       maxHeight: '85%',
+      overflow: 'hidden',
     },
     modalTitle: {
       fontFamily: fontFamilies.serifSemibold,
@@ -1129,12 +1150,15 @@ function createStyles(colors: ThemeColors) {
       gap: spacing.xs,
       minHeight: 42,
       paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
       borderRadius: radii.sm,
       borderWidth: 1,
       borderColor: colors.accent,
       marginBottom: spacing.md,
     },
     secondaryBtnText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
       color: colors.accent,
@@ -1149,6 +1173,7 @@ function createStyles(colors: ThemeColors) {
     },
     checkLabel: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 13,
       lineHeight: 19,
@@ -1162,6 +1187,7 @@ function createStyles(colors: ThemeColors) {
     },
     modalActions: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'flex-end',
       gap: spacing.sm,
       marginTop: spacing.xs,

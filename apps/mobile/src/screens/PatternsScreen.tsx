@@ -107,7 +107,7 @@ export function PatternsScreen(): ReactNode {
                 accessibilityLabel={`Filter journal by ${p.name}`}
               >
                 <Feather name="user" size={12} color={colors.accent} />
-                <Text style={styles.personChipText}>
+                <Text style={styles.personChipText} numberOfLines={1}>
                   {p.name} ({p.memoryCount ?? 0})
                 </Text>
               </Pressable>
@@ -153,19 +153,23 @@ const createStyles = (colors: ThemeColors) =>
       padding: spacing.md,
       marginBottom: spacing.md,
       gap: spacing.xs,
+      overflow: 'hidden',
     },
     peopleHeader: {
       flexDirection: 'row',
-      alignItems: 'center',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
       justifyContent: 'space-between',
       gap: spacing.xs,
     },
     peopleTitle: {
+      flexShrink: 1,
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 18,
       color: colors.textPrimary,
     },
     peopleStats: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sans,
       fontSize: 12,
       color: colors.textTertiary,
@@ -180,6 +184,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
+      maxWidth: '100%',
       minHeight: 34,
       paddingHorizontal: 11,
       paddingVertical: 6,
@@ -189,6 +194,7 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
     },
     personChipText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.textPrimary,

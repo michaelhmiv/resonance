@@ -48,7 +48,7 @@ export function PassageCard({
 
       <View style={styles.footer}>
         <View style={styles.sourceWrap}>
-          <Text style={styles.source}>{source}</Text>
+          <Text style={styles.source} numberOfLines={2}>{source}</Text>
           {note ? <Text style={styles.note}>{note}</Text> : null}
         </View>
         {onPressRead ? (
@@ -58,7 +58,7 @@ export function PassageCard({
             style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
             accessibilityRole="button"
           >
-            <Text style={styles.action}>Read in Word →</Text>
+            <Text style={styles.action} numberOfLines={1}>Read in Word →</Text>
           </Pressable>
         ) : null}
       </View>
@@ -76,6 +76,7 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
       borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radii.md,
+      overflow: 'hidden',
     },
     quote: {
       ...serifQuote,
@@ -90,7 +91,8 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: spacing.md,
     },
     sourceWrap: {
-      flexShrink: 1,
+      flex: 1,
+      minWidth: 0,
     },
     source: {
       ...metadataText,
@@ -106,6 +108,7 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: spacing.xs,
     },
     actionBtn: {
+      flexShrink: 0,
       minHeight: 32,
       justifyContent: 'center',
       paddingVertical: 4,

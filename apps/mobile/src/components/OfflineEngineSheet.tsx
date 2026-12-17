@@ -352,11 +352,15 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.surface,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
+      flexShrink: 0,
     },
     closeBtnPressed: {
       opacity: 0.65,
     },
     eyebrow: {
+      flex: 1,
+      minWidth: 0,
+      marginRight: spacing.sm,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 11,
       letterSpacing: 0.9,
@@ -390,6 +394,7 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
       padding: layout.cardPadding,
       gap: spacing.sm,
+      overflow: 'hidden',
     },
     divider: {
       height: StyleSheet.hairlineWidth,
@@ -403,6 +408,7 @@ function createStyles(colors: ThemeColors) {
     },
     compLeft: {
       flex: 1,
+      minWidth: 0,
       gap: 2,
     },
     compTitleRow: {
@@ -411,17 +417,22 @@ function createStyles(colors: ThemeColors) {
       gap: spacing.xs,
     },
     compLabel: {
+      flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
+      lineHeight: 19,
       color: colors.textPrimary,
     },
     compDetail: {
       fontFamily: fontFamilies.sans,
       fontSize: 12,
+      lineHeight: 16,
       color: colors.textTertiary,
       marginLeft: 20,
     },
     compSize: {
+      flexShrink: 0,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12.5,
       color: colors.accent,
@@ -430,6 +441,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'baseline',
       justifyContent: 'space-between',
+      gap: spacing.sm,
     },
     progressPct: {
       fontFamily: fontFamilies.serifSemibold,
@@ -437,6 +449,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.textPrimary,
     },
     progressBytes: {
+      flexShrink: 1,
+      textAlign: 'right',
       fontFamily: fontFamilies.sans,
       fontSize: 12.5,
       color: colors.textTertiary,
@@ -463,6 +477,7 @@ function createStyles(colors: ThemeColors) {
       fontSize: 12.5,
       color: colors.textSecondary,
       flex: 1,
+      minWidth: 0,
     },
     wifiRow: {
       flexDirection: 'row',
@@ -475,9 +490,11 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: layout.cardPadding,
       paddingVertical: spacing.md,
       gap: spacing.md,
+      overflow: 'hidden',
     },
     wifiTextWrap: {
       flex: 1,
+      minWidth: 0,
       gap: 2,
     },
     wifiLabel: {
@@ -497,6 +514,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radii.md,
       padding: spacing.md,
+      overflow: 'hidden',
     },
     errorText: {
       fontFamily: fontFamilies.sans,
@@ -512,6 +530,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accent,
       borderRadius: radii.md,
       paddingVertical: 13,
+      paddingHorizontal: spacing.md,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -519,6 +538,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 15,
       color: colors.surface,
+      textAlign: 'center',
     },
     secondaryBtn: {
       minHeight: 44,
@@ -527,6 +547,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       paddingVertical: 12,
+      paddingHorizontal: spacing.md,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -534,6 +555,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
       color: colors.textSecondary,
+      textAlign: 'center',
     },
   });
 }

@@ -879,7 +879,10 @@ function PersonalLibraryImportModalInner({
 
           {/* Pinned Live Embedding Progress Bar (Stage 2: separate background embedding) */}
           {!batchImporting && !inspectingFile ? (
-            <EmbeddingProgressCard compact onOpenEngineSheet={handleClose} />
+            <EmbeddingProgressCard
+              style={{ marginBottom: spacing.sm }}
+              onOpenEngineSheet={handleClose}
+            />
           ) : null}
 
           <ScrollView
@@ -2220,15 +2223,18 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
       padding: layout.cardPadding,
       gap: spacing.sm,
+      overflow: 'hidden',
     },
     cardRowBetween: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: spacing.sm,
     },
     flexOne: {
       flex: 1,
+      minWidth: 0,
     },
     cardTitle: {
       fontFamily: fontFamilies.serifSemibold,
@@ -2255,13 +2261,16 @@ function createStyles(colors: ThemeColors) {
     accentFilledBtn: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
+      maxWidth: '100%',
       paddingHorizontal: 14,
       paddingVertical: 9,
       borderRadius: radii.sm,
       backgroundColor: colors.accent,
     },
     accentFilledText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 13.5,
       color: colors.surface,
@@ -2269,7 +2278,9 @@ function createStyles(colors: ThemeColors) {
     accentOutlineBtn: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
+      maxWidth: '100%',
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: radii.sm,
@@ -2278,6 +2289,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.background,
     },
     accentOutlineText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.accent,
@@ -2285,7 +2297,9 @@ function createStyles(colors: ThemeColors) {
     subtleBtn: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
+      maxWidth: '100%',
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: radii.sm,
@@ -2294,6 +2308,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.surface,
     },
     subtleBtnText: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.textSecondary,
@@ -2322,11 +2337,14 @@ function createStyles(colors: ThemeColors) {
     },
     sectionHeaderRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       marginTop: spacing.xs,
     },
     sectionLabel: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 11.5,
       letterSpacing: 0.6,
@@ -2524,6 +2542,7 @@ function createStyles(colors: ThemeColors) {
     },
     fileRowMain: {
       flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm + 2,
@@ -2566,11 +2585,14 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.background,
     },
     selectionFooterLeft: {
+      flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm + 2,
     },
     selectionFooterCount: {
+      flexShrink: 1,
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 13.5,
       color: colors.textPrimary,
@@ -2584,6 +2606,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
+      flexShrink: 0,
       backgroundColor: colors.accent,
       paddingHorizontal: 16,
       paddingVertical: 10,
@@ -2596,15 +2619,19 @@ function createStyles(colors: ThemeColors) {
     },
     statsGrid: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: spacing.sm,
     },
     statPill: {
-      flex: 1,
+      flexGrow: 1,
+      flexBasis: '44%',
+      minWidth: 0,
       backgroundColor: colors.background,
       borderRadius: radii.sm,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.xs,
       alignItems: 'center',
     },
     statValue: {
@@ -2667,6 +2694,7 @@ function createStyles(colors: ThemeColors) {
     inlineChipRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
+      flexShrink: 1,
       gap: 6,
     },
     chip: {
@@ -2696,6 +2724,7 @@ function createStyles(colors: ThemeColors) {
       paddingVertical: 3,
       borderRadius: 999,
       backgroundColor: colors.accentSoft,
+      maxWidth: '100%',
     },
     tagPillText: {
       fontFamily: fontFamilies.sans,
@@ -2727,6 +2756,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radii.sm,
       padding: spacing.md,
+      overflow: 'hidden',
     },
     warningText: {
       fontFamily: fontFamilies.sans,
@@ -2740,6 +2770,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radii.sm,
       padding: spacing.md,
+      overflow: 'hidden',
     },
     infoText: {
       fontFamily: fontFamilies.sans,
@@ -2756,6 +2787,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accent,
       borderRadius: radii.md,
       paddingVertical: 13,
+      paddingHorizontal: spacing.md,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2766,6 +2798,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 15,
       color: colors.surface,
+      textAlign: 'center',
     },
     secondaryBtn: {
       minHeight: 44,
@@ -2774,6 +2807,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       paddingVertical: 12,
+      paddingHorizontal: spacing.md,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2781,6 +2815,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
       color: colors.textSecondary,
+      textAlign: 'center',
     },
     destructiveBtn: {
       minHeight: 44,
@@ -2789,6 +2824,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.dangerBorder,
       paddingVertical: 12,
+      paddingHorizontal: spacing.md,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2796,6 +2832,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
       color: colors.danger,
+      textAlign: 'center',
     },
   });
 }

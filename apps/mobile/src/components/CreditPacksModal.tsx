@@ -244,6 +244,9 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
     },
     title: {
+      flex: 1,
+      minWidth: 0,
+      marginRight: spacing.sm,
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 22,
       color: colors.textPrimary,
@@ -254,6 +257,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     body: {
       padding: spacing.lg,
@@ -268,9 +272,11 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accentSoft,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
     },
     pledgeText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 13,
       lineHeight: 19,
@@ -285,9 +291,11 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
     },
     noticeText: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 12,
       lineHeight: 17,
@@ -313,6 +321,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.border,
       padding: spacing.md,
+      overflow: 'hidden',
     },
     packTop: {
       flexDirection: 'row',
@@ -357,6 +366,7 @@ function createStyles(colors: ThemeColors) {
     buyBtn: {
       minWidth: 78,
       minHeight: 40,
+      flexShrink: 0,
       backgroundColor: colors.accent,
       paddingHorizontal: spacing.md,
       paddingVertical: 10,
@@ -385,10 +395,14 @@ function createStyles(colors: ThemeColors) {
       gap: 8,
       minHeight: 44,
       paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.xs,
     },
     restoreLinkText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
+      lineHeight: 18,
       color: colors.accent,
     },
   });

@@ -16,7 +16,7 @@
  * (design spec §8.2, implementation plan Task 7.1)
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -28,6 +28,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -110,6 +111,7 @@ export function SettingsScreen(): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
 
   const loaded = useSettingsStore((s) => s.loaded);
   const load = useSettingsStore((s) => s.load);
@@ -138,6 +140,36 @@ export function SettingsScreen(): ReactNode {
     }
   }, [loaded, load]);
 
+  // Keep a single clean native navigation header (never stack two back bars).
+  useLayoutEffect(() => {
+    if (activeCategory !== null) {
+      navigation.setOptions({
+        title: CATEGORY_TITLES[activeCategory],
+        headerBackVisible: false,
+        headerLeft: () => (
+          <Pressable
+            onPress={() => setActiveCategory(null)}
+            hitSlop={10}
+            style={({ pressed }) => [
+              styles.headerBackBtn,
+              pressed && styles.subPageBackBtnPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Settings"
+          >
+            <Feather name="arrow-left" size={22} color={colors.textPrimary} />
+          </Pressable>
+        ),
+      });
+    } else {
+      navigation.setOptions({
+        title: 'Settings',
+        headerBackVisible: true,
+        headerLeft: undefined,
+      });
+    }
+  }, [activeCategory, navigation, colors.textPrimary, styles.headerBackBtn, styles.subPageBackBtnPressed]);
+
   // Android hardware back button returns from a category sub-page to the Settings hub.
   useEffect(() => {
     if (!activeCategory) return;
@@ -156,61 +188,44 @@ export function SettingsScreen(): ReactNode {
     );
   }
 
+  // Leave generous clearance at the bottom so rows can scroll cleanly above
+  // BackgroundActivityBar (when active) and the Android edge-to-edge gesture bar.
+  const scrollBottomPad = insets.bottom + 120;
+
   if (activeCategory !== null) {
     return (
-      <View style={styles.container}>
-        <View style={styles.subPageHeader}>
-          <Pressable
-            onPress={() => setActiveCategory(null)}
-            hitSlop={10}
-            style={({ pressed }) => [
-              styles.subPageBackBtn,
-              pressed && styles.subPageBackBtnPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Back to Settings"
-          >
-            <Feather name="chevron-left" size={20} color={colors.accent} />
-            <Text style={styles.subPageBackText}>Settings</Text>
-          </Pressable>
-          <Text style={styles.subPageTitle} numberOfLines={1}>
-            {CATEGORY_TITLES[activeCategory]}
-          </Text>
-          <View style={styles.subPageSpacer} />
-        </View>
-        <ScrollView
-          style={styles.container}
-          contentContainerStyle={[
-            styles.content,
-            { paddingTop: spacing.md, paddingBottom: spacing.xxl + insets.bottom },
-          ]}
-          keyboardShouldPersistTaps="handled"
-        >
-          {activeCategory === 'library' ? (
-            <>
-              <OfflineEngineSection />
-              <PersonalLibrarySection />
-            </>
-          ) : activeCategory === 'reading' ? (
-            <ReadingPreferencesSection />
-          ) : activeCategory === 'backup' ? (
-            <BackupSettingsSection />
-          ) : activeCategory === 'privacy' ? (
-            <PrivacyDataSection />
-          ) : activeCategory === 'storage' ? (
-            <StorageSection />
-          ) : activeCategory === 'acknowledgments' ? (
-            <LicensesSection />
-          ) : activeCategory === 'developer' ? (
-            <DeveloperOptionsSection
-              onOpenReembedSheet={(modelId) => {
-                setActiveCategory(null);
-                setReembedTrigger({ modelId, nonce: Date.now() });
-              }}
-            />
-          ) : null}
-        </ScrollView>
-      </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: spacing.md, paddingBottom: scrollBottomPad },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {activeCategory === 'library' ? (
+          <>
+            <OfflineEngineSection />
+            <PersonalLibrarySection />
+          </>
+        ) : activeCategory === 'reading' ? (
+          <ReadingPreferencesSection />
+        ) : activeCategory === 'backup' ? (
+          <BackupSettingsSection />
+        ) : activeCategory === 'privacy' ? (
+          <PrivacyDataSection />
+        ) : activeCategory === 'storage' ? (
+          <StorageSection />
+        ) : activeCategory === 'acknowledgments' ? (
+          <LicensesSection />
+        ) : activeCategory === 'developer' ? (
+          <DeveloperOptionsSection
+            onOpenReembedSheet={(modelId) => {
+              setActiveCategory(null);
+              setReembedTrigger({ modelId, nonce: Date.now() });
+            }}
+          />
+        ) : null}
+      </ScrollView>
     );
   }
 
@@ -236,7 +251,7 @@ export function SettingsScreen(): ReactNode {
       style={styles.container}
       contentContainerStyle={[
         styles.content,
-        { paddingBottom: spacing.xxl + insets.bottom },
+        { paddingBottom: scrollBottomPad },
       ]}
       keyboardShouldPersistTaps="handled"
     >
@@ -832,6 +847,8 @@ function PersonalLibrarySection(): ReactNode {
           <RowDivider />
           <InfoRow
             label="Loading book"
+            valueLines={1}
+            ellipsizeMode="middle"
             value={
               batchProgress.stage === 'extracting' &&
               batchProgress.stagePct !== undefined &&
@@ -1499,40 +1516,16 @@ function createStyles(colors: ThemeColors) {
       flex: 1,
       backgroundColor: colors.background,
     },
-    subPageHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: layout.screenPaddingX,
-      paddingVertical: spacing.sm + 2,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
-      backgroundColor: colors.background,
-    },
-    subPageBackBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 2,
-      minWidth: 76,
-      paddingVertical: 4,
+    headerBackBtn: {
+      minWidth: 40,
+      minHeight: 40,
+      marginLeft: -4,
+      paddingRight: spacing.sm,
+      alignItems: 'flex-start',
+      justifyContent: 'center',
     },
     subPageBackBtnPressed: {
       opacity: 0.55,
-    },
-    subPageBackText: {
-      fontFamily: fontFamilies.sansMedium,
-      fontSize: 15,
-      color: colors.accent,
-    },
-    subPageTitle: {
-      flex: 1,
-      textAlign: 'center',
-      fontFamily: fontFamilies.serifSemibold,
-      fontSize: 17,
-      color: colors.textPrimary,
-    },
-    subPageSpacer: {
-      minWidth: 76,
     },
     categoryRow: {
       flexDirection: 'row',

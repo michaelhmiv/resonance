@@ -320,6 +320,8 @@ export function AppLockGate(): ReactNode {
           staticStyles.overlay,
           {
             backgroundColor: colors.background,
+            justifyContent: 'center',
+            gap: spacing.md,
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
           },
