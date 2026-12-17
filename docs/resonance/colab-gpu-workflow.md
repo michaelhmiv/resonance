@@ -4,7 +4,8 @@ This workflow runs Python scripts (`.py`) or Jupyter notebooks (`.ipynb`) headle
 
 ## Files
 
-- `.github/workflows/colab-gpu-job.yml` — Manual `workflow_dispatch` workflow with runtime spec inputs, `if: always()` cleanup safety net, and artifact upload (`colab-output/`).
+- `.github/workflows/colab-gpu-job.yml` — Manual `workflow_dispatch` workflow with runtime spec inputs, `if: always()` cleanup safety net, automatic commit to `colab-results/runs/<run_id>/`, optional `tracking_issue` comment, and artifact upload (`colab-output/`).
+- `.github/workflows/colab-smoke-test.yml` — Zero-GPU smoke test that checks OAuth exchange and `GET /v1beta/runtimespecs`, committing `specs.json` and `summary.md` to `colab-results/runs/<run_id>/`.
 - `scripts/colab/run_colab_job.py` — OAuth token exchange, runtime spec eligibility check, runtime provisioning/polling, Jupyter kernel execution with live log streaming, and guaranteed runtime deletion in `finally`.
 
 ## Verified API Endpoints
@@ -51,8 +52,8 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 
 ### From GitHub Actions
 1. Go to **Actions → Colab GPU Job → Run workflow**.
-2. Set `script_path` (e.g. `scripts/phase4-iter3/dev_eval3.py`), `variant`, `accelerator`, and `shape`.
-3. Download logs (`execution.log`, `run_metadata.json`, and `executed_*.ipynb` when running a notebook) from the workflow run artifacts.
+2. Set `script_path` (e.g. `scripts/phase4-iter3/dev_eval3.py`), `variant`, `accelerator`, `shape`, and optionally `tracking_issue`.
+3. Download full logs/artifacts from the workflow run, or read structured summaries directly from the `colab-results` branch under `runs/<run_id>/`.
 
 ### Local Verification
 ```bash
@@ -64,10 +65,26 @@ export COLAB_QUOTA_PROJECT=... # optional
 python scripts/colab/run_colab_job.py --list-specs
 ```
 
+## Reading Results & Fine-Tuning Output Contract
+
+Both workflows commit structured, secret-free run outputs automatically (`if: always()`) to a dedicated orphan branch **`colab-results`** under `runs/<run_id>/`:
+
+| File | Description |
+| --- | --- |
+| `summary.md` | Human-readable run status, accelerator spec, and key findings |
+| `metrics.json` | Machine-readable evaluation/training metrics (when written by the job script) |
+| `run_metadata.json` | Runner metadata (`status`, timestamps, runtime name, error message if failed) |
+| `execution_tail.log` | Last 300 lines of stdout/stderr for fast diagnosis without downloading artifacts |
+| `specs.json` | Account-eligible runtime specs (smoke test only) |
+
+To make fine-tuning or bakeoff scripts automatically publish structured results, write `metrics.json` and `summary.md` into the output directory (`colab-output/` locally, or pulled back from the remote runtime by future `/api/contents` sync). Never write secrets, tokens, or raw environment dumps into any file under `colab-output/`.
+
+If you pass a GitHub issue number in `tracking_issue`, `colab-gpu-job.yml` also posts a concise summary comment (status, runtime spec, `colab-results` path, and truncated `metrics.json` / `summary.md`) to that issue.
+
 ## Notes & Limitations
 
 - **Eligibility & quotas:** Runtime creation enforces per-project and per-user requests-per-minute limits. Refusals return `FAILED_PRECONDITION` (`code: 9`) with details in `google.rpc.ErrorInfo`. Per-user limits are not reportable or overridable per user.
 - **Proxy token expiry:** `connectionInfo.token` is short-lived (`connectionInfo.expireTime`). The runner proactively calls `runtimes.get` to refresh before expiry when advancing between cells/blocks.
-- **Repo files:** The current runner wraps a single target `.py` script or `.ipynb` notebook and sends it to the remote kernel; it does not yet mirror the full repository or sync binary datasets via Jupyter's Contents API (`/api/contents`).
+- **Repo files:** The current runner wraps a single target `.py` script or `.ipynb` notebook and sends it to the remote kernel; it does not yet mirror the full repository or sync binary datasets/outputs via Jupyter's Contents API (`/api/contents`).
 - **TODO / Colab proxy specifics:** If Google documents additional Colab proxy WebSocket keepalive or reconnect parameters beyond `X-Colab-Runtime-Proxy-Token` / `colab-runtime-proxy-token`, update `execute_code_blocks()` in `scripts/colab/run_colab_job.py`.
 - **Hosted MCP alternative:** Google also provides a hosted MCP endpoint at `https://colaboratory.googleapis.com/mcp` (`execute_code`, `create_session`, etc.), which is useful for agent-driven text execution.

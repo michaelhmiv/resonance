@@ -55,9 +55,15 @@ on:
         required: false
         type: boolean
         default: false
+      tracking_issue:
+        description: "Optional GitHub issue number to comment with run summary and results link"
+        required: false
+        type: string
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
+  issues: write
 
 jobs:
   run-colab-gpu:
@@ -86,6 +92,7 @@ jobs:
 
       - name: Validate required secrets
         run: |
+          mkdir -p "$OUTPUT_DIR"
           missing=0
           for var in COLAB_CLIENT_ID COLAB_CLIENT_SECRET COLAB_REFRESH_TOKEN; do
             if [ -z "${!var:-}" ]; then
@@ -142,6 +149,94 @@ jobs:
             python scripts/colab/run_colab_job.py --cleanup-only --state-file "$RUNTIME_STATE_FILE"
           else
             echo "No created runtime recorded for cleanup."
+          fi
+
+      - name: Commit results to colab-results branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_STATUS: ${{ job.status }}
+          SCRIPT_PATH: ${{ inputs.script_path }}
+          VARIANT: ${{ inputs.variant }}
+          ACCELERATOR: ${{ inputs.accelerator }}
+          SHAPE: ${{ inputs.shape }}
+          TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          if [ -f "$OUTPUT_DIR/execution.log" ]; then
+            tail -n 300 "$OUTPUT_DIR/execution.log" > "$OUTPUT_DIR/execution_tail.log"
+          fi
+          if [ ! -f "$OUTPUT_DIR/summary.md" ]; then
+            cat > "$OUTPUT_DIR/summary.md" <<EOF
+          # Colab GPU Job — Run ${GITHUB_RUN_ID}
+
+          - **Status:** ${RUN_STATUS}
+          - **Script:** \`${SCRIPT_PATH}\`
+          - **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`
+          - **Run URL:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          fi
+
+          WORKTREE="$RUNNER_TEMP/colab-results-wt"
+          rm -rf "$WORKTREE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin colab-results >/dev/null 2>&1; then
+            git fetch origin colab-results:refs/remotes/origin/colab-results
+            git worktree add -B colab-results "$WORKTREE" origin/colab-results
+          else
+            git worktree add --detach "$WORKTREE"
+            git -C "$WORKTREE" checkout --orphan colab-results
+            git -C "$WORKTREE" rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          DEST="$WORKTREE/runs/${GITHUB_RUN_ID}"
+          mkdir -p "$DEST"
+          for fname in metrics.json summary.md run_metadata.json execution_tail.log; do
+            if [ -f "$OUTPUT_DIR/$fname" ]; then
+              cp "$OUTPUT_DIR/$fname" "$DEST/$fname"
+            fi
+          done
+
+          git -C "$WORKTREE" add "runs/${GITHUB_RUN_ID}"
+          if ! git -C "$WORKTREE" diff --cached --quiet; then
+            git -C "$WORKTREE" commit -m "results(gpu): run ${GITHUB_RUN_ID} (${RUN_STATUS})"
+            for attempt in 1 2 3; do
+              if git -C "$WORKTREE" push origin HEAD:refs/heads/colab-results; then
+                echo "Committed results to colab-results/runs/${GITHUB_RUN_ID}/"
+                break
+              fi
+              echo "Push attempt $attempt failed; rebasing..."
+              git -C "$WORKTREE" fetch origin colab-results
+              git -C "$WORKTREE" rebase origin/colab-results
+            done
+          fi
+
+          if [ -n "$TRACKING_ISSUE" ]; then
+            BODY_FILE="$RUNNER_TEMP/issue_comment.md"
+            {
+              echo "### Colab GPU Job — Run \`${GITHUB_RUN_ID}\` (${RUN_STATUS})"
+              echo ""
+              echo "- **Script:** \`${SCRIPT_PATH}\`"
+              echo "- **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`"
+              echo "- **Results branch:** \`colab-results/runs/${GITHUB_RUN_ID}/\`"
+              echo "- **Actions run:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              if [ -f "$OUTPUT_DIR/metrics.json" ]; then
+                echo ""
+                echo "#### metrics.json"
+                echo '```json'
+                head -c 4000 "$OUTPUT_DIR/metrics.json"
+                echo ""
+                echo '```'
+              fi
+              if [ -f "$OUTPUT_DIR/summary.md" ]; then
+                echo ""
+                echo "#### summary.md"
+                head -c 4000 "$OUTPUT_DIR/summary.md"
+              fi
+            } > "$BODY_FILE"
+            gh issue comment "$TRACKING_ISSUE" --body-file "$BODY_FILE"
           fi
 
       - name: Upload job logs and artifacts
