@@ -1,0 +1,30 @@
+{
+  "started_at": "2026-12-17T20:34:06.009919+00:00",
+  "script": "scripts/reranker/train_minilm_reranker.py",
+  "upload_paths": [
+    "scripts/reranker",
+    "scripts/phase4-iter3/data"
+  ],
+  "variant": "VARIANT_GPU",
+  "accelerator": "A100",
+  "shape": "SHAPE_STANDARD",
+  "fallback_specs": [
+    "VARIANT_GPU:A100:SHAPE_HIGHMEM"
+  ],
+  "allocation_attempts": [
+    {
+      "variant": "VARIANT_GPU",
+      "accelerator": "A100",
+      "shape": "SHAPE_STANDARD",
+      "attempt": 1,
+      "status": "succeeded"
+    }
+  ],
+  "reused_runtime": false,
+  "status": "succeeded",
+  "actual_variant": "VARIANT_GPU",
+  "actual_accelerator": "A100",
+  "actual_shape": "SHAPE_STANDARD",
+  "runtime_name": "runtimes/res-a97ee05ac673",
+  "finished_at": "2026-12-17T20:46:29.840874+00:00"
+}

@@ -1,0 +1,86 @@
+{
+  "track": "track1-minilm-reranker",
+  "base_model": "nreimers/MiniLM-L6-H384-uncased",
+  "teacher_graded": true,
+  "teacher_model": "Qwen/Qwen3-Reranker-4B",
+  "train_rows": 20000,
+  "dev_rows": 2500,
+  "epochs": 3,
+  "elapsed_seconds": 579.0,
+  "baseline_eval": {
+    "roc_auc": 0.4989,
+    "spearman": -0.0612,
+    "pos_recall_at_0_5": 0.0,
+    "mundane_fp_rate_at_0_5": 0.0,
+    "mundane_p95_prob": 0.4913,
+    "n_dev": 2500,
+    "n_mundane": 300
+  },
+  "best_eval": {
+    "roc_auc": 0.9647,
+    "spearman": 0.6999,
+    "pos_recall_at_0_5": 1.0,
+    "mundane_fp_rate_at_0_5": 0.0,
+    "mundane_p95_prob": 0.0094,
+    "n_dev": 2500,
+    "n_mundane": 300
+  },
+  "history": [
+    {
+      "roc_auc": 0.9422,
+      "spearman": 0.5807,
+      "pos_recall_at_0_5": 1.0,
+      "mundane_fp_rate_at_0_5": 0.0,
+      "mundane_p95_prob": 0.0257,
+      "n_dev": 2500,
+      "n_mundane": 300,
+      "epoch": 1,
+      "train_loss": 0.4849
+    },
+    {
+      "roc_auc": 0.9567,
+      "spearman": 0.6683,
+      "pos_recall_at_0_5": 1.0,
+      "mundane_fp_rate_at_0_5": 0.0,
+      "mundane_p95_prob": 0.012,
+      "n_dev": 2500,
+      "n_mundane": 300,
+      "epoch": 2,
+      "train_loss": 0.4093
+    },
+    {
+      "roc_auc": 0.9647,
+      "spearman": 0.6999,
+      "pos_recall_at_0_5": 1.0,
+      "mundane_fp_rate_at_0_5": 0.0,
+      "mundane_p95_prob": 0.0094,
+      "n_dev": 2500,
+      "n_mundane": 300,
+      "epoch": 3,
+      "train_loss": 0.4034
+    }
+  ],
+  "onnx": {
+    "model_file": "model_int8.onnx",
+    "int8_bytes": 23041057,
+    "fp32_bytes": 90986579,
+    "sha256": "7cec0a3572076a49da106f54a65d423cd0f0df077764392ebc987a5e3a041084",
+    "tokenizer_file": "tokenizer.json",
+    "tokenizer_sha256": "50a836aee2232c214d217a5c8d496ce92235978f70f113a1408087f932002c13",
+    "input_names": [
+      "input_ids",
+      "attention_mask",
+      "token_type_ids"
+    ],
+    "output_names": [
+      "logits"
+    ],
+    "output_shape": [
+      1,
+      1
+    ],
+    "smoke_test_logit": 1.376,
+    "smoke_test_prob": 0.7984,
+    "reranker_service_compatible": true
+  }
+}
