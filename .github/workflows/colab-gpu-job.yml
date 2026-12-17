@@ -70,6 +70,11 @@ on:
         required: false
         type: string
         default: ""
+  push:
+    branches:
+      - "colab-dispatch/**"
+    paths:
+      - "scripts/colab/dispatch.json"
 
 permissions:
   contents: write
@@ -97,6 +102,80 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Resolve job configuration
+        id: cfg
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SCRIPT_PATH: ${{ inputs.script_path }}
+          INPUT_VARIANT: ${{ inputs.variant }}
+          INPUT_ACCELERATOR: ${{ inputs.accelerator }}
+          INPUT_SHAPE: ${{ inputs.shape }}
+          INPUT_UPLOAD_PATHS: ${{ inputs.upload_paths }}
+          INPUT_SCRIPT_ARGS: ${{ inputs.script_args }}
+          INPUT_PUBLISH_RELEASE_TAG: ${{ inputs.publish_release_tag }}
+          INPUT_RUNTIME_VERSION: ${{ inputs.runtime_version }}
+          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          INPUT_REUSE_RUNTIME_ID: ${{ inputs.reuse_runtime_id }}
+          INPUT_KEEP_RUNTIME: ${{ inputs.keep_runtime }}
+          INPUT_TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          keys = [
+              "script_path",
+              "variant",
+              "accelerator",
+              "shape",
+              "upload_paths",
+              "script_args",
+              "publish_release_tag",
+              "runtime_version",
+              "timeout_minutes",
+              "reuse_runtime_id",
+              "keep_runtime",
+              "tracking_issue",
+          ]
+          defaults = {
+              "script_path": "scripts/reranker/train_minilm_reranker.py",
+              "variant": "VARIANT_GPU",
+              "accelerator": "A100",
+              "shape": "SHAPE_STANDARD",
+              "upload_paths": "",
+              "script_args": "",
+              "publish_release_tag": "",
+              "runtime_version": "",
+              "timeout_minutes": "60",
+              "reuse_runtime_id": "",
+              "keep_runtime": "false",
+              "tracking_issue": "",
+          }
+
+          if os.environ.get("EVENT_NAME") == "push":
+              data = json.loads(Path("scripts/colab/dispatch.json").read_text(encoding="utf-8"))
+              resolved = {}
+              for k in keys:
+                  v = data.get(k, defaults[k])
+                  if isinstance(v, bool):
+                      resolved[k] = "true" if v else "false"
+                  else:
+                      resolved[k] = str(v) if v is not None else ""
+          else:
+              resolved = {
+                  k: os.environ.get(f"INPUT_{k.upper()}", defaults[k]) or defaults[k]
+                  for k in keys
+              }
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as f:
+              for k, v in resolved.items():
+                  clean = v.replace("\r", " ").replace("\n", " ")
+                  f.write(f"{k}={clean}\n")
+          print("Resolved Colab job config:")
+          print(json.dumps(resolved, indent=2))
+          PY
 
       - name: Install runner dependencies
         run: python -m pip install --upgrade pip requests websocket-client
@@ -146,19 +225,19 @@ jobs:
           fi
           python scripts/colab/run_colab_job.py "${ARGS[@]}"
         env:
-          SCRIPT_PATH: ${{ inputs.script_path }}
-          VARIANT: ${{ inputs.variant }}
-          ACCELERATOR: ${{ inputs.accelerator }}
-          SHAPE: ${{ inputs.shape }}
-          UPLOAD_PATHS: ${{ inputs.upload_paths }}
-          SCRIPT_ARGS: ${{ inputs.script_args }}
-          RUNTIME_VERSION: ${{ inputs.runtime_version }}
-          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
-          REUSE_RUNTIME_ID: ${{ inputs.reuse_runtime_id }}
-          KEEP_RUNTIME: ${{ inputs.keep_runtime }}
+          SCRIPT_PATH: ${{ steps.cfg.outputs.script_path }}
+          VARIANT: ${{ steps.cfg.outputs.variant }}
+          ACCELERATOR: ${{ steps.cfg.outputs.accelerator }}
+          SHAPE: ${{ steps.cfg.outputs.shape }}
+          UPLOAD_PATHS: ${{ steps.cfg.outputs.upload_paths }}
+          SCRIPT_ARGS: ${{ steps.cfg.outputs.script_args }}
+          RUNTIME_VERSION: ${{ steps.cfg.outputs.runtime_version }}
+          TIMEOUT_MINUTES: ${{ steps.cfg.outputs.timeout_minutes }}
+          REUSE_RUNTIME_ID: ${{ steps.cfg.outputs.reuse_runtime_id }}
+          KEEP_RUNTIME: ${{ steps.cfg.outputs.keep_runtime }}
 
       - name: Cleanup Colab runtime (safety net)
-        if: always() && inputs.keep_runtime != true && inputs.reuse_runtime_id == ''
+        if: always() && steps.cfg.outputs.keep_runtime != 'true' && steps.cfg.outputs.reuse_runtime_id == ''
         run: |
           if [ -f "$RUNTIME_STATE_FILE" ] && [ -s "$RUNTIME_STATE_FILE" ]; then
             echo "Ensuring Colab runtime from $RUNTIME_STATE_FILE is deleted..."
@@ -168,10 +247,10 @@ jobs:
           fi
 
       - name: Upload trained artifacts to draft GitHub Release
-        if: success() && inputs.publish_release_tag != ''
+        if: success() && steps.cfg.outputs.publish_release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.publish_release_tag }}
+          RELEASE_TAG: ${{ steps.cfg.outputs.publish_release_tag }}
         run: |
           if [ ! -d "$ARTIFACTS_DIR" ] || [ -z "$(ls -A "$ARTIFACTS_DIR")" ]; then
             echo "No files in $ARTIFACTS_DIR; skipping draft release upload."
@@ -191,11 +270,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_STATUS: ${{ job.status }}
-          SCRIPT_PATH: ${{ inputs.script_path }}
-          VARIANT: ${{ inputs.variant }}
-          ACCELERATOR: ${{ inputs.accelerator }}
-          SHAPE: ${{ inputs.shape }}
-          TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+          SCRIPT_PATH: ${{ steps.cfg.outputs.script_path }}
+          VARIANT: ${{ steps.cfg.outputs.variant }}
+          ACCELERATOR: ${{ steps.cfg.outputs.accelerator }}
+          SHAPE: ${{ steps.cfg.outputs.shape }}
+          TRACKING_ISSUE: ${{ steps.cfg.outputs.tracking_issue }}
         run: |
           mkdir -p "$OUTPUT_DIR"
           if [ -f "$OUTPUT_DIR/execution.log" ]; then
