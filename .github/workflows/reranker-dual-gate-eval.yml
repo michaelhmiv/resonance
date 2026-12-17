@@ -1,0 +1,113 @@
+name: Reranker Dual-Gate Inspect & Eval
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/reranker-dual-gate-eval.yml"
+      - "scripts/reranker/eval_dual_gate.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  inspect-and-eval:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: reranker-minilm-v1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect draft release & eval scripts
+        id: inspect
+        run: |
+          python3 - <<'PY' > report.md
+          import json, subprocess
+          from pathlib import Path
+
+          print("### Draft Release Verification: `reranker-minilm-v1`\n")
+          try:
+              out = subprocess.check_output(
+                  ["gh", "release", "view", "reranker-minilm-v1", "--json", "tagName,name,isDraft,isPrerelease,url,assets"],
+                  text=True,
+              )
+              rel = json.loads(out)
+              print(f"- **Tag:** `{rel.get('tagName')}` | **Draft:** `{rel.get('isDraft')}` | **URL:** {rel.get('url')}")
+              assets = rel.get("assets") or []
+              print(f"- **Assets ({len(assets)}):**")
+              for a in assets:
+                  print(f"  - `{a.get('name')}` ({a.get('size', 0):,} bytes, updated `{a.get('updatedAt')}`)")
+          except subprocess.CalledProcessError as e:
+              print(f"ERROR reading release: {e}")
+
+          def dump(path_str: str, max_lines: int = 160):
+              p = Path(path_str)
+              print(f"\n### `{path_str}`")
+              if not p.exists():
+                  print("(missing)")
+                  return
+              lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+              print(f"Lines: {len(lines)}")
+              print("```")
+              print("\n".join(lines[:max_lines]))
+              if len(lines) > max_lines:
+                  print(f"... ({len(lines) - max_lines} more lines)")
+              print("```")
+
+          dump("scripts/reranker/README.md", 80)
+          dump("scripts/gutenbench/calibrate_gate3_fuse.mjs", 200)
+          dump("scripts/gutenbench/scorecard-gate3-calibration-2026-12-10.md", 120)
+          dump("scripts/bakeoff-v2/README.md", 100)
+          dump("scripts/bakeoff-v2/golden.py", 100)
+          dump("scripts/bakeoff-v2/score.py", 120)
+
+          def sample_json(path_str: str):
+              p = Path(path_str)
+              print(f"\n### Sample `{path_str}`")
+              if not p.exists():
+                  print("(missing)")
+                  return
+              if p.suffix == ".json":
+                  data = json.loads(p.read_text(encoding="utf-8"))
+                  if isinstance(data, list):
+                      print(f"list len={len(data)}; first keys={list(data[0].keys()) if data and isinstance(data[0], dict) else type(data[0]).__name__}")
+                      print("```json\n" + json.dumps(data[0], indent=2)[:800] + "\n```")
+                  elif isinstance(data, dict):
+                      print(f"dict keys={list(data.keys())[:20]}")
+                      print("```json\n" + json.dumps(data, indent=2)[:800] + "\n```")
+              else:
+                  with p.open("r", encoding="utf-8") as f:
+                      lines = [next(f, "").strip() for _ in range(1)]
+                  count = sum(1 for _ in p.open("r", encoding="utf-8"))
+                  print(f"jsonl lines={count}")
+                  if lines[0]:
+                      obj = json.loads(lines[0])
+                      print("```json\n" + json.dumps(obj, indent=2)[:800] + "\n```")
+
+          for sp in [
+              "scripts/bakeoff-v2/anchors_v2.json",
+              "scripts/bakeoff-v2/eval_pool_v2.jsonl",
+              "scripts/gutenbench/data/corpus.jsonl",
+              "scripts/gutenbench/data/documents.jsonl",
+              "scripts/gutenbench/data/topics.jsonl",
+              "scripts/gutenbench/data/qrels.jsonl",
+          ]:
+              sample_json(sp)
+          PY
+
+      - name: Post inspection comment on PR
+        if: github.event_name == 'pull_request'
+        run: |
+          # Keep under GitHub 65k comment limit
+          python3 - <<'PY'
+          from pathlib import Path
+          txt = Path("report.md").read_text(encoding="utf-8")
+          if len(txt) > 60000:
+              txt = txt[:60000] + "\n...(truncated)"
+          Path("comment.md").write_text(txt, encoding="utf-8")
+          PY
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
