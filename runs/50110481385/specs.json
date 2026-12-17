@@ -1,0 +1,89 @@
+[
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_CPU",
+      "accelerator": "NONE",
+      "shape": "SHAPE_HIGHMEM"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_CPU",
+      "accelerator": "NONE",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "A100",
+      "shape": "SHAPE_HIGHMEM"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "T4",
+      "shape": "SHAPE_HIGHMEM"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "A100",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "G4",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "H100",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "L4",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_GPU",
+      "accelerator": "T4",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_TPU",
+      "accelerator": "V5E1",
+      "shape": "SHAPE_STANDARD"
+    }
+  },
+  {
+    "eligible": true,
+    "key": {
+      "variant": "VARIANT_TPU",
+      "accelerator": "V6E1",
+      "shape": "SHAPE_STANDARD"
+    }
+  }
+]
