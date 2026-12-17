@@ -1,4 +1,4 @@
-name: Reranker Dual-Gate Inspect & Eval
+name: Reranker Dual-Gate Eval
 
 on:
   pull_request:
@@ -12,8 +12,9 @@ permissions:
   pull-requests: write
 
 jobs:
-  inspect-and-eval:
+  dual-gate-eval:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: reranker-minilm-v1
@@ -22,92 +23,93 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect draft release & eval scripts
-        id: inspect
+      - name: Set up Python & Node
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify & download draft release reranker-minilm-v1
         run: |
-          python3 - <<'PY' > report.md
-          import json, subprocess
-          from pathlib import Path
-
-          print("### Draft Release Verification: `reranker-minilm-v1`\n")
-          try:
-              out = subprocess.check_output(
-                  ["gh", "release", "view", "reranker-minilm-v1", "--json", "tagName,name,isDraft,isPrerelease,url,assets"],
-                  text=True,
-              )
-              rel = json.loads(out)
-              print(f"- **Tag:** `{rel.get('tagName')}` | **Draft:** `{rel.get('isDraft')}` | **URL:** {rel.get('url')}")
-              assets = rel.get("assets") or []
-              print(f"- **Assets ({len(assets)}):**")
-              for a in assets:
-                  print(f"  - `{a.get('name')}` ({a.get('size', 0):,} bytes, updated `{a.get('updatedAt')}`)")
-          except subprocess.CalledProcessError as e:
-              print(f"ERROR reading release: {e}")
-
-          def dump(path_str: str, max_lines: int = 160):
-              p = Path(path_str)
-              print(f"\n### `{path_str}`")
-              if not p.exists():
-                  print("(missing)")
-                  return
-              lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-              print(f"Lines: {len(lines)}")
-              print("```")
-              print("\n".join(lines[:max_lines]))
-              if len(lines) > max_lines:
-                  print(f"... ({len(lines) - max_lines} more lines)")
-              print("```")
-
-          dump("scripts/reranker/README.md", 80)
-          dump("scripts/gutenbench/calibrate_gate3_fuse.mjs", 200)
-          dump("scripts/gutenbench/scorecard-gate3-calibration-2026-12-10.md", 120)
-          dump("scripts/bakeoff-v2/README.md", 100)
-          dump("scripts/bakeoff-v2/golden.py", 100)
-          dump("scripts/bakeoff-v2/score.py", 120)
-
-          def sample_json(path_str: str):
-              p = Path(path_str)
-              print(f"\n### Sample `{path_str}`")
-              if not p.exists():
-                  print("(missing)")
-                  return
-              if p.suffix == ".json":
-                  data = json.loads(p.read_text(encoding="utf-8"))
-                  if isinstance(data, list):
-                      print(f"list len={len(data)}; first keys={list(data[0].keys()) if data and isinstance(data[0], dict) else type(data[0]).__name__}")
-                      print("```json\n" + json.dumps(data[0], indent=2)[:800] + "\n```")
-                  elif isinstance(data, dict):
-                      print(f"dict keys={list(data.keys())[:20]}")
-                      print("```json\n" + json.dumps(data, indent=2)[:800] + "\n```")
-              else:
-                  with p.open("r", encoding="utf-8") as f:
-                      lines = [next(f, "").strip() for _ in range(1)]
-                  count = sum(1 for _ in p.open("r", encoding="utf-8"))
-                  print(f"jsonl lines={count}")
-                  if lines[0]:
-                      obj = json.loads(lines[0])
-                      print("```json\n" + json.dumps(obj, indent=2)[:800] + "\n```")
-
-          for sp in [
-              "scripts/bakeoff-v2/anchors_v2.json",
-              "scripts/bakeoff-v2/eval_pool_v2.jsonl",
-              "scripts/gutenbench/data/corpus.jsonl",
-              "scripts/gutenbench/data/documents.jsonl",
-              "scripts/gutenbench/data/topics.jsonl",
-              "scripts/gutenbench/data/qrels.jsonl",
-          ]:
-              sample_json(sp)
-          PY
-
-      - name: Post inspection comment on PR
-        if: github.event_name == 'pull_request'
-        run: |
-          # Keep under GitHub 65k comment limit
+          mkdir -p reranker_bundle
           python3 - <<'PY'
+          import json, os, subprocess, urllib.request
           from pathlib import Path
-          txt = Path("report.md").read_text(encoding="utf-8")
-          if len(txt) > 60000:
-              txt = txt[:60000] + "\n...(truncated)"
-          Path("comment.md").write_text(txt, encoding="utf-8")
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          tag = os.environ["RELEASE_TAG"]
+
+          raw = subprocess.check_output(
+              ["gh", "api", f"/repos/{repo}/releases"],
+              text=True,
+          )
+          releases = json.loads(raw)
+          target = next((r for r in releases if r.get("tag_name") == tag), None)
+          if target is None:
+              raise SystemExit(f"Release with tag {tag!r} not found in {len(releases)} releases")
+
+          assets = target.get("assets") or []
+          lines = [
+              f"### Draft Release Assets: `{tag}`",
+              "",
+              f"- **ID:** `{target.get('id')}` | **Draft:** `{target.get('draft')}` | **URL:** {target.get('html_url')}",
+              f"- **Body:** {target.get('body')}",
+              f"- **Attached assets ({len(assets)}):**",
+          ]
+          for a in assets:
+              lines.append(
+                  f"  - `{a['name']}` — {a['size']:,} bytes (`{a.get('content_type')}`, updated `{a.get('updated_at')}`)"
+              )
+              # Download asset via authenticated REST API
+              req = urllib.request.Request(
+                  a["url"],
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/octet-stream",
+                  },
+              )
+              dest = Path("reranker_bundle") / a["name"]
+              with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
+                  out.write(resp.read())
+              print(f"Downloaded {dest} ({dest.stat().st_size:,} bytes)", flush=True)
+
+          Path("release_info.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("\n".join(lines), flush=True)
           PY
+
+      - name: Install Python & TypeScript eval dependencies
+        run: |
+          pip install -q onnxruntime tokenizers numpy scipy scikit-learn
+          if [ ! -d node_modules ]; then
+            npm install -g typescript
+          fi
+
+      - name: Run Gate A + Gate B dual-gate evaluation
+        run: |
+          python3 -u scripts/reranker/eval_dual_gate.py \
+            --model-dir reranker_bundle \
+            --out-dir eval_out
+
+      - name: Post results comment on PR
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          {
+            [ -f release_info.md ] && cat release_info.md || echo "### Draft release info missing"
+            echo ""
+            [ -f eval_out/dual_gate_summary.md ] && cat eval_out/dual_gate_summary.md || echo "### Dual-gate eval did not produce dual_gate_summary.md"
+          } > comment.md
           gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
+
+      - name: Upload evaluation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reranker-dual-gate-eval-${{ github.run_id }}
+          path: eval_out
+          if-no-files-found: warn
+          retention-days: 14
