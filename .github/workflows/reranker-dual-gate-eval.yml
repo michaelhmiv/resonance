@@ -1,0 +1,147 @@
+name: Reranker Dual-Gate Eval
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/reranker-dual-gate-eval.yml"
+      - "scripts/reranker/eval_dual_gate.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  dual-gate-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: reranker-minilm-v1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify & download draft release reranker-minilm-v1
+        run: |
+          set -euo pipefail
+          mkdir -p reranker_bundle
+          python3 - <<'PY' 2>&1 | tee release_step.log
+          import json, os, subprocess, urllib.error, urllib.request
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          tag = os.environ["RELEASE_TAG"]
+
+          raw = subprocess.check_output(
+              ["gh", "api", f"/repos/{repo}/releases", "--paginate"],
+              text=True,
+          )
+          releases = json.loads(raw)
+          target = next((r for r in releases if r.get("tag_name") == tag), None)
+          if target is None:
+              print("Available releases:", [(r.get("tag_name"), r.get("draft")) for r in releases], flush=True)
+              raise SystemExit(f"Release with tag {tag!r} not found")
+
+          assets = target.get("assets") or []
+          lines = [
+              f"### Draft Release Assets: `{tag}`",
+              "",
+              f"- **ID:** `{target.get('id')}` | **Draft:** `{target.get('draft')}` | **URL:** {target.get('html_url')}",
+              f"- **Body:** {target.get('body')}",
+              f"- **Attached assets ({len(assets)}):**",
+          ]
+
+          class _NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new_req is not None:
+                      new_req.headers.pop("Authorization", None)
+                      new_req.headers.pop("authorization", None)
+                  return new_req
+
+          opener = urllib.request.build_opener(_NoAuthRedirect())
+
+          for a in assets:
+              lines.append(
+                  f"  - `{a['name']}` — {a['size']:,} bytes (`{a.get('content_type')}`, updated `{a.get('updated_at')}`)"
+              )
+              req = urllib.request.Request(
+                  a["url"],
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/octet-stream",
+                      "User-Agent": "resonance-dual-gate-eval",
+                  },
+              )
+              dest = Path("reranker_bundle") / a["name"]
+              try:
+                  with opener.open(req, timeout=180) as resp, dest.open("wb") as out:
+                      out.write(resp.read())
+              except urllib.error.HTTPError as e:
+                  raise SystemExit(f"HTTP {e.code} downloading {a['name']}: {e.reason}")
+              print(f"Downloaded {dest} ({dest.stat().st_size:,} bytes)", flush=True)
+
+          Path("release_info.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("\n".join(lines), flush=True)
+          PY
+
+      - name: Install Python & TypeScript eval dependencies
+        run: |
+          set -euo pipefail
+          pip install -q onnxruntime transformers numpy scipy scikit-learn 2>&1 | tee -a eval_step.log
+          if ! command -v tsc >/dev/null 2>&1; then
+            npm install -g typescript 2>&1 | tee -a eval_step.log
+          fi
+
+      - name: Run Gate A + Gate B dual-gate evaluation
+        run: |
+          set -euo pipefail
+          python3 -u scripts/reranker/eval_dual_gate.py \
+            --model-dir reranker_bundle \
+            --out-dir eval_out 2>&1 | tee -a eval_step.log
+
+      - name: Post results comment on PR
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          {
+            if [ -f release_info.md ]; then
+              cat release_info.md
+            else
+              echo "### Draft Release Step Log"
+              echo '```text'
+              tail -n 60 release_step.log 2>/dev/null || echo "(no release_step.log)"
+              echo '```'
+            fi
+            echo ""
+            if [ -f eval_out/dual_gate_summary.md ]; then
+              cat eval_out/dual_gate_summary.md
+            else
+              echo "### Eval Step Log (last 80 lines)"
+              echo '```text'
+              tail -n 80 eval_step.log 2>/dev/null || echo "(no eval_step.log)"
+              echo '```'
+            fi
+          } > comment.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
+
+      - name: Upload evaluation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reranker-dual-gate-eval-${{ github.run_id }}
+          path: eval_out
+          if-no-files-found: warn
+          retention-days: 14
