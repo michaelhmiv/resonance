@@ -29,7 +29,7 @@ from typing import Any
 
 def _ensure_deps() -> None:
     """Install minimal GPU training/ONNX export deps on fresh Colab runtimes."""
-    needed = ["torch", "transformers", "onnx", "onnxruntime", "scikit-learn", "scipy"]
+    needed = ["torch", "transformers", "onnx", "onnxruntime", "onnxscript", "scikit-learn", "scipy"]
     missing = []
     for pkg in needed:
         mod = "sklearn" if pkg == "scikit-learn" else pkg
@@ -175,16 +175,28 @@ def _export_and_quantize_onnx(
         dynamic_axes["token_type_ids"] = {0: "batch", 1: "seq"}
 
     print(f"[onnx] Exporting FP32 ONNX to {fp32_path}...", flush=True)
-    torch.onnx.export(
-        model_cpu,
-        tuple(dummy_args),
-        str(fp32_path),
-        input_names=input_names,
-        output_names=["logits"],
-        dynamic_axes=dynamic_axes,
-        opset_version=17,
-        do_constant_folding=True,
-    )
+    export_kwargs: dict[str, Any] = {
+        "input_names": input_names,
+        "output_names": ["logits"],
+        "dynamic_axes": dynamic_axes,
+        "opset_version": 17,
+        "do_constant_folding": True,
+    }
+    try:
+        torch.onnx.export(
+            model_cpu,
+            tuple(dummy_args),
+            str(fp32_path),
+            dynamo=False,
+            **export_kwargs,
+        )
+    except TypeError:
+        torch.onnx.export(
+            model_cpu,
+            tuple(dummy_args),
+            str(fp32_path),
+            **export_kwargs,
+        )
 
     print(f"[onnx] Dynamic-quantizing to INT8 -> {int8_path}...", flush=True)
     quantize_dynamic(
