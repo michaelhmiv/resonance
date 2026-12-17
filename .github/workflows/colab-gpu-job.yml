@@ -30,6 +30,11 @@ on:
           - SHAPE_STANDARD
           - SHAPE_HIGHMEM
         default: "SHAPE_STANDARD"
+      fallback_specs:
+        description: "Optional comma-separated fallback specs (VARIANT:ACCEL:SHAPE) on NO_RUNTIMES"
+        required: false
+        type: string
+        default: ""
       upload_paths:
         description: "Optional space-separated repo-relative files/dirs to upload into the Colab workdir"
         required: false
@@ -101,6 +106,7 @@ jobs:
           INPUT_VARIANT: ${{ github.event.inputs.variant }}
           INPUT_ACCELERATOR: ${{ github.event.inputs.accelerator }}
           INPUT_SHAPE: ${{ github.event.inputs.shape }}
+          INPUT_FALLBACK_SPECS: ${{ github.event.inputs.fallback_specs }}
           INPUT_UPLOAD_PATHS: ${{ github.event.inputs.upload_paths }}
           INPUT_SCRIPT_ARGS: ${{ github.event.inputs.script_args }}
           INPUT_PUBLISH_RELEASE_TAG: ${{ github.event.inputs.publish_release_tag }}
@@ -108,7 +114,9 @@ jobs:
           INPUT_KEEP_RUNTIME: ${{ github.event.inputs.keep_runtime }}
           INPUT_TRACKING_ISSUE: ${{ github.event.inputs.tracking_issue }}
         run: |
-          python - <<'PY'
+          mkdir -p "$OUTPUT_DIR" "$ARTIFACTS_DIR"
+          set -o pipefail
+          python - <<'PY' 2>&1 | tee -a "$OUTPUT_DIR/workflow.log"
           import json, os
           from pathlib import Path
 
@@ -117,6 +125,7 @@ jobs:
               "variant",
               "accelerator",
               "shape",
+              "fallback_specs",
               "upload_paths",
               "script_args",
               "publish_release_tag",
@@ -131,6 +140,7 @@ jobs:
               "variant": "VARIANT_GPU",
               "accelerator": "A100",
               "shape": "SHAPE_STANDARD",
+              "fallback_specs": "",
               "upload_paths": "",
               "script_args": "",
               "publish_release_tag": "",
@@ -148,6 +158,8 @@ jobs:
                   v = data.get(k, defaults[k])
                   if isinstance(v, bool):
                       resolved[k] = "true" if v else "false"
+                  elif isinstance(v, list):
+                      resolved[k] = ",".join(str(x) for x in v)
                   else:
                       resolved[k] = str(v) if v is not None else ""
           else:
@@ -166,7 +178,10 @@ jobs:
           PY
 
       - name: Install runner dependencies
-        run: python -m pip install --upgrade pip requests websocket-client
+        run: |
+          mkdir -p "$OUTPUT_DIR" "$ARTIFACTS_DIR"
+          set -o pipefail
+          python -m pip install --upgrade pip requests websocket-client 2>&1 | tee -a "$OUTPUT_DIR/workflow.log"
 
       - name: Validate required secrets
         run: |
@@ -174,18 +189,19 @@ jobs:
           missing=0
           for var in COLAB_CLIENT_ID COLAB_CLIENT_SECRET COLAB_REFRESH_TOKEN; do
             if [ -z "${!var:-}" ]; then
-              echo "::error::Missing required GitHub Secret: $var"
+              echo "::error::Missing required GitHub Secret: $var" | tee -a "$OUTPUT_DIR/workflow.log"
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then
-            echo "See docs/resonance/colab-gpu-workflow.md for one-time setup instructions."
+            echo "See docs/resonance/colab-gpu-workflow.md for one-time setup instructions." | tee -a "$OUTPUT_DIR/workflow.log"
             exit 1
           fi
 
       - name: Provision Colab runtime and execute job
         run: |
           mkdir -p "$OUTPUT_DIR" "$ARTIFACTS_DIR"
+          set -o pipefail
           ARGS=(
             --script "$SCRIPT_PATH"
             --variant "$VARIANT"
@@ -196,6 +212,9 @@ jobs:
             --artifacts-dir "$ARTIFACTS_DIR"
             --state-file "$RUNTIME_STATE_FILE"
           )
+          if [ -n "$FALLBACK_SPECS" ]; then
+            ARGS+=(--fallback-specs "$FALLBACK_SPECS")
+          fi
           if [ -n "$UPLOAD_PATHS" ]; then
             ARGS+=(--upload-paths "$UPLOAD_PATHS")
           fi
@@ -211,12 +230,13 @@ jobs:
           if [ "$KEEP_RUNTIME" = "true" ]; then
             ARGS+=(--keep-runtime)
           fi
-          python scripts/colab/run_colab_job.py "${ARGS[@]}"
+          python scripts/colab/run_colab_job.py "${ARGS[@]}" 2>&1 | tee -a "$OUTPUT_DIR/workflow.log"
         env:
           SCRIPT_PATH: ${{ steps.cfg.outputs.script_path }}
           VARIANT: ${{ steps.cfg.outputs.variant }}
           ACCELERATOR: ${{ steps.cfg.outputs.accelerator }}
           SHAPE: ${{ steps.cfg.outputs.shape }}
+          FALLBACK_SPECS: ${{ steps.cfg.outputs.fallback_specs }}
           UPLOAD_PATHS: ${{ steps.cfg.outputs.upload_paths }}
           SCRIPT_ARGS: ${{ steps.cfg.outputs.script_args }}
           RUNTIME_VERSION: ${{ steps.cfg.outputs.runtime_version }}
@@ -267,8 +287,10 @@ jobs:
           TRACKING_ISSUE: ${{ steps.cfg.outputs.tracking_issue }}
         run: |
           mkdir -p "$OUTPUT_DIR"
-          if [ -f "$OUTPUT_DIR/execution.log" ]; then
+          if [ -s "$OUTPUT_DIR/execution.log" ]; then
             tail -n 300 "$OUTPUT_DIR/execution.log" > "$OUTPUT_DIR/execution_tail.log"
+          elif [ -s "$OUTPUT_DIR/workflow.log" ]; then
+            tail -n 300 "$OUTPUT_DIR/workflow.log" > "$OUTPUT_DIR/execution_tail.log"
           fi
           if [ ! -f "$OUTPUT_DIR/summary.md" ]; then
             cat > "$OUTPUT_DIR/summary.md" <<EOF
@@ -276,7 +298,7 @@ jobs:
 
           - **Status:** ${RUN_STATUS}
           - **Script:** \`${SCRIPT_PATH}\`
-          - **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`
+          - **Requested spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`
           - **Run URL:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
           fi
@@ -322,9 +344,40 @@ jobs:
             echo "### Colab GPU Job — Run \`${GITHUB_RUN_ID}\` (${RUN_STATUS})"
             echo ""
             echo "- **Script:** \`${SCRIPT_PATH}\`"
-            echo "- **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`"
+            echo "- **Requested spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`"
+            if [ -f "$OUTPUT_DIR/run_metadata.json" ]; then
+              ACTUAL_SPEC="$(python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("colab-output/run_metadata.json")
+          m = json.loads(p.read_text(encoding="utf-8"))
+          if m.get("actual_accelerator"):
+              print(f"{m.get('actual_variant', '?')} / {m.get('actual_accelerator', '?')} / {m.get('actual_shape', '?')}")
+          PY
+              )"
+              if [ -n "$ACTUAL_SPEC" ]; then
+                echo "- **Allocated spec:** \`${ACTUAL_SPEC}\`"
+              fi
+            fi
             echo "- **Results branch:** \`colab-results/runs/${GITHUB_RUN_ID}/\`"
             echo "- **Actions run:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            if [ "$RUN_STATUS" != "success" ] && [ -f "$OUTPUT_DIR/run_metadata.json" ]; then
+              ERR_MSG="$(python - <<'PY'
+          import json
+          from pathlib import Path
+          m = json.loads(Path("colab-output/run_metadata.json").read_text(encoding="utf-8"))
+          if m.get("error"):
+              print(str(m["error"])[:2000])
+          PY
+              )"
+              if [ -n "$ERR_MSG" ]; then
+                echo ""
+                echo "#### run_metadata.json error"
+                echo '```text'
+                echo "$ERR_MSG"
+                echo '```'
+              fi
+            fi
             if [ -f "$OUTPUT_DIR/metrics.json" ]; then
               echo ""
               echo "#### metrics.json"
@@ -340,9 +393,9 @@ jobs:
             fi
             if [ "$RUN_STATUS" != "success" ] && [ -f "$OUTPUT_DIR/execution_tail.log" ]; then
               echo ""
-              echo "#### execution_tail.log (last 80 lines)"
+              echo "#### execution_tail.log (last 100 lines)"
               echo '```text'
-              tail -n 80 "$OUTPUT_DIR/execution_tail.log"
+              tail -n 100 "$OUTPUT_DIR/execution_tail.log"
               echo '```'
             fi
           } > "$BODY_FILE"
