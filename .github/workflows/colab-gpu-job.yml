@@ -75,6 +75,11 @@ on:
       - "colab-dispatch/**"
     paths:
       - "scripts/colab/dispatch.json"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - "scripts/colab/dispatch.json"
 
 permissions:
   contents: write
@@ -83,6 +88,7 @@ permissions:
 jobs:
   run-colab-gpu:
     name: Run Headless Colab Job
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'colab-dispatch/')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -153,7 +159,7 @@ jobs:
               "tracking_issue": "",
           }
 
-          if os.environ.get("EVENT_NAME") == "push":
+          if os.environ.get("EVENT_NAME") in ("push", "pull_request"):
               data = json.loads(Path("scripts/colab/dispatch.json").read_text(encoding="utf-8"))
               resolved = {}
               for k in keys:
