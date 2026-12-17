@@ -1,15 +1,13 @@
 {
-  "run_label": "track1-minilm-v1-baseline",
+  "run_label": "track1-minilm-v2-teacher",
   "script_path": "scripts/reranker/train_minilm_reranker.py",
   "variant": "VARIANT_GPU",
   "accelerator": "A100",
   "shape": "SHAPE_STANDARD",
+  "fallback_specs": "VARIANT_GPU:A100:SHAPE_HIGHMEM",
   "upload_paths": "scripts/reranker scripts/phase4-iter3/data",
-  "script_args": "--epochs 3",
-  "publish_release_tag": "reranker-minilm-v1",
-  "runtime_version": "",
+  "script_args": "--epochs 3 --grade-with-teacher",
+  "publish_release_tag": "reranker-minilm-v2",
   "timeout_minutes": "60",
-  "reuse_runtime_id": "",
-  "keep_runtime": false,
-  "tracking_issue": ""
+  "keep_runtime": false
 }
