@@ -9,7 +9,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  issues: write
 
 jobs:
   list-specs:
@@ -21,6 +22,7 @@ jobs:
       COLAB_CLIENT_SECRET: ${{ secrets.COLAB_CLIENT_SECRET }}
       COLAB_REFRESH_TOKEN: ${{ secrets.COLAB_REFRESH_TOKEN }}
       COLAB_QUOTA_PROJECT: ${{ secrets.COLAB_QUOTA_PROJECT }}
+      OUTPUT_DIR: colab-output
 
     steps:
       - name: Checkout repository
@@ -35,31 +37,160 @@ jobs:
         run: python -m pip install --upgrade pip requests
 
       - name: Validate secrets are present
+        id: validate
         run: |
+          mkdir -p "$OUTPUT_DIR"
           missing=0
           for var in COLAB_CLIENT_ID COLAB_CLIENT_SECRET COLAB_REFRESH_TOKEN; do
             if [ -z "${!var:-}" ]; then
-              echo "::error::Missing required GitHub Secret: $var"
+              echo "::error::Missing required GitHub Secret: $var" | tee -a "$OUTPUT_DIR/smoke.log"
               missing=1
             fi
           done
           if [ -z "${COLAB_QUOTA_PROJECT:-}" ]; then
-            echo "::warning::COLAB_QUOTA_PROJECT is not set (optional, but recommended)."
+            echo "::warning::COLAB_QUOTA_PROJECT is not set (optional, but recommended)." | tee -a "$OUTPUT_DIR/smoke.log"
           fi
           if [ "$missing" -ne 0 ]; then
             exit 1
           fi
 
       - name: Test OAuth token exchange and list runtime specs
+        id: list_specs
         run: |
-          python scripts/colab/run_colab_job.py --list-specs > specs.json
-          python - <<'PY'
-          import json
-          with open("specs.json", encoding="utf-8") as f:
-              specs = json.load(f)
-          eligible = [s.get("key") for s in specs if s.get("eligible")]
-          print(f"Total specs returned: {len(specs)}")
-          print(f"Eligible specs ({len(eligible)}):")
-          for key in eligible:
-              print(f"  - {key}")
+          mkdir -p "$OUTPUT_DIR"
+          set -o pipefail
+          python scripts/colab/run_colab_job.py --list-specs > "$OUTPUT_DIR/specs.json" 2>> "$OUTPUT_DIR/smoke.log"
+          python - <<'PY' | tee -a "$OUTPUT_DIR/smoke.log"
+          import datetime as dt, json, os
+          from pathlib import Path
+
+          out = Path("colab-output")
+          raw = (out / "specs.json").read_text(encoding="utf-8")
+          specs = json.loads(raw)
+          eligible = [s.get("key", {}) for s in specs if s.get("eligible")]
+          ineligible = [s.get("key", {}) for s in specs if not s.get("eligible")]
+
+          lines = [
+              f"# Colab API Smoke Test — Run {os.environ.get('GITHUB_RUN_ID', '')}",
+              "",
+              f"- **Status:** success",
+              f"- **Timestamp (UTC):** {dt.datetime.now(dt.timezone.utc).isoformat()}",
+              f"- **Ref:** `{os.environ.get('GITHUB_REF_NAME', '')}` (`{os.environ.get('GITHUB_SHA', '')[:7]}`)",
+              f"- **Total specs returned:** {len(specs)}",
+              f"- **Eligible specs:** {len(eligible)}",
+              "",
+              "## Eligible Accelerators",
+              "",
+          ]
+          if eligible:
+              for key in eligible:
+                  lines.append(
+                      f"- `{key.get('variant', '?')}` / `{key.get('accelerator', '?')}` / `{key.get('shape', '?')}`"
+                  )
+          else:
+              lines.append("- *(none)*")
+
+          if ineligible:
+              lines.extend(["", "## Ineligible Accelerators", ""])
+              for key in ineligible:
+                  lines.append(
+                      f"- `{key.get('variant', '?')}` / `{key.get('accelerator', '?')}` / `{key.get('shape', '?')}`"
+                  )
+
+          (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          (out / "run_metadata.json").write_text(
+              json.dumps(
+                  {
+                      "workflow": "colab-smoke-test",
+                      "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+                      "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+                      "status": "succeeded",
+                      "total_specs": len(specs),
+                      "eligible_specs": len(eligible),
+                      "finished_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                  },
+                  indent=2,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          print(f"Total specs returned: {len(specs)} (eligible: {len(eligible)})")
           PY
+
+      - name: Commit smoke-test results to colab-results branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          if [ ! -f "$OUTPUT_DIR/summary.md" ]; then
+            cat > "$OUTPUT_DIR/summary.md" <<EOF
+          # Colab API Smoke Test — Run ${GITHUB_RUN_ID}
+
+          - **Status:** ${RUN_STATUS}
+          - **Ref:** \`${GITHUB_REF_NAME}\` (\`${GITHUB_SHA:0:7}\`)
+          - **Note:** Failed before producing \`specs.json\`. See \`execution_tail.log\`.
+          EOF
+          fi
+          if [ ! -f "$OUTPUT_DIR/run_metadata.json" ]; then
+            cat > "$OUTPUT_DIR/run_metadata.json" <<EOF
+          {
+            "workflow": "colab-smoke-test",
+            "run_id": "${GITHUB_RUN_ID}",
+            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
+            "status": "${RUN_STATUS}"
+          }
+          EOF
+          fi
+          if [ -f "$OUTPUT_DIR/smoke.log" ]; then
+            tail -n 300 "$OUTPUT_DIR/smoke.log" > "$OUTPUT_DIR/execution_tail.log"
+          fi
+
+          WORKTREE="$RUNNER_TEMP/colab-results-wt"
+          rm -rf "$WORKTREE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin colab-results >/dev/null 2>&1; then
+            git fetch origin colab-results:refs/remotes/origin/colab-results
+            git worktree add -B colab-results "$WORKTREE" origin/colab-results
+          else
+            git worktree add --detach "$WORKTREE"
+            git -C "$WORKTREE" checkout --orphan colab-results
+            git -C "$WORKTREE" rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          DEST="$WORKTREE/runs/${GITHUB_RUN_ID}"
+          mkdir -p "$DEST"
+          for fname in specs.json summary.md run_metadata.json execution_tail.log; do
+            if [ -f "$OUTPUT_DIR/$fname" ]; then
+              cp "$OUTPUT_DIR/$fname" "$DEST/$fname"
+            fi
+          done
+
+          git -C "$WORKTREE" add "runs/${GITHUB_RUN_ID}"
+          if git -C "$WORKTREE" diff --cached --quiet; then
+            echo "No new result files to commit."
+            exit 0
+          fi
+
+          git -C "$WORKTREE" commit -m "results(smoke): run ${GITHUB_RUN_ID} (${RUN_STATUS})"
+          for attempt in 1 2 3; do
+            if git -C "$WORKTREE" push origin HEAD:refs/heads/colab-results; then
+              echo "Committed results to colab-results/runs/${GITHUB_RUN_ID}/"
+              break
+            fi
+            echo "Push attempt $attempt failed; rebasing..."
+            git -C "$WORKTREE" fetch origin colab-results
+            git -C "$WORKTREE" rebase origin/colab-results
+          done
+
+      - name: Upload smoke-test artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: colab-smoke-test-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.OUTPUT_DIR }}
+          if-no-files-found: warn
+          retention-days: 14
