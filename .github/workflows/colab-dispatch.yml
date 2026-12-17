@@ -1,0 +1,214 @@
+name: Colab Dispatch GPU Job
+
+on:
+  pull_request:
+    paths:
+      - "scripts/colab/dispatch.json"
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  run-dispatched-colab:
+    name: Run Dispatched Colab GPU Job
+    if: startsWith(github.head_ref, 'colab-dispatch/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      COLAB_CLIENT_ID: ${{ secrets.COLAB_CLIENT_ID }}
+      COLAB_CLIENT_SECRET: ${{ secrets.COLAB_CLIENT_SECRET }}
+      COLAB_REFRESH_TOKEN: ${{ secrets.COLAB_REFRESH_TOKEN }}
+      COLAB_QUOTA_PROJECT: ${{ secrets.COLAB_QUOTA_PROJECT }}
+      RUNTIME_STATE_FILE: ${{ runner.temp }}/colab_runtime_name.txt
+      OUTPUT_DIR: colab-output
+      ARTIFACTS_DIR: colab-artifacts
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Parse dispatch.json
+        id: cfg
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          data = json.loads(Path("scripts/colab/dispatch.json").read_text(encoding="utf-8"))
+          keys = [
+              "run_label",
+              "script_path",
+              "variant",
+              "accelerator",
+              "shape",
+              "upload_paths",
+              "script_args",
+              "publish_release_tag",
+              "runtime_version",
+              "timeout_minutes",
+              "reuse_runtime_id",
+              "keep_runtime",
+              "tracking_issue",
+          ]
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as f:
+              for k in keys:
+                  v = data.get(k, "")
+                  if isinstance(v, bool):
+                      s = "true" if v else "false"
+                  else:
+                      s = "" if v is None else str(v)
+                  s = s.replace("\r", " ").replace("\n", " ")
+                  f.write(f"{k}={s}\n")
+          print(json.dumps(data, indent=2))
+          PY
+
+      - name: Install runner dependencies
+        run: python -m pip install --upgrade pip requests websocket-client
+
+      - name: Provision Colab runtime and execute job
+        run: |
+          mkdir -p "$OUTPUT_DIR" "$ARTIFACTS_DIR"
+          ARGS=(
+            --script "$SCRIPT_PATH"
+            --variant "$VARIANT"
+            --accelerator "$ACCELERATOR"
+            --shape "$SHAPE"
+            --timeout-minutes "${TIMEOUT_MINUTES:-60}"
+            --output-dir "$OUTPUT_DIR"
+            --artifacts-dir "$ARTIFACTS_DIR"
+            --state-file "$RUNTIME_STATE_FILE"
+          )
+          if [ -n "$UPLOAD_PATHS" ]; then
+            ARGS+=(--upload-paths "$UPLOAD_PATHS")
+          fi
+          if [ -n "$SCRIPT_ARGS" ]; then
+            ARGS+=(--args "$SCRIPT_ARGS")
+          fi
+          if [ -n "$RUNTIME_VERSION" ]; then
+            ARGS+=(--runtime-version "$RUNTIME_VERSION")
+          fi
+          if [ -n "$REUSE_RUNTIME_ID" ]; then
+            ARGS+=(--reuse-runtime-id "$REUSE_RUNTIME_ID")
+          fi
+          if [ "$KEEP_RUNTIME" = "true" ]; then
+            ARGS+=(--keep-runtime)
+          fi
+          python scripts/colab/run_colab_job.py "${ARGS[@]}"
+        env:
+          SCRIPT_PATH: ${{ steps.cfg.outputs.script_path }}
+          VARIANT: ${{ steps.cfg.outputs.variant }}
+          ACCELERATOR: ${{ steps.cfg.outputs.accelerator }}
+          SHAPE: ${{ steps.cfg.outputs.shape }}
+          UPLOAD_PATHS: ${{ steps.cfg.outputs.upload_paths }}
+          SCRIPT_ARGS: ${{ steps.cfg.outputs.script_args }}
+          RUNTIME_VERSION: ${{ steps.cfg.outputs.runtime_version }}
+          TIMEOUT_MINUTES: ${{ steps.cfg.outputs.timeout_minutes }}
+          REUSE_RUNTIME_ID: ${{ steps.cfg.outputs.reuse_runtime_id }}
+          KEEP_RUNTIME: ${{ steps.cfg.outputs.keep_runtime }}
+
+      - name: Cleanup Colab runtime (safety net)
+        if: always() && steps.cfg.outputs.keep_runtime != 'true' && steps.cfg.outputs.reuse_runtime_id == ''
+        run: |
+          if [ -f "$RUNTIME_STATE_FILE" ] && [ -s "$RUNTIME_STATE_FILE" ]; then
+            python scripts/colab/run_colab_job.py --cleanup-only --state-file "$RUNTIME_STATE_FILE"
+          fi
+
+      - name: Upload trained artifacts to draft GitHub Release
+        if: success() && steps.cfg.outputs.publish_release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.cfg.outputs.publish_release_tag }}
+        run: |
+          if [ ! -d "$ARTIFACTS_DIR" ] || [ -z "$(ls -A "$ARTIFACTS_DIR")" ]; then
+            exit 0
+          fi
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --draft \
+              --title "$RELEASE_TAG" \
+              --notes "Colab GPU run ${GITHUB_RUN_ID}: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+          gh release upload "$RELEASE_TAG" "$ARTIFACTS_DIR"/* --clobber
+
+      - name: Commit results to colab-results branch and comment on PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_STATUS: ${{ job.status }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SCRIPT_PATH: ${{ steps.cfg.outputs.script_path }}
+          VARIANT: ${{ steps.cfg.outputs.variant }}
+          ACCELERATOR: ${{ steps.cfg.outputs.accelerator }}
+          SHAPE: ${{ steps.cfg.outputs.shape }}
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          if [ -f "$OUTPUT_DIR/execution.log" ]; then
+            tail -n 300 "$OUTPUT_DIR/execution.log" > "$OUTPUT_DIR/execution_tail.log"
+          fi
+          if [ ! -f "$OUTPUT_DIR/summary.md" ]; then
+            cat > "$OUTPUT_DIR/summary.md" <<EOF
+          # Colab Dispatch Job — Run ${GITHUB_RUN_ID}
+
+          - **Status:** ${RUN_STATUS}
+          - **Script:** \`${SCRIPT_PATH}\`
+          - **Runtime spec:** \`${VARIANT}\` / \`${ACCELERATOR}\` / \`${SHAPE}\`
+          - **Run URL:** https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          fi
+
+          WORKTREE="$RUNNER_TEMP/colab-results-wt"
+          rm -rf "$WORKTREE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin colab-results >/dev/null 2>&1; then
+            git fetch origin colab-results:refs/remotes/origin/colab-results
+            git worktree add -B colab-results "$WORKTREE" origin/colab-results
+          else
+            git worktree add --detach "$WORKTREE"
+            git -C "$WORKTREE" checkout --orphan colab-results
+            git -C "$WORKTREE" rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          DEST="$WORKTREE/runs/${GITHUB_RUN_ID}"
+          mkdir -p "$DEST"
+          for fname in metrics.json summary.md run_metadata.json execution_tail.log; do
+            if [ -f "$OUTPUT_DIR/$fname" ]; then
+              cp "$OUTPUT_DIR/$fname" "$DEST/$fname"
+            fi
+          done
+
+          git -C "$WORKTREE" add "runs/${GITHUB_RUN_ID}"
+          if ! git -C "$WORKTREE" diff --cached --quiet; then
+            git -C "$WORKTREE" commit -m "results(gpu): run ${GITHUB_RUN_ID} (${RUN_STATUS})"
+            for attempt in 1 2 3; do
+              if git -C "$WORKTREE" push origin HEAD:refs/heads/colab-results; then
+                break
+              fi
+              git -C "$WORKTREE" fetch origin colab-results
+              git -C "$WORKTREE" rebase origin/colab-results
+            done
+          fi
+
+          if [ -n "$PR_NUMBER" ] && [ -f "$OUTPUT_DIR/summary.md" ]; then
+            gh pr comment "$PR_NUMBER" --body-file "$OUTPUT_DIR/summary.md" || true
+          fi
+
+      - name: Upload job logs and artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: colab-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.OUTPUT_DIR }}
+            ${{ env.ARTIFACTS_DIR }}
+          if-no-files-found: warn
+          retention-days: 14
