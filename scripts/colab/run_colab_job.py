@@ -69,6 +69,29 @@ def _parse_rfc3339(ts: str) -> dt.datetime:
     return dt.datetime.fromisoformat(normalized)
 
 
+def _is_no_runtimes_error(exc: Exception) -> bool:
+    msg = str(exc)
+    return any(
+        tok in msg
+        for tok in ("NO_RUNTIMES", "resource_exhausted", "RESOURCE_EXHAUSTED", "CreateAssignment")
+    )
+
+
+def _parse_fallback_specs(raw: str) -> list[tuple[str, str, str]]:
+    specs: list[tuple[str, str, str]] = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        parts = [p.strip() for p in item.split(":")]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError(
+                f"Invalid fallback spec '{item}': expected VARIANT:ACCELERATOR:SHAPE"
+            )
+        specs.append((parts[0], parts[1], parts[2]))
+    return specs
+
+
 def exchange_refresh_token(
     client_id: str,
     client_secret: str,
@@ -751,6 +774,11 @@ def parse_args() -> argparse.Namespace:
         default="SHAPE_STANDARD",
         choices=["SHAPE_STANDARD", "SHAPE_HIGHMEM"],
     )
+    parser.add_argument(
+        "--fallback-specs",
+        default="",
+        help="Optional comma-separated VARIANT:ACCELERATOR:SHAPE fallbacks on NO_RUNTIMES",
+    )
     parser.add_argument("--args", default="", help="Optional CLI args for .py script")
     parser.add_argument("--runtime-version", default="", help="Optional image version")
     parser.add_argument("--timeout-minutes", type=int, default=60)
@@ -844,6 +872,13 @@ def main() -> int:
     meta_path = output_dir / "run_metadata.json"
     state_path = Path(args.state_file) if args.state_file else None
     upload_paths = shlex.split(args.upload_paths) if args.upload_paths.strip() else []
+    fallback_specs = _parse_fallback_specs(args.fallback_specs) if args.fallback_specs.strip() else []
+
+    def _log_line(msg: str, *, err: bool = False) -> None:
+        stream = sys.stderr if err else sys.stdout
+        print(msg, file=stream, flush=True)
+        with log_path.open("a", encoding="utf-8") as lf:
+            lf.write(msg + "\n")
 
     metadata: dict[str, Any] = {
         "started_at": _now_iso(),
@@ -852,6 +887,8 @@ def main() -> int:
         "variant": args.variant,
         "accelerator": args.accelerator,
         "shape": args.shape,
+        "fallback_specs": [f"{v}:{a}:{s}" for v, a, s in fallback_specs],
+        "allocation_attempts": [],
         "reused_runtime": bool(args.reuse_runtime_id),
         "status": "starting",
     }
@@ -862,51 +899,110 @@ def main() -> int:
     try:
         if args.reuse_runtime_id:
             runtime_name = f"runtimes/{args.reuse_runtime_id}"
-            print(f"[colab] Fetching existing runtime {runtime_name}...", flush=True)
+            _log_line(f"[colab] Fetching existing runtime {runtime_name}...")
             runtime = colab.get_runtime(runtime_name)
         else:
             specs = colab.list_runtime_specs()
-            match = next(
+            eligible_keys = {
                 (
-                    s
-                    for s in specs
-                    if s.get("key", {}).get("variant") == args.variant
-                    and s.get("key", {}).get("accelerator") == args.accelerator
-                    and s.get("key", {}).get("shape") == args.shape
-                ),
-                None,
-            )
-            if match is None or not match.get("eligible", False):
+                    s.get("key", {}).get("variant"),
+                    s.get("key", {}).get("accelerator"),
+                    s.get("key", {}).get("shape"),
+                )
+                for s in specs
+                if s.get("eligible", False)
+            }
+            candidates: list[tuple[str, str, str]] = []
+            for spec in [(args.variant, args.accelerator, args.shape), *fallback_specs]:
+                if spec in candidates:
+                    continue
+                if spec in eligible_keys:
+                    candidates.append(spec)
+                else:
+                    _log_line(
+                        f"[colab] Skipping ineligible spec {spec[0]} / {spec[1]} / {spec[2]}"
+                    )
+            if not candidates:
                 raise ColabApiError(
                     f"Requested spec ({args.variant}, {args.accelerator}, {args.shape}) "
-                    f"is not eligible for this account. Available specs: {json.dumps(specs)}"
+                    f"is not eligible for this account (and no eligible fallbacks). "
+                    f"Available specs: {json.dumps(specs)}"
                 )
 
-            runtime_id = f"res-{uuid.uuid4().hex[:12]}"
-            created_runtime_name = f"runtimes/{runtime_id}"
-            if state_path:
-                state_path.write_text(created_runtime_name, encoding="utf-8")
+            runtime = None
+            runtime_name = ""
+            last_exc: Exception | None = None
+            for idx, (cand_variant, cand_accel, cand_shape) in enumerate(candidates):
+                max_attempts = 2 if idx == 0 else 1
+                for attempt in range(1, max_attempts + 1):
+                    runtime_id = f"res-{uuid.uuid4().hex[:12]}"
+                    candidate_name = f"runtimes/{runtime_id}"
+                    if state_path:
+                        state_path.write_text(candidate_name, encoding="utf-8")
+                    _log_line(
+                        f"[colab] Creating runtime {candidate_name} "
+                        f"({cand_variant}, {cand_accel}, {cand_shape}) "
+                        f"[attempt {attempt}/{max_attempts}]..."
+                    )
+                    try:
+                        runtime = colab.create_runtime(
+                            variant=cand_variant,
+                            accelerator=cand_accel,
+                            shape=cand_shape,
+                            runtime_id=runtime_id,
+                            version=args.runtime_version or None,
+                        )
+                        runtime_name = runtime.get("name", candidate_name)
+                        created_runtime_name = runtime_name
+                        if state_path:
+                            state_path.write_text(created_runtime_name, encoding="utf-8")
+                        should_delete = not args.keep_runtime
+                        metadata["actual_variant"] = cand_variant
+                        metadata["actual_accelerator"] = cand_accel
+                        metadata["actual_shape"] = cand_shape
+                        metadata["allocation_attempts"].append(
+                            {
+                                "variant": cand_variant,
+                                "accelerator": cand_accel,
+                                "shape": cand_shape,
+                                "attempt": attempt,
+                                "status": "succeeded",
+                            }
+                        )
+                        break
+                    except Exception as alloc_exc:
+                        last_exc = alloc_exc
+                        if state_path:
+                            state_path.unlink(missing_ok=True)
+                        metadata["allocation_attempts"].append(
+                            {
+                                "variant": cand_variant,
+                                "accelerator": cand_accel,
+                                "shape": cand_shape,
+                                "attempt": attempt,
+                                "status": "failed",
+                                "error": str(alloc_exc),
+                            }
+                        )
+                        _log_line(
+                            f"[colab] Allocation failed for {cand_variant} / {cand_accel} / {cand_shape} "
+                            f"(attempt {attempt}/{max_attempts}): {alloc_exc}",
+                            err=True,
+                        )
+                        if not _is_no_runtimes_error(alloc_exc):
+                            raise
+                        if attempt < max_attempts:
+                            _log_line("[colab] Waiting 15s before retrying allocation...")
+                            time.sleep(15)
+                if runtime is not None:
+                    break
 
-            print(
-                f"[colab] Creating runtime {created_runtime_name} "
-                f"({args.variant}, {args.accelerator}, {args.shape})...",
-                flush=True,
-            )
-            runtime = colab.create_runtime(
-                variant=args.variant,
-                accelerator=args.accelerator,
-                shape=args.shape,
-                runtime_id=runtime_id,
-                version=args.runtime_version or None,
-            )
-            runtime_name = runtime.get("name", created_runtime_name)
-            created_runtime_name = runtime_name
-            if state_path:
-                state_path.write_text(created_runtime_name, encoding="utf-8")
-            should_delete = not args.keep_runtime
+            if runtime is None:
+                assert last_exc is not None
+                raise last_exc
 
         metadata["runtime_name"] = runtime_name
-        print(f"[colab] Runtime ready: {runtime_name}", flush=True)
+        _log_line(f"[colab] Runtime ready: {runtime_name}")
 
         code_blocks: list[str] = []
         if upload_paths:
@@ -934,7 +1030,7 @@ def main() -> int:
             (f"{args.remote_workdir.rstrip('/')}/colab-artifacts", artifacts_dir),
         ]
 
-        with log_path.open("w", encoding="utf-8") as log_fp:
+        with log_path.open("a", encoding="utf-8") as log_fp:
             results = execute_code_blocks(
                 colab,
                 runtime_name,
@@ -966,21 +1062,20 @@ def main() -> int:
         metadata["error"] = str(exc)
         metadata["finished_at"] = _now_iso()
         meta_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-        print(f"[colab] ERROR: {exc}", file=sys.stderr, flush=True)
+        _log_line(f"[colab] ERROR: {exc}", err=True)
         return 1
 
     finally:
         if should_delete and created_runtime_name:
             try:
-                print(f"[colab] Deleting runtime {created_runtime_name}...", flush=True)
+                _log_line(f"[colab] Deleting runtime {created_runtime_name}...")
                 colab.delete_runtime(created_runtime_name, allow_missing=True)
                 if state_path:
                     state_path.unlink(missing_ok=True)
             except Exception as del_exc:
-                print(
+                _log_line(
                     f"[colab] Warning: failed to delete runtime {created_runtime_name}: {del_exc}",
-                    file=sys.stderr,
-                    flush=True,
+                    err=True,
                 )
 
 
