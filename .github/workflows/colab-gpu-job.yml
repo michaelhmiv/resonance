@@ -45,21 +45,11 @@ on:
         required: false
         type: string
         default: ""
-      runtime_version:
-        description: "Optional Colab runtime image version (empty = latest)"
-        required: false
-        type: string
-        default: ""
       timeout_minutes:
         description: "Maximum execution time in minutes"
         required: false
         type: string
         default: "60"
-      reuse_runtime_id:
-        description: "Optional existing RFC-1034 runtime ID to reuse instead of creating a new one"
-        required: false
-        type: string
-        default: ""
       keep_runtime:
         description: "Skip automatic runtime deletion after completion (debug/reuse only)"
         required: false
@@ -120,9 +110,7 @@ jobs:
           INPUT_UPLOAD_PATHS: ${{ inputs.upload_paths }}
           INPUT_SCRIPT_ARGS: ${{ inputs.script_args }}
           INPUT_PUBLISH_RELEASE_TAG: ${{ inputs.publish_release_tag }}
-          INPUT_RUNTIME_VERSION: ${{ inputs.runtime_version }}
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
-          INPUT_REUSE_RUNTIME_ID: ${{ inputs.reuse_runtime_id }}
           INPUT_KEEP_RUNTIME: ${{ inputs.keep_runtime }}
           INPUT_TRACKING_ISSUE: ${{ inputs.tracking_issue }}
         run: |
