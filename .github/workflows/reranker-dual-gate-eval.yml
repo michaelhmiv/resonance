@@ -101,7 +101,7 @@ jobs:
       - name: Install Python & TypeScript eval dependencies
         run: |
           set -euo pipefail
-          pip install -q onnxruntime tokenizers numpy scipy scikit-learn 2>&1 | tee -a eval_step.log
+          pip install -q onnxruntime transformers numpy scipy scikit-learn 2>&1 | tee -a eval_step.log
           if ! command -v tsc >/dev/null 2>&1; then
             npm install -g typescript 2>&1 | tee -a eval_step.log
           fi
