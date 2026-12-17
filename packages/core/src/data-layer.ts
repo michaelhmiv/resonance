@@ -132,7 +132,11 @@ export interface DataLayer {
   saveHighlight(input: SaveHighlightInput): Promise<Highlight>;
   updateHighlight(id: string, patch: UpdateHighlightPatch): Promise<Highlight>;
   deleteHighlight(id: string): Promise<void>;
-  saveBookmark(verseRef: string, label?: string): Promise<void>;
+  saveBookmark(
+    verseRef: string,
+    label?: string,
+    meta?: { bookId?: string | null; chapterId?: string | null; passageId?: number | null }
+  ): Promise<void>;
   removeBookmark(verseRef: string): Promise<void>;
   getBookmarks(): Promise<Bookmark[]>;
   getCrossReferences(verseRef: string): Promise<string[]>;
@@ -233,6 +237,8 @@ export interface UpdateHighlightPatch {
   style?: HighlightStyle;
   quotePrefix?: string | null;
   quoteSuffix?: string | null;
+  verseRef?: string;
+  chapterId?: string | null;
   contextText?: string | null;
   sourceLabel?: string | null;
 }

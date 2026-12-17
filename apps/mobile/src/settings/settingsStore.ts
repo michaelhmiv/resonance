@@ -17,6 +17,7 @@ import { create } from 'zustand';
 import type { TextStyle } from 'react-native';
 
 import { getDatabase } from '../db/database';
+import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 import type { EmbeddingModelId } from '@resonance/core';
 import type { LlmModelId } from '@resonance/core';
 import { serifText, useThemeColors, type ThemePreference } from '@resonance/theme';
@@ -261,18 +262,22 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setReadingFontSize(s) {
     set({ readingFontSize: s });
     persist(KEYS.readingFontSize, s);
+    notifyDurableDataChanged('settings');
   },
   setReadingTranslation(t) {
     set({ readingTranslation: t });
     persist(KEYS.readingTranslation, t);
+    notifyDurableDataChanged('settings');
   },
   setTheme(t) {
     set({ theme: t });
     persist(KEYS.theme, t);
+    notifyDurableDataChanged('settings');
   },
   setTextScale(s) {
     set({ textScale: s });
     persist(KEYS.textScale, s);
+    notifyDurableDataChanged('settings');
   },
   setReduceMotion(v) {
     set({ reduceMotion: v });
@@ -285,6 +290,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setAutoEmbedPersonalFiles(v) {
     set({ autoEmbedPersonalFiles: v });
     persist(KEYS.autoEmbedPersonalFiles, v ? 'true' : 'false');
+    notifyDurableDataChanged('settings');
   },
   setDeveloperOptionsEnabled(v) {
     set({ developerOptionsEnabled: v });

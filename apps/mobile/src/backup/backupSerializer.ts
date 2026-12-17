@@ -37,11 +37,15 @@ import {
   type BackupReadingProgress,
   type BackupResonanceEvent,
   type PersonalSourceFormat,
+  type PersonalSourceOrigin,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
 import { CURRENT_SCHEMA_VERSION } from '../db/schema';
 import { getAllTombstones } from '../db/queries/tombstoneQueries';
-import { savePersonalWork } from '../db/queries/libraryQueries';
+import {
+  savePersonalWork,
+  savePersonalWorkStub,
+} from '../db/queries/libraryQueries';
 import { useJournalStore } from '../journal/journalStore';
 import { useSettingsStore } from '../settings/settingsStore';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
@@ -53,6 +57,7 @@ import {
 import {
   clearHighlightVectors,
   clearLibraryVectors,
+  storeSegmentVector,
 } from '../embedding/resonanceService';
 import { backfillUnembeddedHighlights } from '../embedding/highlightEmbeddingService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
@@ -126,6 +131,29 @@ async function computeFileSha256AndSize(
   }
 }
 
+export async function loadBookTitleLookup(): Promise<
+  Record<string, { title: string; author?: string | null }>
+> {
+  const db = getDatabase();
+  if (!db) return {};
+  try {
+    const rows = await db.getAllAsync<{
+      id: string;
+      title: string | null;
+      author: string | null;
+    }>(`SELECT id, title, author FROM books;`);
+    const out: Record<string, { title: string; author?: string | null }> = {};
+    for (const r of rows) {
+      if (r.title) {
+        out[r.id] = { title: r.title, author: r.author };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Flush pending journal edits and collect all durable SQLite tables + optional
  * local binary blob references.
@@ -133,6 +161,8 @@ async function computeFileSha256AndSize(
 export async function collectLocalDurableState(options: {
   includePersonalFiles: boolean;
   includeDiaryMedia: boolean;
+  /** When true (default for Google Drive backups), omit binaries for books already synced from Google Drive. */
+  excludeGoogleDriveSyncedBooks?: boolean;
 }): Promise<CollectedLocalBackup> {
   // Always flush debounced journal edits before reading SQLite
   await useJournalStore.getState().flush();
@@ -232,6 +262,8 @@ export async function collectLocalDurableState(options: {
       local_file_path: string | null;
       file_size_bytes: number;
       file_hash: string;
+      content_sha256?: string | null;
+      source_origin?: string | null;
       collection: string;
       tags_json: string;
       notes: string;
@@ -243,7 +275,8 @@ export async function collectLocalDurableState(options: {
     }>(
       `SELECT pb.book_id, b.title, b.author, b.era, b.package_id,
               pb.source_format, pb.source_filename, pb.local_file_path,
-              pb.file_size_bytes, pb.file_hash, pb.collection, pb.tags_json,
+              pb.file_size_bytes, pb.file_hash, pb.content_sha256, pb.source_origin,
+              pb.collection, pb.tags_json,
               pb.notes, pb.include_in_resonance, pb.ocr_required,
               pb.warnings_json, pb.imported_at, pb.updated_at
        FROM personal_books pb
@@ -329,7 +362,7 @@ export async function collectLocalDurableState(options: {
     });
   }
 
-  // Personal books + OCR passages for ocr_required=1 + optional source files (Q3)
+  // Personal books + OCR passages for ocr_required=1 + smart local-only source files (Q3)
   const personalBooks: BackupPersonalBook[] = [];
   for (const pb of personalBookRows) {
     let ocrPassages: BackupOcrPassage[] | undefined;
@@ -354,12 +387,29 @@ export async function collectLocalDurableState(options: {
       }
     }
 
-    let blobHash = pb.file_hash;
-    if (options.includePersonalFiles && pb.local_file_path) {
+    const origin = pb.source_origin ?? 'local';
+    const isGoogleDriveSyncedBook = origin === 'google_drive_saf';
+    const shouldUploadBinary =
+      options.includePersonalFiles &&
+      Boolean(pb.local_file_path) &&
+      !(options.excludeGoogleDriveSyncedBooks && isGoogleDriveSyncedBook);
+
+    // Never overwrite legacy `file_hash` (FNV64) with SHA-256! Track SHA-256
+    // cleanly in `content_sha256` (backfilling once from disk for older books).
+    let contentSha256 = pb.content_sha256 ?? null;
+    if (pb.local_file_path && (!contentSha256 || shouldUploadBinary)) {
       const hashed = await computeFileSha256AndSize(pb.local_file_path);
       if (hashed) {
-        blobHash = hashed.sha256;
-        if (!seenBlobHashes.has(hashed.sha256)) {
+        if (!contentSha256) {
+          contentSha256 = hashed.sha256;
+          await db
+            .runAsync(
+              `UPDATE personal_books SET content_sha256 = ? WHERE book_id = ? AND content_sha256 IS NULL;`,
+              [contentSha256, pb.book_id]
+            )
+            .catch(() => {});
+        }
+        if (shouldUploadBinary && !seenBlobHashes.has(hashed.sha256)) {
           seenBlobHashes.add(hashed.sha256);
           blobs.push({
             sha256: hashed.sha256,
@@ -382,7 +432,9 @@ export async function collectLocalDurableState(options: {
       source_format: pb.source_format,
       source_filename: pb.source_filename,
       file_size_bytes: pb.file_size_bytes,
-      file_hash: blobHash,
+      file_hash: pb.file_hash,
+      content_sha256: contentSha256,
+      source_origin: origin,
       collection: pb.collection,
       tags_json: pb.tags_json,
       notes: pb.notes,
@@ -430,7 +482,7 @@ export async function applyMergedStateToDatabase(params: {
   merged: BackupDurableState;
   applySettings: boolean;
   restoredPersonalFiles: Map<string, string>; // book_id -> localFilePath
-}): Promise<{ personalBooksRestored: number }> {
+}): Promise<{ personalBooksRestored: number; personalBooksStubbed: number }> {
   const db = getDatabase();
   if (!db) throw new Error('Database not initialized');
   const { merged, applySettings, restoredPersonalFiles } = params;
@@ -683,6 +735,7 @@ export async function applyMergedStateToDatabase(params: {
 
   // 6. Restore personal books (outside the main tx so async PDF/EPUB extraction yields cleanly)
   let personalBooksRestored = 0;
+  let personalBooksStubbed = 0;
   for (const pb of merged.personalBooks) {
     const existingCountRow = await db.getFirstAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM passages WHERE book_id = ?;`,
@@ -692,6 +745,7 @@ export async function applyMergedStateToDatabase(params: {
     const restoredPath =
       restoredPersonalFiles.get(pb.book_id) ??
       `${PERSONAL_FILES_DIR}${pb.book_id}.${pb.source_format || 'bin'}`;
+    const origin = (pb.source_origin as PersonalSourceOrigin | undefined) ?? 'local';
 
     if (alreadyHasPassages) continue;
 
@@ -710,9 +764,14 @@ export async function applyMergedStateToDatabase(params: {
         localFilePath: restoredPath,
         fileSizeBytes: pb.file_size_bytes,
         fileHash: pb.file_hash,
+        contentSha256: pb.content_sha256 ?? null,
+        sourceOrigin: origin,
+        syncStatus: 'ready',
         includeInResonance: pb.include_in_resonance === 1,
         ocrRequired: true,
         warnings: safeParseStringArray(pb.warnings_json),
+        importedAt: pb.imported_at,
+        updatedAt: pb.updated_at,
         chunks: pb.ocr_passages.map((p) => ({
           chapter: p.chapter,
           chunkIndex: p.chunk_id,
@@ -727,7 +786,8 @@ export async function applyMergedStateToDatabase(params: {
       continue;
     }
 
-    // Otherwise re-extract passages from the restored source file on disk
+    // Otherwise re-extract passages from the restored source file on disk if present
+    let extractedFromDisk = false;
     try {
       const info = await FileSystem.getInfoAsync(restoredPath);
       if (info.exists) {
@@ -751,15 +811,52 @@ export async function applyMergedStateToDatabase(params: {
           localFilePath: restoredPath,
           fileSizeBytes: rawBytes.byteLength,
           fileHash: pb.file_hash,
+          contentSha256: pb.content_sha256 ?? sha256Hex(rawBytes),
+          sourceOrigin: origin,
+          syncStatus: 'ready',
           includeInResonance: pb.include_in_resonance === 1,
           ocrRequired: processed.ocrRequired,
           warnings: processed.warnings,
+          importedAt: pb.imported_at,
+          updatedAt: pb.updated_at,
           chunks: processed.chunks,
         });
         personalBooksRestored += 1;
+        extractedFromDisk = true;
       }
     } catch {
-      // Non-fatal: source file may have been excluded by user toggle
+      // Fall through to metadata stub below so book_id & hashes are NEVER lost
+    }
+
+    // Preserve a lightweight metadata stub with the exact original `book_id` & hashes
+    // so connecting/scanning the user's Google Drive or local folder hydrates the book
+    // in place and automatically reconnects 100% of highlights, notes, bookmarks, and progress!
+    if (!extractedFromDisk) {
+      try {
+        await savePersonalWorkStub({
+          bookId: pb.book_id,
+          title: pb.title,
+          author: pb.author ?? '',
+          era: pb.era ?? 'Personal',
+          collection: pb.collection,
+          tags: safeParseStringArray(pb.tags_json),
+          notes: pb.notes,
+          sourceFormat: pb.source_format as PersonalSourceFormat,
+          sourceFilename: pb.source_filename,
+          fileSizeBytes: pb.file_size_bytes,
+          fileHash: pb.file_hash,
+          contentSha256: pb.content_sha256 ?? null,
+          sourceOrigin: origin,
+          includeInResonance: pb.include_in_resonance === 1,
+          ocrRequired: pb.ocr_required === 1,
+          warnings: safeParseStringArray(pb.warnings_json),
+          importedAt: pb.imported_at,
+          updatedAt: pb.updated_at,
+        });
+        personalBooksStubbed += 1;
+      } catch {
+        // Non-fatal
+      }
     }
   }
 
@@ -774,20 +871,52 @@ export async function applyMergedStateToDatabase(params: {
     usePersonalLibraryStore.getState().refreshWorks(),
   ]);
 
-  // 8. Q13: Post-restore re-embedding is strictly LOCAL-ONLY (never auto-spend cloud credits)
-  const orState = useOpenRouterStore.getState();
-  const isCloudEmbeddingActive =
-    orState.fundingSource !== 'none' && orState.hasKey && orState.features.embeddings;
+  // 8. Q13: Post-restore re-embedding is strictly LOCAL-ONLY (voyage-4-nano 512d;
+  // zero cloud credits spent). Backfill restored journal segments, highlights, and books!
   const offlineReady = useOfflineEngineStore.getState().phase === 'ready';
-
-  if (!isCloudEmbeddingActive && offlineReady) {
+  if (offlineReady) {
+    void backfillRestoredJournalVectors(db);
     void backfillUnembeddedHighlights();
     if (useSettingsStore.getState().autoEmbedPersonalFiles) {
       void usePersonalLibraryStore.getState().processEmbeddingQueue();
     }
   }
 
-  return { personalBooksRestored };
+  // If stub books were restored and a folder is already connected, kick off a quiet check
+  if (personalBooksStubbed > 0 && usePersonalLibraryStore.getState().connectedFolderUri) {
+    void usePersonalLibraryStore.getState().runAutoScanIfDue({
+      trigger: 'launch',
+      force: true,
+    });
+  }
+
+  return { personalBooksRestored, personalBooksStubbed };
+}
+
+async function backfillRestoredJournalVectors(
+  db: NonNullable<ReturnType<typeof getDatabase>>
+): Promise<void> {
+  try {
+    const missing = await db.getAllAsync<{ id: string; text: string | null }>(
+      `SELECT js.id, js.text
+       FROM journal_segments js
+       LEFT JOIN journal_segment_vectors jsv
+         ON jsv.segment_id = js.id AND jsv.model_id = 'voyage-4-nano'
+       WHERE jsv.segment_id IS NULL
+         AND js.segment_type IN ('text', 'voice', 'photo', 'video')
+         AND js.text IS NOT NULL
+         AND LENGTH(TRIM(js.text)) >= 12
+       ORDER BY js.created_at DESC
+       LIMIT 300;`
+    );
+    for (const seg of missing) {
+      const cleaned = seg.text?.trim() ?? '';
+      if (cleaned.length < 12) continue;
+      await storeSegmentVector(seg.id, cleaned).catch(() => {});
+    }
+  } catch {
+    // Non-fatal: segments embed lazily on next edit/search
+  }
 }
 
 function safeParseStringArray(json: string | null | undefined): string[] {
@@ -803,6 +932,7 @@ function safeParseStringArray(json: string | null | undefined): string[] {
 export async function estimateBackupAttachmentBytes(): Promise<{
   personalFilesBytes: number;
   personalFilesCount: number;
+  driveSyncedBooksCount: number;
   diaryMediaBytes: number;
   diaryMediaCount: number;
 }> {
@@ -811,22 +941,32 @@ export async function estimateBackupAttachmentBytes(): Promise<{
     return {
       personalFilesBytes: 0,
       personalFilesCount: 0,
+      driveSyncedBooksCount: 0,
       diaryMediaBytes: 0,
       diaryMediaCount: 0,
     };
   }
   try {
-    const [pb, dm] = await Promise.all([
+    const [pbLocal, pbDrive, dm] = await Promise.all([
       db.getFirstAsync<{ n: number; bytes: number | null }>(
-        `SELECT COUNT(*) AS n, COALESCE(SUM(file_size_bytes), 0) AS bytes FROM personal_books;`
+        `SELECT COUNT(*) AS n, COALESCE(SUM(file_size_bytes), 0) AS bytes
+         FROM personal_books
+         WHERE COALESCE(source_origin, 'local') != 'google_drive_saf'
+           AND COALESCE(sync_status, 'ready') = 'ready';`
+      ),
+      db.getFirstAsync<{ n: number }>(
+        `SELECT COUNT(*) AS n
+         FROM personal_books
+         WHERE source_origin = 'google_drive_saf';`
       ),
       db.getFirstAsync<{ n: number; bytes: number | null }>(
         `SELECT COUNT(*) AS n, COALESCE(SUM(byte_size), 0) AS bytes FROM diary_media;`
       ),
     ]);
     return {
-      personalFilesCount: pb?.n ?? 0,
-      personalFilesBytes: pb?.bytes ?? 0,
+      personalFilesCount: pbLocal?.n ?? 0,
+      personalFilesBytes: pbLocal?.bytes ?? 0,
+      driveSyncedBooksCount: pbDrive?.n ?? 0,
       diaryMediaCount: dm?.n ?? 0,
       diaryMediaBytes: dm?.bytes ?? 0,
     };
@@ -834,6 +974,7 @@ export async function estimateBackupAttachmentBytes(): Promise<{
     return {
       personalFilesBytes: 0,
       personalFilesCount: 0,
+      driveSyncedBooksCount: 0,
       diaryMediaBytes: 0,
       diaryMediaCount: 0,
     };

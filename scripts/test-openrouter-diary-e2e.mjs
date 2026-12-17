@@ -43,8 +43,8 @@ function loadRealMigrations() {
   while ((m = regex.exec(src)) !== null) {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
-  assert.ok(migrations.length >= 8, `Expected >= 8 migrations, found ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 8, 'Latest schema version must be 8');
+  assert.ok(migrations.length >= 9, `Expected >= 9 migrations, found ${migrations.length}`);
+  assert.equal(migrations[migrations.length - 1].version, 9, 'Latest schema version must be 9');
   return migrations;
 }
 
@@ -72,7 +72,7 @@ function applyMigrations(db, fromExclusive, toInclusive) {
   }
 }
 
-function openFreshDb(maxVersion = 8) {
+function openFreshDb(maxVersion = 9) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
   applyMigrations(db, 0, maxVersion);
@@ -91,8 +91,8 @@ console.log('\n=== OpenRouter BYOK & Multimodal Life Diary — Real E2E Test Sui
 
 // ── 1. Real SQLite Schema Migrations ────────────────────────────────────────
 
-await test('SQLite fresh migration v1 -> v8 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
-  const db = openFreshDb(8);
+await test('SQLite fresh migration v1 -> v9 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
+  const db = openFreshDb(9);
   const tables = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;`)
     .all()
@@ -132,12 +132,18 @@ await test('SQLite fresh migration v1 -> v8 with PRAGMA foreign_keys = ON & fore
   assert.ok(journalIdCol, 'Missing journal_id column on journal_segments');
   assert.equal(journalIdCol.notnull, 1, 'journal_segments.journal_id must be NOT NULL');
 
+  // Verify v9 personal_books columns
+  const pbCols = new Set(db.prepare(`PRAGMA table_info(personal_books);`).all().map((c) => c.name));
+  for (const col of ['content_sha256', 'source_origin', 'source_uri', 'source_mtime_ms', 'sync_status']) {
+    assert.ok(pbCols.has(col), `Missing v9 column personal_books.${col}`);
+  }
+
   const fkErrors = db.prepare('PRAGMA foreign_key_check;').all();
   assert.deepEqual(fkErrors, [], `Foreign key violations found: ${JSON.stringify(fkErrors)}`);
   db.close();
 });
 
-await test('SQLite upgrade v4 -> v8 preserves existing passages, vectors, journal, highlights & FK targets', () => {
+await test('SQLite upgrade v4 -> v9 preserves existing passages, vectors, journal, highlights & FK targets', () => {
   const db = openFreshDb(4);
   const now = Date.now();
 
@@ -183,8 +189,8 @@ await test('SQLite upgrade v4 -> v8 preserves existing passages, vectors, journa
      VALUES ('hl_v4_1:highlight', 'hl_v4_1', 'highlight', 'voyage-4-nano', 512, 0.01, ?, 'Psalm 23:1', ?);`
   ).run(makeInt8Vec(512, 9), now);
 
-  // Now run Migrations v5 -> v8!
-  applyMigrations(db, 4, 8);
+  // Now run Migrations v5 -> v9!
+  applyMigrations(db, 4, 9);
 
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM passage_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segments').get().c, 1);
@@ -193,6 +199,11 @@ await test('SQLite upgrade v4 -> v8 preserves existing passages, vectors, journa
     'main',
     'Pre-existing v4 segment must default to main journal after v8 migration'
   );
+  const upgradedBook = db
+    .prepare(`SELECT source_origin, sync_status FROM personal_books WHERE book_id = 'personal_book_1'`)
+    .get();
+  assert.equal(upgradedBook.source_origin, 'local', 'Existing personal_books row defaults to source_origin=local');
+  assert.equal(upgradedBook.sync_status, 'ready', 'Existing personal_books row defaults to sync_status=ready');
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segment_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM highlight_vectors').get().c, 1);
 

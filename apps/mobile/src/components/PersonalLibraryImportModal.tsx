@@ -229,15 +229,15 @@ function PersonalLibraryImportModalInner({
     void initialize().then(() => {
       if (cancelled || editingWork) return;
       const store = usePersonalLibraryStore.getState();
-      // Never re-walk folders while a batch import is actively running or when scanned recently
+      // Never re-walk folders while a batch import or folder scan is already running,
+      // or when a recent scan already populated discovered files.
       const isFresh =
         store.lastScannedAt !== null &&
-        Date.now() - store.lastScannedAt < 2 * 60_000 &&
-        store.discoveredFiles.length > 0;
-      if (!store.batchImporting && !store.scanning && !isFresh) {
+        Date.now() - store.lastScannedAt < 2 * 60_000;
+      if (!store.batchImporting && !store.scanning && !isFresh && store.connectedFolderUri) {
         // Defer folder walk by 300ms so sheet slide-in & immediate close/swipe stay 60fps
         scanTimer = setTimeout(() => {
-          if (!cancelled) {
+          if (!cancelled && !usePersonalLibraryStore.getState().scanning) {
             void scanFolders();
           }
         }, 300);

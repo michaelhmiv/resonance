@@ -34,6 +34,7 @@ import {
   upsertJournal,
 } from '../db/queries/journalQueries';
 import { recordTombstone } from '../db/queries/tombstoneQueries';
+import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 import type { SegmentRow } from './segmentModel';
 import {
   type JournalSegment,
@@ -42,7 +43,7 @@ import {
 } from './segmentModel';
 
 /** Debounce window after the last edit before flushing to SQLite. */
-const SAVE_DEBOUNCE_MS = 1200;
+const SAVE_DEBOUNCE_MS = 600;
 
 export interface MoveUndoSnapshot {
   movedIds: string[];
@@ -117,7 +118,7 @@ let dbRef: DatabaseConnection | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingUpserts = new Map<string, JournalSegment>();
 const pendingDeletes = new Set<string>();
-let savingInFlight = false;
+let activeFlushPromise: Promise<void> | null = null;
 const flushListeners = new Set<() => void>();
 
 /**
@@ -139,11 +140,13 @@ function notifyFlushListeners(): void {
       // non-fatal
     }
   }
+  notifyDurableDataChanged('journal');
 }
 
 function scheduleSave(): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
+    saveTimer = null;
     void flushPending();
   }, SAVE_DEBOUNCE_MS);
 }
@@ -196,58 +199,99 @@ function sortAllSegments(segments: JournalSegment[]): JournalSegment[] {
   });
 }
 
-/** Write every queued upsert + delete in one transaction, then clear. */
+/**
+ * Race-free serialized drain of all queued upserts & deletes into SQLite:
+ *  - Concurrent callers (e.g. AppState backgrounding, deleteJournal, backup)
+ *    await the in-flight drain instead of returning prematurely.
+ *  - Keystrokes arriving while a SQLite transaction is in flight are NEVER
+ *    wiped: only the exact snapshotted entries written in that batch are
+ *    removed from the queues, and the loop immediately drains any newer edits.
+ */
 export async function flushPending(): Promise<void> {
-  if (savingInFlight) return;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+
+  if (activeFlushPromise) {
+    await activeFlushPromise;
+    if (pendingUpserts.size === 0 && pendingDeletes.size === 0) {
+      return;
+    }
+    return flushPending();
+  }
+
   const db = dbRef;
   if (!db) return;
   if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return;
 
-  savingInFlight = true;
-  useJournalStore.setState({ saving: true });
-  try {
-    const toWrite = Array.from(pendingUpserts.values());
-    const toDelete = Array.from(pendingDeletes);
-    await db.withTransactionAsync(async () => {
-      for (const seg of toWrite) {
-        await db.runAsync(
-          `INSERT INTO journal_segments
-            (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             journal_id = excluded.journal_id,
-             updated_at = excluded.updated_at,
-             segment_type = excluded.segment_type,
-             text = excluded.text,
-             position_index = excluded.position_index,
-             parent_date = excluded.parent_date;`,
-          seg.id,
-          getSegmentJournalId(seg),
-          seg.created_at,
-          seg.updated_at,
-          seg.segment_type,
-          seg.text,
-          seg.position_index,
-          seg.parent_date
-        );
+  const runDrain = async () => {
+    useJournalStore.setState({ saving: true });
+    let wroteAny = false;
+    try {
+      while (pendingUpserts.size > 0 || pendingDeletes.size > 0) {
+        const batchUpserts = new Map(pendingUpserts);
+        const batchDeletes = new Set(pendingDeletes);
+
+        await db.withTransactionAsync(async () => {
+          for (const seg of batchUpserts.values()) {
+            await db.runAsync(
+              `INSERT INTO journal_segments
+                (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                 journal_id = excluded.journal_id,
+                 updated_at = excluded.updated_at,
+                 segment_type = excluded.segment_type,
+                 text = excluded.text,
+                 position_index = excluded.position_index,
+                 parent_date = excluded.parent_date;`,
+              seg.id,
+              getSegmentJournalId(seg),
+              seg.created_at,
+              seg.updated_at,
+              seg.segment_type,
+              seg.text,
+              seg.position_index,
+              seg.parent_date
+            );
+          }
+          for (const id of batchDeletes) {
+            await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, id);
+            await recordTombstone('journal_segment', id, db);
+          }
+        });
+
+        // Remove ONLY the exact committed entries so edits typed mid-transaction survive!
+        for (const [id, committedSeg] of batchUpserts.entries()) {
+          if (pendingUpserts.get(id) === committedSeg) {
+            pendingUpserts.delete(id);
+          }
+        }
+        for (const id of batchDeletes) {
+          if (!pendingUpserts.has(id)) {
+            pendingDeletes.delete(id);
+          }
+        }
+        wroteAny = true;
       }
-      for (const id of toDelete) {
-        await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, id);
-        await recordTombstone('journal_segment', id, db);
+
+      useJournalStore.setState({ saving: false, lastSavedAt: Date.now() });
+      if (wroteAny) {
+        notifyFlushListeners();
       }
-    });
-    pendingUpserts.clear();
-    pendingDeletes.clear();
-    useJournalStore.setState({ saving: false, lastSavedAt: Date.now() });
-    notifyFlushListeners();
-  } catch (err) {
-    useJournalStore.setState({ saving: false });
-    // eslint-disable-next-line no-console
-    console.error('[journalStore] flush failed:', err);
-    throw err;
-  } finally {
-    savingInFlight = false;
-  }
+    } catch (err) {
+      useJournalStore.setState({ saving: false });
+      // eslint-disable-next-line no-console
+      console.error('[journalStore] flush failed:', err);
+      throw err;
+    } finally {
+      activeFlushPromise = null;
+    }
+  };
+
+  activeFlushPromise = runDrain();
+  await activeFlushPromise;
 }
 
 /**

@@ -24,17 +24,21 @@ all of them are features you explicitly choose to use.</p>
 locally on your device. Search and "resonance" matching are computed on-device. We do not
 receive, store, or have access to this content, and it is never sold or shared.</p>
 
-<h2>Optional user-owned cloud backup (Google Drive)</h2>
+<h2>Optional user-owned cloud backup &amp; Markdown sync (Google Drive)</h2>
 <p>Backup is strictly opt-in. If you choose to connect your Google account in Settings,
-Resonance backs up your journal, highlights, settings, and (if enabled) personal-library
+Resonance backs up your journal, highlights, settings, and (if enabled) local personal-library
 source files and diary media directly from your device to your own Google Drive
-app-specific folder (<code>drive.appdata</code>). Resonance servers never receive, proxy,
-log, or store your backup files or Google OAuth tokens. If you do not enable
-encryption, your backup is stored in your own Google Drive under Google's privacy
-policy and data handling — Resonance keeps no copy of it. If you enable passphrase
-encryption, your backup is end-to-end encrypted on your device before upload so neither
-Google nor Resonance can read it. You can also export and import backups manually as a
-local file without connecting any cloud account.</p>
+app-specific folder (<code>drive.appdata</code>). If you also choose to turn on live
+Everlasting Markdown syncing to Google Drive, Resonance requests Google's per-app file
+permission (<code>drive.file</code>) solely to create and update plain-text Markdown files
+inside a visible <code>Resonance/</code> folder in your Drive — it never accesses other files
+in your Drive. Resonance servers never receive, proxy, log, or store your backup files,
+Markdown exports, or Google OAuth tokens. If you do not enable encryption, your backup is
+stored in your own Google Drive under Google's privacy policy and data handling — Resonance
+keeps no copy of it. If you enable passphrase encryption, your backup is end-to-end encrypted
+on your device before upload so neither Google nor Resonance can read it. You can also export
+and import backups or Markdown vaults manually as local files without connecting any cloud
+account.</p>
 
 <h2>Optional cloud quality presets (Resonance Cloud)</h2>
 <p>The free app runs entirely on-device. If you choose to buy Resonance Cloud credits

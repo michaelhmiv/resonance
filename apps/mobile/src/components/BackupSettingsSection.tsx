@@ -47,9 +47,13 @@ import {
   pickBackupFileForPreview,
   restoreFromBackupFile,
 } from '../backup/backupService';
+import {
+  exportCombinedMarkdownFile,
+  exportMarkdownVaultZip,
+} from '../export/markdownVaultExporter';
+import { useMarkdownMirrorStore } from '../export/markdownMirrorService';
 import { googleDriveProvider } from '../backup/providers/googleDriveProvider';
 import { useJournalStore } from '../journal/journalStore';
-import { useOpenRouterStore } from '../openrouter/openrouterStore';
 
 function formatRelativeTime(ts: number | null): string {
   if (!ts) return 'Never';
@@ -94,18 +98,34 @@ export function BackupSettingsSection(): ReactNode {
     undoRestore,
   } = useBackupStore();
 
+  const {
+    loaded: mirrorLoaded,
+    status: mirrorStatus,
+    localFolderUri: mirrorLocalUri,
+    localFolderLabel: mirrorLocalLabel,
+    localPermissionLost: mirrorLocalPermLost,
+    driveMirrorEnabled,
+    lastSyncedAt: mirrorLastSyncedAt,
+    lastError: mirrorLastError,
+    load: loadMirror,
+    connectLocalFolder: connectMirrorLocalFolder,
+    disconnectLocalFolder: disconnectMirrorLocalFolder,
+    setDriveMirrorEnabled,
+    syncNow: syncMirrorNow,
+  } = useMarkdownMirrorStore();
+
   const localSegmentCount = useJournalStore((s) => s.segments.length);
-  const cloudEmbedActive = useOpenRouterStore(
-    (s) => s.fundingSource !== 'none' && s.hasKey && s.features.embeddings
-  );
 
   const [sizes, setSizes] = useState({
     personalFilesBytes: 0,
     personalFilesCount: 0,
+    driveSyncedBooksCount: 0,
     diaryMediaBytes: 0,
     diaryMediaCount: 0,
   });
   const [notice, setNotice] = useState<string | null>(null);
+  const [markdownNotice, setMarkdownNotice] = useState<string | null>(null);
+  const [includeMediaInMdVault, setIncludeMediaInMdVault] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Passphrase setup modal state (Q8, Q9)
@@ -133,8 +153,9 @@ export function BackupSettingsSection(): ReactNode {
 
   useEffect(() => {
     if (!loaded) void load();
+    if (!mirrorLoaded) void loadMirror();
     void estimateBackupAttachmentBytes().then(setSizes);
-  }, [loaded, load]);
+  }, [loaded, load, mirrorLoaded, loadMirror]);
 
   const handleConnectDrive = useCallback(async () => {
     setBusy(true);
@@ -142,7 +163,7 @@ export function BackupSettingsSection(): ReactNode {
     try {
       const email = await connectGoogleDrive();
       setNotice(
-        `Connected ${email ?? 'Google Drive'}. Backups go directly to your own Drive app folder.`
+        `Connected ${email ?? 'Google Drive'}. Backups run automatically to your own Drive app folder.`
       );
     } catch (err) {
       setNotice(
@@ -156,12 +177,15 @@ export function BackupSettingsSection(): ReactNode {
   const handleDisconnectDrive = useCallback(async () => {
     setBusy(true);
     try {
+      if (driveMirrorEnabled) {
+        await setDriveMirrorEnabled(false).catch(() => {});
+      }
       await disconnectGoogleDrive();
       setNotice('Disconnected Google Drive. Local data is untouched.');
     } finally {
       setBusy(false);
     }
-  }, [disconnectGoogleDrive]);
+  }, [disconnectGoogleDrive, driveMirrorEnabled, setDriveMirrorEnabled]);
 
   const handleBackupNow = useCallback(async () => {
     setBusy(true);
@@ -203,6 +227,106 @@ export function BackupSettingsSection(): ReactNode {
       setBusy(false);
     }
   }, [localSegmentCount]);
+
+  const handleExportMarkdownVault = useCallback(async () => {
+    setBusy(true);
+    setMarkdownNotice(null);
+    try {
+      const res = await exportMarkdownVaultZip({ includeMedia: includeMediaInMdVault });
+      const mediaNote =
+        res.mediaIncludedCount > 0 ? ` · ${res.mediaIncludedCount} media file(s)` : '';
+      setMarkdownNotice(
+        `Exported Markdown Vault (${formatBytes(res.sizeBytes)} · ${res.fileCount} files · ${res.entryCount} entries · ${res.highlightCount} highlights${mediaNote}).`
+      );
+    } catch (err) {
+      setMarkdownNotice(
+        err instanceof Error ? err.message : 'Could not export Markdown Vault.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [includeMediaInMdVault]);
+
+  const handleShareSingleMarkdown = useCallback(async () => {
+    setBusy(true);
+    setMarkdownNotice(null);
+    try {
+      const res = await exportCombinedMarkdownFile();
+      setMarkdownNotice(
+        `Prepared Markdown file (${formatBytes(res.sizeBytes)} · ${res.entryCount} entries · ${res.highlightCount} highlights).`
+      );
+    } catch (err) {
+      setMarkdownNotice(
+        err instanceof Error ? err.message : 'Could not export Markdown file.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const handleToggleDriveMirror = useCallback(
+    async (next: boolean) => {
+      setBusy(true);
+      setMarkdownNotice(null);
+      try {
+        await setDriveMirrorEnabled(next);
+        setMarkdownNotice(
+          next
+            ? 'Auto-syncing readable Markdown files to your Google Drive (Resonance/).'
+            : 'Paused Google Drive Markdown mirror. Existing files in Drive were left untouched.'
+        );
+      } catch (err) {
+        setMarkdownNotice(
+          err instanceof Error
+            ? err.message
+            : 'Could not enable Google Drive Markdown mirror.'
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setDriveMirrorEnabled]
+  );
+
+  const handlePickMirrorFolder = useCallback(async () => {
+    setBusy(true);
+    setMarkdownNotice(null);
+    try {
+      const ok = await connectMirrorLocalFolder();
+      if (ok) {
+        const label = useMarkdownMirrorStore.getState().localFolderLabel ?? 'selected folder';
+        setMarkdownNotice(
+          `Auto-syncing readable Markdown files to "${label}".`
+        );
+      }
+    } catch (err) {
+      setMarkdownNotice(
+        err instanceof Error ? err.message : 'Could not connect Markdown folder.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [connectMirrorLocalFolder]);
+
+  const handleSyncMirrorNow = useCallback(async () => {
+    setBusy(true);
+    setMarkdownNotice(null);
+    try {
+      const res = await syncMirrorNow();
+      const total = res.writtenLocal + res.writtenDrive;
+      setMarkdownNotice(
+        total > 0
+          ? `Updated ${total} Markdown file${total === 1 ? '' : 's'}.`
+          : 'Markdown mirror is already up to date.'
+      );
+    } catch (err) {
+      setMarkdownNotice(
+        err instanceof Error ? err.message : 'Markdown mirror sync failed.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [syncMirrorNow]);
 
   const handleOpenExportModal = useCallback(() => {
     // Q10: default to user's configured backup passphrase if set
@@ -263,28 +387,25 @@ export function BackupSettingsSection(): ReactNode {
     }
   }, [localSegmentCount]);
 
-  const formatRestoreNotice = useCallback(
-    (summary: RestoreSummary): string => {
-      const parts = [
-        `Restored ${summary.journalAdded} new and ${summary.journalUpdated} updated journal segments`,
-      ];
-      if (summary.journalConflictsPreserved > 0) {
-        parts.push(
-          `${summary.journalConflictsPreserved} conflicting edit(s) preserved alongside`
-        );
-      }
-      if (summary.personalBooksAdded > 0) {
-        parts.push(`${summary.personalBooksAdded} personal book(s)`);
-      }
-      if (cloudEmbedActive) {
-        parts.push(
-          'Cloud re-embedding was not started automatically (open Resonance Cloud to estimate cost first).'
-        );
-      }
-      return parts.join(' · ');
-    },
-    [cloudEmbedActive]
-  );
+  const formatRestoreNotice = useCallback((summary: RestoreSummary): string => {
+    const parts = [
+      `Restored ${summary.journalAdded} new and ${summary.journalUpdated} updated journal segments`,
+    ];
+    if (summary.journalConflictsPreserved > 0) {
+      parts.push(
+        `${summary.journalConflictsPreserved} conflicting edit(s) preserved alongside`
+      );
+    }
+    if (summary.personalBooksRestoredFiles > 0) {
+      parts.push(`${summary.personalBooksRestoredFiles} book(s) restored`);
+    }
+    if ((summary.personalBooksStubbed ?? 0) > 0) {
+      parts.push(
+        `${summary.personalBooksStubbed} Drive-synced book(s) ready to reconnect from your folder (all highlights & notes preserved)`
+      );
+    }
+    return parts.join(' · ');
+  }, []);
 
   const handleConfirmRestore = useCallback(async () => {
     if (!restorePreview) return;
@@ -360,155 +481,252 @@ export function BackupSettingsSection(): ReactNode {
     }
   }, [passInput, passConfirm, enableEncryption]);
 
-  const isWorking = busy || status === 'backing_up' || status === 'restoring';
+  const isWorking =
+    busy || status === 'backing_up' || status === 'restoring' || mirrorStatus === 'syncing';
+  const anyMirrorActive = Boolean(mirrorLocalUri || driveMirrorEnabled);
+
+  const localBooksHint =
+    sizes.driveSyncedBooksCount > 0
+      ? `${sizes.personalFilesCount} local book(s) (${formatBytes(sizes.personalFilesBytes)}). ${sizes.driveSyncedBooksCount} Drive-synced book(s) stay in your Drive and reconnect with highlights automatically.`
+      : `${sizes.personalFilesCount} local book(s) · ${formatBytes(sizes.personalFilesBytes)}. Books synced from Google Drive are never duplicated; OCR text is always preserved.`;
 
   return (
-    <Section
-      title="Backup & Sync"
-      description="Back up directly to your own Google Drive or a local file. Resonance servers never see your writing."
-    >
-      {/* ── Google Drive (Opt-in) ── */}
-      {connectedEmail ? (
-        <>
-          <InfoRow label="Google Drive" value={connectedEmail} />
-          <RowDivider />
-          <InfoRow
-            label="Last backup"
-            value={
-              status === 'backing_up'
-                ? 'Backing up…'
-                : status === 'restoring'
-                  ? 'Restoring…'
-                  : formatRelativeTime(lastBackupAt)
-            }
-          />
-          <RowDivider />
-          <ToggleRow
-            label="Automatic Drive backup"
-            hint="Backs up quietly after journal edits settle."
-            value={autoBackupEnabled}
-            onToggle={setAutoBackupEnabled}
-          />
-          <RowDivider />
+    <>
+      {/* ── 1. Automatic Cloud Backup (Google Drive) ─────────────────────── */}
+      <Section
+        title="Automatic Cloud Backup"
+        description="Backs up your journals, highlights, notes, bookmarks, and local books directly to your own Google Drive. Resonance servers never see your data."
+      >
+        {connectedEmail ? (
+          <>
+            <InfoRow label="Google Drive" value={connectedEmail} />
+            <RowDivider />
+            <InfoRow
+              label="Last backup"
+              value={
+                status === 'backing_up'
+                  ? 'Backing up…'
+                  : status === 'restoring'
+                    ? 'Restoring…'
+                    : formatRelativeTime(lastBackupAt)
+              }
+            />
+            <RowDivider />
+            <ToggleRow
+              label="Automatic Drive backup"
+              hint="Backs up quietly after you write, highlight, bookmark, or add media."
+              value={autoBackupEnabled}
+              onToggle={setAutoBackupEnabled}
+            />
+            <RowDivider />
+            <ActionRow
+              label="Back up to Google Drive now"
+              onPress={() => { if (!isWorking) void handleBackupNow(); }}
+            />
+            <RowDivider />
+            <ActionRow
+              label="Restore from Google Drive"
+              onPress={() => { if (!isWorking) void handleStartDriveRestore(); }}
+            />
+            <RowDivider />
+            <ActionRow
+              label="Disconnect Google Drive"
+              destructive
+              onPress={() => { if (!isWorking) void handleDisconnectDrive(); }}
+            />
+          </>
+        ) : (
           <ActionRow
-            label="Back up to Google Drive now"
-            onPress={() => { if (!isWorking) void handleBackupNow(); }}
+            label="Connect Google Drive"
+            onPress={() => { if (!isWorking) void handleConnectDrive(); }}
           />
-          <RowDivider />
-          <ActionRow
-            label="Restore from Google Drive"
-            onPress={() => { if (!isWorking) void handleStartDriveRestore(); }}
-          />
-          <RowDivider />
-          <ActionRow
-            label="Disconnect Google Drive"
-            destructive
-            onPress={() => { if (!isWorking) void handleDisconnectDrive(); }}
-          />
-        </>
-      ) : (
-        <ActionRow
-          label="Connect Google Drive"
-          onPress={() => { if (!isWorking) void handleConnectDrive(); }}
+        )}
+
+        {lastErrorMessage && (lastErrorKind === 'auth' || lastErrorKind === 'quota') ? (
+          <QuietNote>{lastErrorMessage}</QuietNote>
+        ) : null}
+        {skippedBlobsForCellular ? (
+          <QuietNote>
+            Journal state backed up. Large local files are waiting for Wi-Fi.
+          </QuietNote>
+        ) : null}
+
+        <RowDivider />
+
+        <ToggleRow
+          label="Back up local books"
+          hint={localBooksHint}
+          value={includePersonalFiles}
+          onToggle={setIncludePersonalFiles}
         />
-      )}
+        <RowDivider />
+        <ToggleRow
+          label="Include voice, photo & video files"
+          hint={`Optional · ${sizes.diaryMediaCount} item(s) · ${formatBytes(sizes.diaryMediaBytes)}. Transcripts & captions are always backed up.`}
+          value={includeDiaryMedia}
+          onToggle={setIncludeDiaryMedia}
+        />
+        <RowDivider />
+        <ToggleRow
+          label="Upload large files on Wi-Fi only"
+          hint="Text, highlights, and notes still back up on any connection."
+          value={wifiOnlyBlobs}
+          onToggle={setWifiOnlyBlobs}
+        />
+        <RowDivider />
 
-      {/* Quiet inline notice for persistent auth/quota errors (Q18, Q19) */}
-      {lastErrorMessage && (lastErrorKind === 'auth' || lastErrorKind === 'quota') ? (
-        <QuietNote>{lastErrorMessage}</QuietNote>
-      ) : null}
-      {skippedBlobsForCellular ? (
-        <QuietNote>
-          Journal state backed up. Large library/media files are waiting for Wi-Fi.
-        </QuietNote>
-      ) : null}
-
-      <RowDivider />
-
-      {/* ── Backup Scope & Data Policy (Q2, Q3, Q17) ── */}
-      <ToggleRow
-        label="Include personal library files"
-        hint={`${sizes.personalFilesCount} book(s) · ${formatBytes(sizes.personalFilesBytes)}. OCR text is preserved automatically.`}
-        value={includePersonalFiles}
-        onToggle={setIncludePersonalFiles}
-      />
-      <RowDivider />
-      <ToggleRow
-        label="Include voice, photo & video files"
-        hint={`Optional · ${sizes.diaryMediaCount} item(s) · ${formatBytes(sizes.diaryMediaBytes)}. Transcripts & captions are always backed up.`}
-        value={includeDiaryMedia}
-        onToggle={setIncludeDiaryMedia}
-      />
-      <RowDivider />
-      <ToggleRow
-        label="Upload large files on Wi-Fi only"
-        hint="Small journal updates still back up on cellular."
-        value={wifiOnlyBlobs}
-        onToggle={setWifiOnlyBlobs}
-      />
-
-      <RowDivider />
-
-      {/* ── End-to-End Encryption (Q8, Q9) ── */}
-      {encryptionEnabled ? (
-        <>
-          <InfoRow label="Backup encryption" value="Passphrase E2EE" />
-          <RowDivider />
+        {encryptionEnabled ? (
+          <>
+            <InfoRow label="Backup encryption" value="Passphrase E2EE" />
+            <RowDivider />
+            <ActionRow
+              label="Disable passphrase encryption"
+              destructive
+              onPress={() => {
+                if (isWorking) return;
+                void disableEncryption().then(() =>
+                  setNotice('Passphrase encryption disabled for future backups.')
+                );
+              }}
+            />
+          </>
+        ) : (
           <ActionRow
-            label="Disable passphrase encryption"
-            destructive
+            label="Encrypt backups with passphrase (Recommended)"
             onPress={() => {
               if (isWorking) return;
-              void disableEncryption().then(() =>
-                setNotice('Passphrase encryption disabled for future backups.')
-              );
+              setPassInput('');
+              setPassConfirm('');
+              setGeneratedRecoveryKey(null);
+              setEncryptError(null);
+              setEncryptModalOpen(true);
             }}
           />
-        </>
-      ) : (
+        )}
+      </Section>
+
+      {/* ── 2. Everlasting Markdown (Zero Lock-In + Live Auto-Sync) ──────── */}
+      <Section
+        title="Everlasting Markdown"
+        description="Your journals, transcripts, photo notes, highlights, margin notes, and bookmarks as plain-text Markdown files you can open anywhere forever (Obsidian, Logseq, Notion, or any text editor)."
+      >
         <ActionRow
-          label="Encrypt backups with passphrase (Recommended)"
-          onPress={() => {
-            if (isWorking) return;
-            setPassInput('');
-            setPassConfirm('');
-            setGeneratedRecoveryKey(null);
-            setEncryptError(null);
-            setEncryptModalOpen(true);
-          }}
+          label="Export Markdown Vault (.zip)"
+          onPress={() => { if (!isWorking) void handleExportMarkdownVault(); }}
         />
-      )}
+        <RowDivider />
+        <ToggleRow
+          label="Include media in Markdown Vault"
+          hint="Bundles voice recordings, photos, and videos with relative Markdown links."
+          value={includeMediaInMdVault}
+          onToggle={setIncludeMediaInMdVault}
+        />
+        <RowDivider />
+        <ActionRow
+          label="Share single Markdown file (.md)"
+          onPress={() => { if (!isWorking) void handleShareSingleMarkdown(); }}
+        />
+        <RowDivider />
 
-      <RowDivider />
+        {connectedEmail ? (
+          <>
+            <ToggleRow
+              label="Auto-sync Markdown to Google Drive"
+              hint="Maintains a readable Resonance/ folder in your Drive automatically (uses per-app file permission only)."
+              value={driveMirrorEnabled}
+              onToggle={(next) => { if (!isWorking) void handleToggleDriveMirror(next); }}
+            />
+            <RowDivider />
+          </>
+        ) : null}
 
-      {/* ── Manual Export / Import Floor (Q10, Q11, Q12) ── */}
-      <ActionRow
-        label="Export full backup (.resbackup)"
-        onPress={() => { if (!isWorking) handleOpenExportModal(); }}
-      />
-      <RowDivider />
-      <ActionRow
-        label="Import backup file…"
-        onPress={() => { if (!isWorking) void handlePickImportFile(); }}
-      />
+        <InfoRow
+          label="Auto-sync to device / Obsidian folder"
+          value={
+            mirrorLocalUri
+              ? mirrorLocalPermLost
+                ? 'Permission expired'
+                : mirrorLocalLabel ?? 'Connected'
+              : 'Off'
+          }
+        />
+        <RowDivider />
+        <ActionRow
+          label={mirrorLocalUri ? 'Change Markdown sync folder' : 'Choose Markdown sync folder'}
+          onPress={() => { if (!isWorking) void handlePickMirrorFolder(); }}
+        />
+        {mirrorLocalUri ? (
+          <>
+            <RowDivider />
+            <ActionRow
+              label="Stop syncing to device folder"
+              destructive
+              onPress={() => {
+                if (isWorking) return;
+                void disconnectMirrorLocalFolder().then(() =>
+                  setMarkdownNotice('Stopped syncing to device folder. Your exported files remain untouched.')
+                );
+              }}
+            />
+          </>
+        ) : null}
 
-      {snapshots.length > 0 ? (
-        <>
-          <RowDivider />
-          <ActionRow
-            label={`Undo last restore (${formatRelativeTime(snapshots[0].createdAt)})`}
-            onPress={() => { if (!isWorking) void handleUndoRestore(); }}
-          />
-        </>
-      ) : null}
+        {anyMirrorActive ? (
+          <>
+            <RowDivider />
+            <InfoRow
+              label="Last Markdown sync"
+              value={
+                mirrorStatus === 'syncing'
+                  ? 'Syncing…'
+                  : formatRelativeTime(mirrorLastSyncedAt)
+              }
+            />
+            <RowDivider />
+            <ActionRow
+              label="Sync Markdown folder now"
+              onPress={() => { if (!isWorking) void handleSyncMirrorNow(); }}
+            />
+          </>
+        ) : null}
 
-      {isWorking ? (
-        <View style={styles.workingRow}>
-          <ActivityIndicator size="small" color={colors.accent} />
-          <Text style={styles.workingText}>Working…</Text>
-        </View>
-      ) : null}
-      {notice ? <QuietNote>{notice}</QuietNote> : null}
+        {mirrorLastError ? <QuietNote>{mirrorLastError}</QuietNote> : null}
+        {markdownNotice ? <QuietNote>{markdownNotice}</QuietNote> : null}
+      </Section>
+
+      {/* ── 3. Full Device Backup Archive (.resbackup) ───────────────────── */}
+      <Section
+        title="Full Backup Archive"
+        description="Save or restore a complete Resonance archive (.resbackup). Unencrypted archives also include readable Markdown copies inside."
+      >
+        <ActionRow
+          label="Export backup archive (.resbackup)"
+          onPress={() => { if (!isWorking) handleOpenExportModal(); }}
+        />
+        <RowDivider />
+        <ActionRow
+          label="Restore from backup file…"
+          onPress={() => { if (!isWorking) void handlePickImportFile(); }}
+        />
+
+        {snapshots.length > 0 ? (
+          <>
+            <RowDivider />
+            <ActionRow
+              label={`Undo last restore (${formatRelativeTime(snapshots[0].createdAt)})`}
+              onPress={() => { if (!isWorking) void handleUndoRestore(); }}
+            />
+          </>
+        ) : null}
+
+        {isWorking ? (
+          <View style={styles.workingRow}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={styles.workingText}>Working…</Text>
+          </View>
+        ) : null}
+        {notice ? <QuietNote>{notice}</QuietNote> : null}
+      </Section>
 
       {/* ── Passphrase & Recovery Key Modal (Q8, Q9) ── */}
       <Modal
@@ -822,7 +1040,7 @@ export function BackupSettingsSection(): ReactNode {
           </Pressable>
         </KeyboardAvoidingView>
       </Modal>
-    </Section>
+    </>
   );
 }
 

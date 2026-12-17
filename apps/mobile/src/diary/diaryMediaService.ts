@@ -38,6 +38,7 @@ import {
 } from '../openrouter/openrouterStore';
 import { embedMultimodalMemory } from '../embedding/embeddingService';
 import { storeSegmentVector } from '../embedding/resonanceService';
+import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 
 const DIARY_MEDIA_ROOT = `${FileSystem.documentDirectory ?? ''}diary_media`;
 
@@ -439,6 +440,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     );
 
     await get().loadAll();
+    notifyDurableDataChanged('diary_media');
     void get().processPendingMediaQueue();
     return get().mediaBySegmentId[seg.id] ?? null;
   },
@@ -498,6 +500,9 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       if (item) created.push(item);
     }
 
+    if (created.length > 0) {
+      notifyDurableDataChanged('diary_media');
+    }
     void get().processPendingMediaQueue();
     return created;
   },
@@ -574,6 +579,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     );
 
     await get().loadAll();
+    notifyDurableDataChanged('diary_media');
     void get().processPendingMediaQueue();
     return get().mediaBySegmentId[seg.id] ?? null;
   },
@@ -617,6 +623,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     });
     useJournalStore.getState().updateSegmentText(current.segmentId, searchable);
     await get().loadAll();
+    notifyDurableDataChanged('diary_media');
 
     if (searchable.length >= 12) {
       void storeSegmentVector(current.segmentId, searchable);
@@ -673,6 +680,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         void storeSegmentVector(updated.segmentId, searchable);
       }
     }
+    notifyDurableDataChanged('diary_media');
 
     return {
       id: person.id,
@@ -703,6 +711,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       const searchable = buildDiarySearchableText(updated);
       useJournalStore.getState().updateSegmentText(updated.segmentId, searchable);
     }
+    notifyDurableDataChanged('diary_media');
   },
 
   async deleteMediaMemory(mediaId) {
@@ -721,6 +730,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     await recordTombstone('diary_media', mediaId, db);
     useJournalStore.getState().deleteSegment(current.segmentId);
     await get().loadAll();
+    notifyDurableDataChanged('diary_media');
   },
 
   async retryMediaProcessing(mediaId) {
@@ -949,6 +959,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         }
 
         await get().loadAll();
+        notifyDurableDataChanged('diary_media');
       }
     } finally {
       queueInFlight = false;

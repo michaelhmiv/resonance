@@ -52,6 +52,7 @@ import {
   saveReadingProgress,
 } from '../db/queries/readingQueries';
 import { useSettingsStore } from '../settings/settingsStore';
+import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 import {
   findResonance,
   findPassageEchoes,
@@ -389,6 +390,7 @@ export class MobileDataLayer implements DataLayer {
 
   async saveHighlight(input: SaveHighlightInput): Promise<Highlight> {
     const saved = await saveFullHighlight(input);
+    notifyDurableDataChanged('highlight');
     // Fire-and-forget on-device embedding into highlight_vectors + resonance_nodes
     void syncHighlightToResonance(saved, 'created', {
       contextText: input.contextText,
@@ -399,6 +401,7 @@ export class MobileDataLayer implements DataLayer {
 
   async updateHighlight(id: string, patch: UpdateHighlightPatch): Promise<Highlight> {
     const updated = await updateFullHighlight(id, patch);
+    notifyDurableDataChanged('highlight');
     void syncHighlightToResonance(updated, 'updated', {
       contextText: patch.contextText,
       sourceLabel: patch.sourceLabel,
@@ -408,15 +411,22 @@ export class MobileDataLayer implements DataLayer {
 
   async deleteHighlight(id: string): Promise<void> {
     await deleteFullHighlightById(id);
+    notifyDurableDataChanged('highlight');
     void removeHighlightFromResonance(id);
   }
 
-  async saveBookmark(verseRef: string, label?: string) {
-    return saveBookmark(verseRef, label);
+  async saveBookmark(
+    verseRef: string,
+    label?: string,
+    meta?: { bookId?: string | null; chapterId?: string | null; passageId?: number | null }
+  ) {
+    await saveBookmark(verseRef, label, meta);
+    notifyDurableDataChanged('bookmark');
   }
 
   async removeBookmark(verseRef: string) {
-    return removeBookmark(verseRef);
+    await removeBookmark(verseRef);
+    notifyDurableDataChanged('bookmark');
   }
 
   async getBookmarks() {
@@ -482,7 +492,8 @@ export class MobileDataLayer implements DataLayer {
   }
 
   async saveReadingProgress(progress: ReadingProgress): Promise<void> {
-    return saveReadingProgress(progress);
+    await saveReadingProgress(progress);
+    notifyDurableDataChanged('reading_progress');
   }
 
   async findResonance(

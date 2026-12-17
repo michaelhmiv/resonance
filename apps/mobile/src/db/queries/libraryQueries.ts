@@ -19,6 +19,8 @@ import type {
   LibraryPassage,
   PersonalEmbeddingStatus,
   PersonalSourceFormat,
+  PersonalSourceOrigin,
+  PersonalSyncStatus,
   PersonalWorkMetadata,
   PersonalWorkMetadataPatch,
 } from '@resonance/core';
@@ -43,6 +45,8 @@ interface BookJoinedRow {
   embedded_chunks: number | null;
   total_chunks: number | null;
   ocr_required: number | null;
+  sync_status?: string | null;
+  source_origin?: string | null;
 }
 
 interface PersonalBookFullRow extends BookJoinedRow {
@@ -50,6 +54,9 @@ interface PersonalBookFullRow extends BookJoinedRow {
   local_file_path: string | null;
   file_size_bytes: number;
   file_hash: string;
+  content_sha256?: string | null;
+  source_uri?: string | null;
+  source_mtime_ms?: number | null;
   embedding_model: string | null;
   last_error: string | null;
   warnings_json: string | null;
@@ -104,6 +111,22 @@ function packageLabel(packageId: string, collectionName?: string | null): string
   return packageId.replace(/[_-]+/g, ' ');
 }
 
+function normalizeSourceOrigin(raw: string | null | undefined): PersonalSourceOrigin {
+  if (
+    raw === 'google_drive_saf' ||
+    raw === 'folder_sync' ||
+    raw === 'paste' ||
+    raw === 'local'
+  ) {
+    return raw;
+  }
+  return 'local';
+}
+
+function normalizeSyncStatus(raw: string | null | undefined): PersonalSyncStatus {
+  return raw === 'needs_source_file' ? 'needs_source_file' : 'ready';
+}
+
 function rowToLibraryBook(r: BookJoinedRow): LibraryBook {
   const isPersonal = r.source === 'personal' || r.source_format !== null;
   return {
@@ -124,6 +147,8 @@ function rowToLibraryBook(r: BookJoinedRow): LibraryBook {
     embeddedChunks: r.embedded_chunks ?? 0,
     totalChunks: r.total_chunks ?? 0,
     ocrRequired: r.ocr_required === 1,
+    syncStatus: isPersonal ? normalizeSyncStatus(r.sync_status) : null,
+    sourceOrigin: isPersonal ? normalizeSourceOrigin(r.source_origin) : null,
   };
 }
 
@@ -141,6 +166,11 @@ function rowToPersonalMeta(r: PersonalBookFullRow): PersonalWorkMetadata {
     localFilePath: r.local_file_path,
     fileSizeBytes: r.file_size_bytes ?? 0,
     fileHash: r.file_hash,
+    contentSha256: r.content_sha256 ?? null,
+    sourceOrigin: normalizeSourceOrigin(r.source_origin),
+    sourceUri: r.source_uri ?? null,
+    sourceMtimeMs: r.source_mtime_ms ?? null,
+    syncStatus: normalizeSyncStatus(r.sync_status),
     includeInResonance: r.include_in_resonance !== 0,
     embeddingStatus: (r.embedding_status as PersonalEmbeddingStatus) ?? 'pending',
     embeddedChunks: r.embedded_chunks ?? 0,
@@ -153,6 +183,18 @@ function rowToPersonalMeta(r: PersonalBookFullRow): PersonalWorkMetadata {
     updatedAt: r.updated_at,
   };
 }
+
+const PERSONAL_BOOK_SELECT_COLS = `
+  b.id, b.title, b.author, b.era, b.package_id, b.source,
+  pb.source_format, pb.source_filename, pb.local_file_path,
+  pb.file_size_bytes, pb.file_hash, pb.content_sha256,
+  pb.source_origin, pb.source_uri, pb.source_mtime_ms, pb.sync_status,
+  pb.collection, pb.tags_json,
+  pb.notes, pb.include_in_resonance, pb.embedding_status,
+  pb.embedded_chunks, pb.total_chunks, pb.embedding_model,
+  pb.last_error, pb.ocr_required, pb.warnings_json,
+  pb.imported_at, pb.updated_at
+`;
 
 /**
  * Returns all installed Library (voice + personal) works, grouped by package
@@ -167,7 +209,8 @@ export async function getLibraryPackages(): Promise<LibraryPackage[]> {
       `SELECT b.id, b.title, b.author, b.era, b.package_id, b.source,
               pb.source_format, pb.collection, pb.tags_json, pb.notes,
               pb.include_in_resonance, pb.embedding_status,
-              pb.embedded_chunks, pb.total_chunks, pb.ocr_required
+              pb.embedded_chunks, pb.total_chunks, pb.ocr_required,
+              pb.sync_status, pb.source_origin
        FROM books b
        LEFT JOIN personal_books pb ON pb.book_id = b.id
        WHERE b.type = 'voice'
@@ -209,7 +252,8 @@ export async function getLibraryBook(bookId: string): Promise<LibraryBook | null
       `SELECT b.id, b.title, b.author, b.era, b.package_id, b.source,
               pb.source_format, pb.collection, pb.tags_json, pb.notes,
               pb.include_in_resonance, pb.embedding_status,
-              pb.embedded_chunks, pb.total_chunks, pb.ocr_required
+              pb.embedded_chunks, pb.total_chunks, pb.ocr_required,
+              pb.sync_status, pb.source_origin
        FROM books b
        LEFT JOIN personal_books pb ON pb.book_id = b.id
        WHERE b.id = ? AND b.type = 'voice';`,
@@ -245,13 +289,7 @@ export async function getPersonalWorks(): Promise<PersonalWorkMetadata[]> {
   if (!db) return [];
   try {
     const rows = await db.getAllAsync<PersonalBookFullRow>(
-      `SELECT b.id, b.title, b.author, b.era, b.package_id, b.source,
-              pb.source_format, pb.source_filename, pb.local_file_path,
-              pb.file_size_bytes, pb.file_hash, pb.collection, pb.tags_json,
-              pb.notes, pb.include_in_resonance, pb.embedding_status,
-              pb.embedded_chunks, pb.total_chunks, pb.embedding_model,
-              pb.last_error, pb.ocr_required, pb.warnings_json,
-              pb.imported_at, pb.updated_at
+      `SELECT ${PERSONAL_BOOK_SELECT_COLS}
        FROM personal_books pb
        JOIN books b ON b.id = pb.book_id
        ORDER BY pb.updated_at DESC;`
@@ -267,13 +305,7 @@ export async function getPersonalWork(bookId: string): Promise<PersonalWorkMetad
   if (!db) return null;
   try {
     const row = await db.getFirstAsync<PersonalBookFullRow>(
-      `SELECT b.id, b.title, b.author, b.era, b.package_id, b.source,
-              pb.source_format, pb.source_filename, pb.local_file_path,
-              pb.file_size_bytes, pb.file_hash, pb.collection, pb.tags_json,
-              pb.notes, pb.include_in_resonance, pb.embedding_status,
-              pb.embedded_chunks, pb.total_chunks, pb.embedding_model,
-              pb.last_error, pb.ocr_required, pb.warnings_json,
-              pb.imported_at, pb.updated_at
+      `SELECT ${PERSONAL_BOOK_SELECT_COLS}
        FROM personal_books pb
        JOIN books b ON b.id = pb.book_id
        WHERE pb.book_id = ?;`,
@@ -288,26 +320,105 @@ export async function getPersonalWork(bookId: string): Promise<PersonalWorkMetad
 export async function findPersonalWorkByHash(
   fileHash: string
 ): Promise<PersonalWorkMetadata | null> {
+  return findPersonalWorkByAnyHash({ fileHash });
+}
+
+/**
+ * Find an existing personal work (including restored metadata stubs) by either
+ * cryptographic SHA-256 (`content_sha256`) or legacy FNV64 (`file_hash`).
+ */
+export async function findPersonalWorkByAnyHash(params: {
+  contentSha256?: string | null;
+  fileHash?: string | null;
+}): Promise<PersonalWorkMetadata | null> {
   const db = getDatabase();
   if (!db) return null;
+  const sha = params.contentSha256?.trim().toLowerCase() || null;
+  const fnv = params.fileHash?.trim() || null;
+  if (!sha && !fnv) return null;
+
+  try {
+    if (sha) {
+      const bySha = await db.getFirstAsync<PersonalBookFullRow>(
+        `SELECT ${PERSONAL_BOOK_SELECT_COLS}
+         FROM personal_books pb
+         JOIN books b ON b.id = pb.book_id
+         WHERE LOWER(pb.content_sha256) = ? OR LOWER(pb.file_hash) = ?
+         LIMIT 1;`,
+        [sha, sha]
+      );
+      if (bySha) return rowToPersonalMeta(bySha);
+    }
+    if (fnv) {
+      const byFnv = await db.getFirstAsync<PersonalBookFullRow>(
+        `SELECT ${PERSONAL_BOOK_SELECT_COLS}
+         FROM personal_books pb
+         JOIN books b ON b.id = pb.book_id
+         WHERE pb.file_hash = ?
+         LIMIT 1;`,
+        [fnv]
+      );
+      if (byFnv) return rowToPersonalMeta(byFnv);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function findPersonalWorkBySourceUri(
+  sourceUri: string
+): Promise<PersonalWorkMetadata | null> {
+  const db = getDatabase();
+  if (!db || !sourceUri) return null;
   try {
     const row = await db.getFirstAsync<PersonalBookFullRow>(
-      `SELECT b.id, b.title, b.author, b.era, b.package_id, b.source,
-              pb.source_format, pb.source_filename, pb.local_file_path,
-              pb.file_size_bytes, pb.file_hash, pb.collection, pb.tags_json,
-              pb.notes, pb.include_in_resonance, pb.embedding_status,
-              pb.embedded_chunks, pb.total_chunks, pb.embedding_model,
-              pb.last_error, pb.ocr_required, pb.warnings_json,
-              pb.imported_at, pb.updated_at
+      `SELECT ${PERSONAL_BOOK_SELECT_COLS}
        FROM personal_books pb
        JOIN books b ON b.id = pb.book_id
-       WHERE pb.file_hash = ?
+       WHERE pb.source_uri = ?
        LIMIT 1;`,
-      [fileHash]
+      [sourceUri]
     );
     return row ? rowToPersonalMeta(row) : null;
   } catch {
     return null;
+  }
+}
+
+/** Silently update the last known source URI/mtime/hash when a file moved or renamed in Drive. */
+export async function updatePersonalWorkSourceLink(
+  bookId: string,
+  patch: {
+    sourceUri?: string | null;
+    sourceMtimeMs?: number | null;
+    sourceOrigin?: PersonalSourceOrigin;
+    contentSha256?: string | null;
+    sourceFilename?: string | null;
+  }
+): Promise<void> {
+  const db = getDatabase();
+  if (!db) return;
+  try {
+    await db.runAsync(
+      `UPDATE personal_books
+       SET source_uri = COALESCE(?, source_uri),
+           source_mtime_ms = COALESCE(?, source_mtime_ms),
+           source_origin = COALESCE(?, source_origin),
+           content_sha256 = COALESCE(?, content_sha256),
+           source_filename = COALESCE(?, source_filename)
+       WHERE book_id = ?;`,
+      [
+        patch.sourceUri ?? null,
+        patch.sourceMtimeMs ?? null,
+        patch.sourceOrigin ?? null,
+        patch.contentSha256 ?? null,
+        patch.sourceFilename ?? null,
+        bookId,
+      ]
+    );
+  } catch {
+    // Non-fatal bookkeeping
   }
 }
 
@@ -324,10 +435,17 @@ export interface SavePersonalWorkInput {
   localFilePath: string | null;
   fileSizeBytes: number;
   fileHash: string;
+  contentSha256?: string | null;
+  sourceOrigin?: PersonalSourceOrigin;
+  sourceUri?: string | null;
+  sourceMtimeMs?: number | null;
+  syncStatus?: PersonalSyncStatus;
   includeInResonance: boolean;
   ocrRequired: boolean;
   warnings: string[];
   chunks: ChunkedPassage[];
+  importedAt?: number;
+  updatedAt?: number;
 }
 
 function sqlLiteral(value: string): string {
@@ -335,9 +453,10 @@ function sqlLiteral(value: string): string {
 }
 
 /**
- * Persist a newly imported personal work and all its chunks into `books`,
- * `passages`, and `personal_books` using 400-row batched multi-value INSERTs
- * so large books import in milliseconds without holding a long SQLite lock.
+ * Persist a newly imported (or stub-hydrated) personal work and all its chunks
+ * into `books`, `passages`, and `personal_books` using 400-row batched
+ * multi-value INSERTs so large books import in milliseconds without holding a
+ * long SQLite lock.
  */
 export async function savePersonalWork(
   input: SavePersonalWorkInput
@@ -346,7 +465,11 @@ export async function savePersonalWork(
   if (!db) throw new Error('Database not initialized');
 
   const now = Date.now();
+  const importedAt = input.importedAt ?? now;
+  const updatedAt = input.updatedAt ?? now;
   const packageId = personalPackageIdForCollection(input.collection);
+  const syncStatus: PersonalSyncStatus = input.syncStatus ?? 'ready';
+  const sourceOrigin: PersonalSourceOrigin = input.sourceOrigin ?? 'local';
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
@@ -361,7 +484,7 @@ export async function savePersonalWork(
       ]
     );
 
-    // Clear old passages/vectors if replacing an existing personal work ID
+    // Clear old passages/vectors if replacing/hydrating an existing personal work ID
     await db.runAsync(`DELETE FROM passage_vectors WHERE book_id = ?;`, [input.bookId]);
     await db.runAsync(`DELETE FROM passages WHERE book_id = ?;`, [input.bookId]);
 
@@ -384,11 +507,13 @@ export async function savePersonalWork(
     await db.runAsync(
       `INSERT OR REPLACE INTO personal_books (
          book_id, source_format, source_filename, local_file_path,
-         file_size_bytes, file_hash, collection, tags_json, notes,
+         file_size_bytes, file_hash, content_sha256, source_origin,
+         source_uri, source_mtime_ms, sync_status,
+         collection, tags_json, notes,
          include_in_resonance, embedding_status, embedded_chunks,
          total_chunks, embedding_model, last_error, ocr_required,
          warnings_json, imported_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?);`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?);`,
       [
         input.bookId,
         input.sourceFormat,
@@ -396,6 +521,11 @@ export async function savePersonalWork(
         input.localFilePath,
         input.fileSizeBytes,
         input.fileHash,
+        input.contentSha256 ?? null,
+        sourceOrigin,
+        input.sourceUri ?? null,
+        input.sourceMtimeMs ?? null,
+        syncStatus,
         input.collection.trim() || 'Personal Library',
         JSON.stringify(input.tags),
         input.notes.trim(),
@@ -403,8 +533,8 @@ export async function savePersonalWork(
         input.chunks.length,
         input.ocrRequired ? 1 : 0,
         JSON.stringify(input.warnings),
-        now,
-        now,
+        importedAt,
+        updatedAt,
       ]
     );
   });
@@ -412,6 +542,23 @@ export async function savePersonalWork(
   const saved = await getPersonalWork(input.bookId);
   if (!saved) throw new Error('Failed to load saved personal work');
   return saved;
+}
+
+/**
+ * Persist a lightweight metadata stub for a restored personal book whose source
+ * binary lives in the user's Google Drive / connected folder. Preserves the
+ * exact original `book_id` and hashes so folder sync hydrates it in place and
+ * reconnects 100% of highlights, margin notes, bookmarks, and reading progress.
+ */
+export async function savePersonalWorkStub(
+  input: Omit<SavePersonalWorkInput, 'chunks' | 'localFilePath' | 'syncStatus'>
+): Promise<PersonalWorkMetadata> {
+  return savePersonalWork({
+    ...input,
+    localFilePath: null,
+    syncStatus: 'needs_source_file',
+    chunks: [],
+  });
 }
 
 /** Update user-editable metadata for an imported personal work. */

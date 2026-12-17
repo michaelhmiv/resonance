@@ -287,29 +287,62 @@ export async function exportJournalToFile(): Promise<JournalExport> {
 // ── Destructive actions ───────────────────────────────────────────────────
 
 /**
- * Delete every journal text segment (and, via CASCADE, its vectors) and remove
- * user-created journals, resetting cleanly to Main Journal (Req 15).
+ * Delete all journal segments (text, voice, photo, video, dividers), clean local
+ * diary media files, record sync tombstones, and reset cleanly to Main Journal.
  */
 export async function clearAllJournalData(): Promise<number> {
   const db = getDatabase();
   if (!db) return 0;
   try {
-    const userJournals = await db.getAllAsync<{ id: string }>(
-      `SELECT id FROM journals WHERE is_main = 0 AND id != ?;`,
-      [MAIN_JOURNAL_ID]
-    );
-    const result = await db.runAsync(
-      `DELETE FROM journal_segments WHERE segment_type = 'text';`
-    );
-    await db.runAsync(
-      `DELETE FROM journals WHERE is_main = 0 AND id != ?;`,
-      [MAIN_JOURNAL_ID]
-    );
-    for (const j of userJournals) {
-      await recordTombstone('journal', j.id, db);
+    // Ensure no pending debounced edits race back in after clearing
+    await useJournalStore.getState().flush().catch(() => {});
+
+    const [userJournals, allSegments, allMedia] = await Promise.all([
+      db.getAllAsync<{ id: string }>(
+        `SELECT id FROM journals WHERE is_main = 0 AND id != ?;`,
+        [MAIN_JOURNAL_ID]
+      ),
+      db.getAllAsync<{ id: string }>(`SELECT id FROM journal_segments;`),
+      db
+        .getAllAsync<{ id: string; local_uri: string; thumb_uri: string | null }>(
+          `SELECT id, local_uri, thumb_uri FROM diary_media;`
+        )
+        .catch(() => []),
+    ]);
+
+    for (const m of allMedia) {
+      if (m.local_uri) {
+        await FileSystem.deleteAsync(m.local_uri, { idempotent: true }).catch(() => {});
+      }
+      if (m.thumb_uri && m.thumb_uri !== m.local_uri) {
+        await FileSystem.deleteAsync(m.thumb_uri, { idempotent: true }).catch(() => {});
+      }
     }
+
+    let removedChanges = 0;
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(`DELETE FROM diary_media;`).catch(() => {});
+      const result = await db.runAsync(`DELETE FROM journal_segments;`);
+      removedChanges = result.changes;
+      await db.runAsync(
+        `DELETE FROM journals WHERE is_main = 0 AND id != ?;`,
+        [MAIN_JOURNAL_ID]
+      );
+      for (const s of allSegments) {
+        await recordTombstone('journal_segment', s.id, db);
+      }
+      for (const m of allMedia) {
+        await recordTombstone('diary_media', m.id, db);
+      }
+      for (const j of userJournals) {
+        await recordTombstone('journal', j.id, db);
+      }
+    });
+
     await useJournalStore.getState().load(db).catch(() => {});
-    return result.changes;
+    const { notifyDurableDataChanged } = await import('../../backup/backupDirtyNotifier');
+    notifyDurableDataChanged('journal');
+    return removedChanges;
   } catch {
     return 0;
   }

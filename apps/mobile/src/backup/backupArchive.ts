@@ -14,6 +14,7 @@ import Constants from 'expo-constants';
 import {
   BACKUP_FORMAT_VERSION,
   assertSupportedBackupFormat,
+  buildMarkdownVaultFiles,
   createZipArchive,
   decryptBackupBytes,
   encryptBackupBytes,
@@ -47,6 +48,7 @@ export async function writeBackupArchiveFile(params: {
   state: BackupDurableState;
   blobs: LocalBlobRef[];
   encryption?: { dataKey: Uint8Array; header: BackupCryptoHeader } | null;
+  bookLookup?: Record<string, { title: string; author?: string | null }>;
 }): Promise<{ path: string; manifest: BackupManifest; sizeBytes: number }> {
   await ensureBackupsDir();
 
@@ -88,6 +90,27 @@ export async function writeBackupArchiveFile(params: {
       totalBlobBytes += raw.byteLength;
     } catch {
       // Skip unreadable file without aborting state backup
+    }
+  }
+
+  // Dual-readable zero-lock-in archive: for unencrypted `.resbackup` ZIPs, also
+  // bundle the lightweight `readable/` Markdown Vault so users can inspect every
+  // journal entry, transcript, highlight, note, and bookmark in any text editor
+  // decades from now without Resonance installed.
+  if (!encrypted) {
+    try {
+      const vault = buildMarkdownVaultFiles(params.state, {
+        includeMediaLinks: false,
+        bookLookup: params.bookLookup,
+      });
+      for (const mdFile of vault.files) {
+        entries.push({
+          name: `readable/${mdFile.relativePath}`,
+          data: utf8Encoder.encode(mdFile.content),
+        });
+      }
+    } catch {
+      // Non-fatal: machine-readable state.json is still intact
     }
   }
 

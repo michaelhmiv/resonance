@@ -240,7 +240,7 @@ try {
   );
 
   // ── 5. SQLite Migration v8 schema contract ─────────────────────────────────
-  assert.equal(mobileSchema.CURRENT_SCHEMA_VERSION, 8, 'CURRENT_SCHEMA_VERSION must be 8');
+  assert.ok(mobileSchema.CURRENT_SCHEMA_VERSION >= 8, 'CURRENT_SCHEMA_VERSION must be >= 8');
   const mig8 = mobileSchema.MIGRATIONS.find((m) => m.version === 8);
   assert.ok(mig8, 'Migration v8 must exist');
   assert.ok(mig8.sql.includes('CREATE TABLE IF NOT EXISTS journals'), 'Migration v8 creates journals table');

@@ -38,8 +38,9 @@ export const PORTABLE_SETTINGS_ALLOWLIST: readonly string[] = [
   'reading_translation',
   'theme',
   'text_scale',
-  'reduce_motion',
   'auto_embed_personal_files',
+  'personal_auto_scan_frequency',
+  'personal_auto_import_enabled',
   'or_quality_tier',
   'or_routing_mode',
   'or_features_json',
@@ -234,7 +235,12 @@ export interface BackupPersonalBook {
   source_format: string;
   source_filename: string;
   file_size_bytes: number;
+  /** Legacy FNV64 content fingerprint (never overwritten by SHA-256). */
   file_hash: string;
+  /** Cryptographic SHA-256 hex of raw source bytes for move/restore re-linking. */
+  content_sha256?: string | null;
+  /** Origin (`'local' | 'folder_sync' | 'google_drive_saf' | 'paste'`). */
+  source_origin?: string | null;
   collection: string;
   tags_json: string;
   notes: string;
@@ -395,6 +401,8 @@ export interface RestoreSummary {
   bookmarksMerged: number;
   personalBooksAdded: number;
   personalBooksRestoredFiles: number;
+  /** Count of restored personal books saved as metadata stubs awaiting connected folder re-hydration. */
+  personalBooksStubbed?: number;
   diaryMediaRestoredFiles: number;
   settingsApplied: boolean;
   snapshotPath: string | null;
