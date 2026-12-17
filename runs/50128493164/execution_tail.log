@@ -1,0 +1,46 @@
+[colab] Creating runtime runtimes/res-6610e097e029 (VARIANT_GPU, A100, SHAPE_STANDARD) [attempt 1/2]...
+[colab] Waiting for operation operations/707f9ed0-6da1-4a08-9d8e-8715f14e0355...
+[colab] Waiting for operation operations/707f9ed0-6da1-4a08-9d8e-8715f14e0355...
+[colab] Runtime ready: runtimes/res-6610e097e029
+[colab] Uploading bundle (15.92 MiB, 4 chunk(s)) from 2 path(s)...
+[colab] Uploaded chunk 1/4 (res_bundle_42eb7921.part0000)
+[colab] Uploaded chunk 2/4 (res_bundle_42eb7921.part0001)
+[colab] Uploaded chunk 3/4 (res_bundle_42eb7921.part0002)
+[colab] Uploaded chunk 4/4 (res_bundle_42eb7921.part0003)
+[colab] Uploaded target script (res_job_a158c88b_target.py)
+[colab] Uploaded bootstrap script (_res_bootstrap_res_job_a158c88b.py)
+[jupyter] Started kernel 18409aa7-a788-42ca-bd67-bd7f4519aa03 on runtimes/res-6610e097e029 (launch attempt 1/4)
+[colab] Bootstrap spawned pid=1090 from /_res_bootstrap_res_job_a158c88b.py
+[jupyter] Launch execute_reply status=ok
+[colab] Confirmed detached bootstrap running (res_job_a158c88b.status.json).
+[bootstrap] Root dir: / | Workdir: /content/resonance_job
+[bootstrap] Unpacking 4 bundle chunk(s) into /content/resonance_job...
+[bootstrap] Bundle unpacked successfully.
+[bootstrap] Running: ['/usr/bin/python3', '-u', '/content/resonance_job/train_minilm_reranker.py', '--epochs', '3']
+[setup] Installing missing packages: ['onnx', 'onnxruntime']
+[train] Device: cuda | Base model: nreimers/MiniLM-L6-H384-uncased
+[train] Building dataset: /usr/bin/python3 scripts/reranker/build_reranker_data.py --data-dir scripts/phase4-iter3/data --out-dir reranker_data --max-train-rows 20000 --max-dev-rows 2500 --mundane-train 2500 --mundane-dev 300 --seed 42
+[data] Loading passages from scripts/phase4-iter3/data/passages3.jsonl...
+[data] passages3.jsonl sample schema: {ref:str(len=17, '1 Chronicles 10:1'), text:str(len=135, 'Now the Philistines fought against Israe')}
+[data] Loaded 42074 passages.
+[data] train3.jsonl sample schema: {id:str(len=9, 'tsk-01079'), source:str(len=3, 'tsk'), query:str(len=184, 'Therefore thus says the Lord Yahweh, "Be'), positive_refs:list(len=1), negative_refs:list(len=3), teacher:dict({'Ephesians 2:20': 0.7913, 'Jeremiah 51:10': 0.7585, 'Psalms 132:13-16': 0.8025, 'Deuteronomy 27:2': 0.7429})}
+[data] WARNING: extracted 0 rows from train3.jsonl. Sample row: {id:str(len=9, 'tsk-01079'), source:str(len=3, 'tsk'), query:str(len=184, 'Therefore thus says the Lord Yahweh, "Be'), positive_refs:list(len=1), negative_refs:list(len=3), teacher:dict({'Ephesians 2:20': 0.7913, 'Jeremiah 51:10': 0.7585, 'Psalms 132:13-16': 0.8025, 'Deuteronomy 27:2': 0.7429})}
+[data] dev3.jsonl sample schema: {id:str(len=17, 'spurgeon-jan04-pm'), source:str(len=8, 'spurgeon'), query:str(len=926, 'This morning our desires went forth for '), positive_refs:list(len=1), negative_refs:list(len=8), teacher:dict({'Genesis 42:8': 0.7721, 'Romans 11:34': 0.704, 'Ephesians 1:15-19': 0.692, '1 Thessalonians 2:8-11': 0.7353, 'Genesis 3:5': 0.6614, '1 Thessalonians 1:2-8': 0.6918, '1 John 3:19': 0.6915, '2 Peter 1:2-8': 0.6893, '1 John 1:1-5': 0.692})}
+[data] WARNING: extracted 0 rows from dev3.jsonl. Sample row: {id:str(len=17, 'spurgeon-jan04-pm'), source:str(len=8, 'spurgeon'), query:str(len=926, 'This morning our desires went forth for '), positive_refs:list(len=1), negative_refs:list(len=8), teacher:dict({'Genesis 42:8': 0.7721, 'Romans 11:34': 0.704, 'Ephesians 1:15-19': 0.692, '1 Thessalonians 2:8-11': 0.7353, 'Genesis 3:5': 0.6614, '1 Thessalonians 1:2-8': 0.6918, '1 John 3:19': 0.6915, '2 Peter 1:2-8': 0.6893, '1 John 1:1-5': 0.692})}
+Extracted 0 non-mundane rows (train=0, dev=0). Check sample schema logged above.
+Traceback (most recent call last):
+  File "/content/resonance_job/train_minilm_reranker.py", line 467, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/content/resonance_job/train_minilm_reranker.py", line 309, in main
+    subprocess.check_call(cmd)
+    ~~~~~~~~~~~~~~~~~~~~~^^^^^
+  File "/usr/lib/python3.13/subprocess.py", line 420, in check_call
+    raise CalledProcessError(retcode, cmd)
+subprocess.CalledProcessError: Command '['/usr/bin/python3', 'scripts/reranker/build_reranker_data.py', '--data-dir', 'scripts/phase4-iter3/data', '--out-dir', 'reranker_data', '--max-train-rows', '20000', '--max-dev-rows', '2500', '--mundane-train', '2500', '--mundane-dev', '300', '--seed', '42']' returned non-zero exit status 1.
+[bootstrap] Target script exited with code 1.
+[bootstrap] Packed /content/resonance_job/colab-output -> 0 chunk(s)
+[bootstrap] Packed /content/resonance_job/colab-artifacts -> 0 chunk(s)
+[colab] Detached job finished with returncode=1
+[colab] ERROR: Remote job exited with returncode=1
+[colab] Deleting runtime runtimes/res-6610e097e029...
