@@ -60,14 +60,7 @@ on:
         required: false
         type: string
         default: ""
-  push:
-    branches:
-      - "colab-dispatch/**"
-    paths:
-      - "scripts/colab/dispatch.json"
   pull_request:
-    branches:
-      - "main"
     paths:
       - "scripts/colab/dispatch.json"
 
@@ -78,7 +71,7 @@ permissions:
 jobs:
   run-colab-gpu:
     name: Run Headless Colab Job
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'colab-dispatch/')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'colab-dispatch/')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -103,16 +96,16 @@ jobs:
         id: cfg
         env:
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_SCRIPT_PATH: ${{ inputs.script_path }}
-          INPUT_VARIANT: ${{ inputs.variant }}
-          INPUT_ACCELERATOR: ${{ inputs.accelerator }}
-          INPUT_SHAPE: ${{ inputs.shape }}
-          INPUT_UPLOAD_PATHS: ${{ inputs.upload_paths }}
-          INPUT_SCRIPT_ARGS: ${{ inputs.script_args }}
-          INPUT_PUBLISH_RELEASE_TAG: ${{ inputs.publish_release_tag }}
-          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
-          INPUT_KEEP_RUNTIME: ${{ inputs.keep_runtime }}
-          INPUT_TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+          INPUT_SCRIPT_PATH: ${{ github.event.inputs.script_path }}
+          INPUT_VARIANT: ${{ github.event.inputs.variant }}
+          INPUT_ACCELERATOR: ${{ github.event.inputs.accelerator }}
+          INPUT_SHAPE: ${{ github.event.inputs.shape }}
+          INPUT_UPLOAD_PATHS: ${{ github.event.inputs.upload_paths }}
+          INPUT_SCRIPT_ARGS: ${{ github.event.inputs.script_args }}
+          INPUT_PUBLISH_RELEASE_TAG: ${{ github.event.inputs.publish_release_tag }}
+          INPUT_TIMEOUT_MINUTES: ${{ github.event.inputs.timeout_minutes }}
+          INPUT_KEEP_RUNTIME: ${{ github.event.inputs.keep_runtime }}
+          INPUT_TRACKING_ISSUE: ${{ github.event.inputs.tracking_issue }}
         run: |
           python - <<'PY'
           import json, os
@@ -147,7 +140,7 @@ jobs:
               "tracking_issue": "",
           }
 
-          if os.environ.get("EVENT_NAME") in ("push", "pull_request"):
+          if os.environ.get("EVENT_NAME") == "pull_request":
               data = json.loads(Path("scripts/colab/dispatch.json").read_text(encoding="utf-8"))
               resolved = {}
               for k in keys:
