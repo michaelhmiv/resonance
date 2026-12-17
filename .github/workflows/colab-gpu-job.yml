@@ -1,0 +1,154 @@
+name: Colab GPU Job
+
+on:
+  workflow_dispatch:
+    inputs:
+      script_path:
+        description: "Repo-relative path to a Python script (.py) or Jupyter notebook (.ipynb)"
+        required: true
+        type: string
+        default: "scripts/phase4-iter3/dev_eval3.py"
+      variant:
+        description: "Colab RuntimeSpec variant"
+        required: true
+        type: choice
+        options:
+          - VARIANT_GPU
+          - VARIANT_CPU
+          - VARIANT_TPU
+        default: "VARIANT_GPU"
+      accelerator:
+        description: "Accelerator model name (e.g. T4, L4, A100, NONE for CPU)"
+        required: true
+        type: string
+        default: "T4"
+      shape:
+        description: "Colab RuntimeSpec shape"
+        required: true
+        type: choice
+        options:
+          - SHAPE_STANDARD
+          - SHAPE_HIGHMEM
+        default: "SHAPE_STANDARD"
+      script_args:
+        description: "Optional CLI arguments passed to the .py script"
+        required: false
+        type: string
+        default: ""
+      runtime_version:
+        description: "Optional Colab runtime image version (empty = latest)"
+        required: false
+        type: string
+        default: ""
+      timeout_minutes:
+        description: "Maximum execution time in minutes"
+        required: false
+        type: string
+        default: "60"
+      reuse_runtime_id:
+        description: "Optional existing RFC-1034 runtime ID to reuse instead of creating a new one"
+        required: false
+        type: string
+        default: ""
+      keep_runtime:
+        description: "Skip automatic runtime deletion after completion (debug/reuse only)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  run-colab-gpu:
+    name: Run Headless Colab Job
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      COLAB_CLIENT_ID: ${{ secrets.COLAB_CLIENT_ID }}
+      COLAB_CLIENT_SECRET: ${{ secrets.COLAB_CLIENT_SECRET }}
+      COLAB_REFRESH_TOKEN: ${{ secrets.COLAB_REFRESH_TOKEN }}
+      COLAB_QUOTA_PROJECT: ${{ secrets.COLAB_QUOTA_PROJECT }}
+      RUNTIME_STATE_FILE: ${{ runner.temp }}/colab_runtime_name.txt
+      OUTPUT_DIR: colab-output
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install runner dependencies
+        run: python -m pip install --upgrade pip requests websocket-client
+
+      - name: Validate required secrets
+        run: |
+          missing=0
+          for var in COLAB_CLIENT_ID COLAB_CLIENT_SECRET COLAB_REFRESH_TOKEN; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub Secret: $var"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "See docs/resonance/colab-gpu-workflow.md for one-time setup instructions."
+            exit 1
+          fi
+
+      - name: Provision Colab runtime and execute job
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          ARGS=(
+            --script "$SCRIPT_PATH"
+            --variant "$VARIANT"
+            --accelerator "$ACCELERATOR"
+            --shape "$SHAPE"
+            --timeout-minutes "$TIMEOUT_MINUTES"
+            --output-dir "$OUTPUT_DIR"
+            --state-file "$RUNTIME_STATE_FILE"
+          )
+          if [ -n "$SCRIPT_ARGS" ]; then
+            ARGS+=(--args "$SCRIPT_ARGS")
+          fi
+          if [ -n "$RUNTIME_VERSION" ]; then
+            ARGS+=(--runtime-version "$RUNTIME_VERSION")
+          fi
+          if [ -n "$REUSE_RUNTIME_ID" ]; then
+            ARGS+=(--reuse-runtime-id "$REUSE_RUNTIME_ID")
+          fi
+          if [ "$KEEP_RUNTIME" = "true" ]; then
+            ARGS+=(--keep-runtime)
+          fi
+          python scripts/colab/run_colab_job.py "${ARGS[@]}"
+        env:
+          SCRIPT_PATH: ${{ inputs.script_path }}
+          VARIANT: ${{ inputs.variant }}
+          ACCELERATOR: ${{ inputs.accelerator }}
+          SHAPE: ${{ inputs.shape }}
+          SCRIPT_ARGS: ${{ inputs.script_args }}
+          RUNTIME_VERSION: ${{ inputs.runtime_version }}
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          REUSE_RUNTIME_ID: ${{ inputs.reuse_runtime_id }}
+          KEEP_RUNTIME: ${{ inputs.keep_runtime }}
+
+      - name: Cleanup Colab runtime (safety net)
+        if: always() && inputs.keep_runtime != true && inputs.reuse_runtime_id == ''
+        run: |
+          if [ -f "$RUNTIME_STATE_FILE" ] && [ -s "$RUNTIME_STATE_FILE" ]; then
+            echo "Ensuring Colab runtime from $RUNTIME_STATE_FILE is deleted..."
+            python scripts/colab/run_colab_job.py --cleanup-only --state-file "$RUNTIME_STATE_FILE"
+          else
+            echo "No created runtime recorded for cleanup."
+          fi
+
+      - name: Upload job logs and artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: colab-gpu-job-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.OUTPUT_DIR }}
+          if-no-files-found: warn
+          retention-days: 14

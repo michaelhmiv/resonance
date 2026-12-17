@@ -1,0 +1,65 @@
+name: Colab API Smoke Test
+
+on:
+  pull_request:
+    paths:
+      - "scripts/colab/**"
+      - ".github/workflows/colab-gpu-job.yml"
+      - ".github/workflows/colab-smoke-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list-specs:
+    name: Colab API Auth & List Specs (No GPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      COLAB_CLIENT_ID: ${{ secrets.COLAB_CLIENT_ID }}
+      COLAB_CLIENT_SECRET: ${{ secrets.COLAB_CLIENT_SECRET }}
+      COLAB_REFRESH_TOKEN: ${{ secrets.COLAB_REFRESH_TOKEN }}
+      COLAB_QUOTA_PROJECT: ${{ secrets.COLAB_QUOTA_PROJECT }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip requests
+
+      - name: Validate secrets are present
+        run: |
+          missing=0
+          for var in COLAB_CLIENT_ID COLAB_CLIENT_SECRET COLAB_REFRESH_TOKEN; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub Secret: $var"
+              missing=1
+            fi
+          done
+          if [ -z "${COLAB_QUOTA_PROJECT:-}" ]; then
+            echo "::warning::COLAB_QUOTA_PROJECT is not set (optional, but recommended)."
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Test OAuth token exchange and list runtime specs
+        run: |
+          python scripts/colab/run_colab_job.py --list-specs > specs.json
+          python - <<'PY'
+          import json
+          with open("specs.json", encoding="utf-8") as f:
+              specs = json.load(f)
+          eligible = [s.get("key") for s in specs if s.get("eligible")]
+          print(f"Total specs returned: {len(specs)}")
+          print(f"Eligible specs ({len(eligible)}):")
+          for key in eligible:
+              print(f"  - {key}")
+          PY
