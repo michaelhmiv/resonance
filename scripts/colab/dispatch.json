@@ -1,15 +1,13 @@
 {
-  "run_label": "track1-minilm-v1-baseline",
+  "run_label": "track1-minilm-v1-run10",
   "script_path": "scripts/reranker/train_minilm_reranker.py",
   "variant": "VARIANT_GPU",
   "accelerator": "A100",
   "shape": "SHAPE_STANDARD",
+  "fallback_specs": "VARIANT_GPU:A100:SHAPE_HIGHMEM,VARIANT_GPU:L4:SHAPE_STANDARD,VARIANT_GPU:T4:SHAPE_STANDARD",
   "upload_paths": "scripts/reranker scripts/phase4-iter3/data",
   "script_args": "--epochs 3",
   "publish_release_tag": "reranker-minilm-v1",
-  "runtime_version": "",
   "timeout_minutes": "60",
-  "reuse_runtime_id": "",
-  "keep_runtime": false,
-  "tracking_issue": ""
+  "keep_runtime": false
 }
