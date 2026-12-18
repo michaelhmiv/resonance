@@ -29,8 +29,10 @@ import { Feather } from '@expo/vector-icons';
 import {
   MAIN_JOURNAL_ID,
   countJournalEntries,
+  getJournalLayoutMode,
   sortJournalsForSwitcher,
   type Journal,
+  type JournalLayoutMode,
   type JournalSegment,
 } from '@resonance/core';
 import { fontFamilies, radii, spacing, useTheme, type ThemeColors } from '@resonance/theme';
@@ -43,7 +45,7 @@ export interface JournalSwitcherSheetProps {
   segments: JournalSegment[];
   activeJournalId: string;
   onSelectJournal: (journalId: string) => void;
-  onCreateJournal: (name: string) => Promise<Journal>;
+  onCreateJournal: (name: string, layoutMode?: JournalLayoutMode) => Promise<Journal>;
   onRenameJournal: (journalId: string, name: string) => Promise<void>;
   onArchiveJournal: (journalId: string) => Promise<void>;
   onUnarchiveJournal: (journalId: string) => Promise<void>;
@@ -68,6 +70,7 @@ export function JournalSwitcherSheet({
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newLayoutMode, setNewLayoutMode] = useState<JournalLayoutMode>('stream');
   const [submitting, setSubmitting] = useState(false);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -81,6 +84,7 @@ export function JournalSwitcherSheet({
     if (!visible) {
       setCreating(false);
       setNewName('');
+      setNewLayoutMode('stream');
       setRenamingId(null);
       setRenameText('');
       setMenuJournalId(null);
@@ -109,15 +113,16 @@ export function JournalSwitcherSheet({
     if (!trimmed || submitting) return;
     setSubmitting(true);
     try {
-      const created = await onCreateJournal(trimmed);
+      const created = await onCreateJournal(trimmed, newLayoutMode);
       setNewName('');
+      setNewLayoutMode('stream');
       setCreating(false);
       onSelectJournal(created.id);
       onClose();
     } finally {
       setSubmitting(false);
     }
-  }, [newName, submitting, onCreateJournal, onSelectJournal, onClose]);
+  }, [newName, newLayoutMode, submitting, onCreateJournal, onSelectJournal, onClose]);
 
   const handleConfirmRename = useCallback(async () => {
     if (!renamingId || submitting) return;
@@ -266,6 +271,11 @@ export function JournalSwitcherSheet({
             >
               {displayName}
             </Text>
+            {!isMain && getJournalLayoutMode(journal) === 'binder' ? (
+              <View style={styles.binderBadge}>
+                <Text style={styles.binderBadgeText}>Binder</Text>
+              </View>
+            ) : null}
           </View>
 
           <View style={styles.rowRight}>
@@ -388,44 +398,85 @@ export function JournalSwitcherSheet({
 
         {/* ── Inline + New journal ─────────────────────────────────────── */}
         {creating ? (
-          <View style={styles.newJournalCard}>
-            <TextInput
-              value={newName}
-              onChangeText={setNewName}
-              placeholder="Journal name…"
-              placeholderTextColor={colors.placeholder}
-              style={styles.inlineInput}
-              autoFocus
-              maxLength={48}
-              returnKeyType="done"
-              onSubmitEditing={() => void handleCreate()}
-            />
-            <Pressable
-              onPress={() => void handleCreate()}
-              disabled={!newName.trim() || submitting}
-              style={({ pressed }) => [
-                styles.inlineSaveBtn,
-                (!newName.trim() || submitting) && styles.inlineSaveBtnDisabled,
-                pressed && styles.rowPressed,
-              ]}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Create journal"
-            >
-              <Text style={styles.inlineSaveText}>Create</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setCreating(false);
-                setNewName('');
-              }}
-              hitSlop={8}
-              style={({ pressed }) => [styles.iconCancelBtn, pressed && styles.rowPressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel new journal"
-            >
-              <Feather name="x" size={17} color={colors.textTertiary} />
-            </Pressable>
+          <View style={styles.newJournalCardWrap}>
+            <View style={styles.newJournalCard}>
+              <TextInput
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="Journal name…"
+                placeholderTextColor={colors.placeholder}
+                style={styles.inlineInput}
+                autoFocus
+                maxLength={48}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleCreate()}
+              />
+              <Pressable
+                onPress={() => void handleCreate()}
+                disabled={!newName.trim() || submitting}
+                style={({ pressed }) => [
+                  styles.inlineSaveBtn,
+                  (!newName.trim() || submitting) && styles.inlineSaveBtnDisabled,
+                  pressed && styles.rowPressed,
+                ]}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Create journal"
+              >
+                <Text style={styles.inlineSaveText}>Create</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setCreating(false);
+                  setNewName('');
+                  setNewLayoutMode('stream');
+                }}
+                hitSlop={8}
+                style={({ pressed }) => [styles.iconCancelBtn, pressed && styles.rowPressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel new journal"
+              >
+                <Feather name="x" size={17} color={colors.textTertiary} />
+              </Pressable>
+            </View>
+            <View style={styles.layoutToggleRow}>
+              <Pressable
+                onPress={() => setNewLayoutMode('stream')}
+                style={[
+                  styles.layoutToggleOption,
+                  newLayoutMode === 'stream' && styles.layoutToggleOptionActive,
+                ]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: newLayoutMode === 'stream' }}
+              >
+                <Text
+                  style={[
+                    styles.layoutToggleText,
+                    newLayoutMode === 'stream' && styles.layoutToggleTextActive,
+                  ]}
+                >
+                  Daily Stream
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setNewLayoutMode('binder')}
+                style={[
+                  styles.layoutToggleOption,
+                  newLayoutMode === 'binder' && styles.layoutToggleOptionActive,
+                ]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: newLayoutMode === 'binder' }}
+              >
+                <Text
+                  style={[
+                    styles.layoutToggleText,
+                    newLayoutMode === 'binder' && styles.layoutToggleTextActive,
+                  ]}
+                >
+                  Quiet Binder
+                </Text>
+              </Pressable>
+            </View>
           </View>
         ) : (
           <Pressable
@@ -629,16 +680,63 @@ function createStyles(colors: ThemeColors) {
       fontSize: 14.5,
       color: colors.accent,
     },
+    binderBadge: {
+      marginLeft: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    binderBadgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 10.5,
+      color: colors.textTertiary,
+      letterSpacing: 0.2,
+    },
+    newJournalCardWrap: {
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.accentMuted,
+      backgroundColor: colors.surface,
+      overflow: 'hidden',
+    },
     newJournalCard: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
       paddingVertical: 8,
       paddingHorizontal: spacing.md,
-      borderRadius: radii.md,
-      borderWidth: 1,
-      borderColor: colors.accentMuted,
-      backgroundColor: colors.surface,
+    },
+    layoutToggleRow: {
+      flexDirection: 'row',
+      gap: 6,
+      paddingHorizontal: spacing.sm,
+      paddingBottom: spacing.sm,
+      paddingTop: 2,
+    },
+    layoutToggleOption: {
+      flex: 1,
+      paddingVertical: 6,
+      borderRadius: radii.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    layoutToggleOptionActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    layoutToggleText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.textSecondary,
+    },
+    layoutToggleTextActive: {
+      color: colors.surface,
     },
     inlineFormRow: {
       flexDirection: 'row',
