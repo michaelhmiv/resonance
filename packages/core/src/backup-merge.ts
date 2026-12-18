@@ -24,6 +24,8 @@ import {
   type BackupDurableState,
   type BackupHighlight,
   type BackupJournal,
+  type BackupJournalPage,
+  type BackupJournalSection,
   type BackupJournalSegment,
   type BackupJournalSegmentPerson,
   type BackupPersonalBook,
@@ -150,6 +152,7 @@ const DEFAULT_MAIN_JOURNAL: BackupJournal = {
   id: MAIN_JOURNAL_ID,
   name: 'Main Journal',
   is_main: 1,
+  layout_mode: 'stream',
   archived_at: null,
   sort_order: 0,
   created_at: 0,
@@ -189,7 +192,11 @@ export function mergeJournals(
         updated_at: j.updated_at ?? 0,
       });
     } else {
-      byId.set(j.id, { ...j, is_main: 0 });
+      byId.set(j.id, {
+        ...j,
+        is_main: 0,
+        layout_mode: j.layout_mode === 'binder' ? 'binder' : 'stream',
+      });
     }
   }
 
@@ -208,7 +215,11 @@ export function mergeJournals(
     }
     const cur = byId.get(r.id);
     if (!cur || r.updated_at > cur.updated_at) {
-      byId.set(r.id, { ...r, is_main: 0 });
+      byId.set(r.id, {
+        ...r,
+        is_main: 0,
+        layout_mode: r.layout_mode === 'binder' ? 'binder' : 'stream',
+      });
     }
   }
 
@@ -230,6 +241,124 @@ export function mergeJournals(
     journals,
     validJournalIds: new Set(journals.map((j) => j.id)),
   };
+}
+
+export interface JournalSectionsMergeResult {
+  sections: BackupJournalSection[];
+  sectionJournalMap: Map<string, string>;
+}
+
+/**
+ * Deterministic merge of Quiet Binder `journal_sections` (Backup Format v3):
+ *  - LWW by `updated_at`.
+ *  - Honors `'journal_section'` tombstones when `honorTombstones` is true.
+ *  - Drops sections belonging to missing/tombstoned journals.
+ */
+export function mergeJournalSections(
+  local: BackupJournalSection[] = [],
+  remote: BackupJournalSection[] = [],
+  tombstones: BackupTombstone[] = [],
+  honorTombstones = false,
+  validJournalIds?: ReadonlySet<string>
+): JournalSectionsMergeResult {
+  const tombMap = honorTombstones
+    ? buildTombstoneMap(tombstones, 'journal_section')
+    : new Map<string, number>();
+
+  const byId = new Map<string, BackupJournalSection>();
+  for (const s of local) {
+    byId.set(s.id, { ...s });
+  }
+  for (const r of remote) {
+    const cur = byId.get(r.id);
+    if (!cur || r.updated_at > cur.updated_at) {
+      byId.set(r.id, { ...r });
+    }
+  }
+
+  const sections = Array.from(byId.values())
+    .filter((s) => {
+      if (validJournalIds && !validJournalIds.has(s.journal_id)) return false;
+      const deletedAt = tombMap.get(s.id);
+      return deletedAt === undefined || s.updated_at > deletedAt;
+    })
+    .sort((a, b) => {
+      if (a.journal_id !== b.journal_id) return a.journal_id.localeCompare(b.journal_id);
+      if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+      if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+      return a.id.localeCompare(b.id);
+    });
+
+  const sectionJournalMap = new Map<string, string>();
+  for (const s of sections) {
+    sectionJournalMap.set(s.id, s.journal_id);
+  }
+  return { sections, sectionJournalMap };
+}
+
+export interface JournalPagesMergeResult {
+  pages: BackupJournalPage[];
+  pageJournalMap: Map<string, string>;
+}
+
+/**
+ * Deterministic merge of Quiet Binder `journal_pages` (Backup Format v3):
+ *  - LWW by `updated_at`.
+ *  - Honors `'journal_page'` tombstones when `honorTombstones` is true.
+ *  - Drops pages belonging to missing/tombstoned journals.
+ *  - Clears `section_id` to `null` (Unfiled) if the section was deleted or belongs to another journal.
+ */
+export function mergeJournalPages(
+  local: BackupJournalPage[] = [],
+  remote: BackupJournalPage[] = [],
+  tombstones: BackupTombstone[] = [],
+  honorTombstones = false,
+  validJournalIds?: ReadonlySet<string>,
+  sectionJournalMap?: ReadonlyMap<string, string>
+): JournalPagesMergeResult {
+  const tombMap = honorTombstones
+    ? buildTombstoneMap(tombstones, 'journal_page')
+    : new Map<string, number>();
+
+  const byId = new Map<string, BackupJournalPage>();
+  for (const p of local) {
+    byId.set(p.id, { ...p, section_id: p.section_id ?? null });
+  }
+  for (const r of remote) {
+    const cur = byId.get(r.id);
+    if (!cur || r.updated_at > cur.updated_at) {
+      byId.set(r.id, { ...r, section_id: r.section_id ?? null });
+    }
+  }
+
+  const pages = Array.from(byId.values())
+    .filter((p) => {
+      if (validJournalIds && !validJournalIds.has(p.journal_id)) return false;
+      const deletedAt = tombMap.get(p.id);
+      return deletedAt === undefined || p.updated_at > deletedAt;
+    })
+    .map((p) => {
+      if (
+        p.section_id &&
+        sectionJournalMap &&
+        sectionJournalMap.get(p.section_id) !== p.journal_id
+      ) {
+        return { ...p, section_id: null };
+      }
+      return p;
+    })
+    .sort((a, b) => {
+      if (a.journal_id !== b.journal_id) return a.journal_id.localeCompare(b.journal_id);
+      if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+      if (a.updated_at !== b.updated_at) return b.updated_at - a.updated_at;
+      return a.id.localeCompare(b.id);
+    });
+
+  const pageJournalMap = new Map<string, string>();
+  for (const p of pages) {
+    pageJournalMap.set(p.id, p.journal_id);
+  }
+  return { pages, pageJournalMap };
 }
 
 export interface JournalMergeResult {
@@ -261,6 +390,7 @@ export function mergeJournalSegments(
     honorTombstones?: boolean;
     lastSyncedAt?: number | null;
     validJournalIds?: ReadonlySet<string>;
+    pageJournalMap?: ReadonlyMap<string, string>;
   } = {}
 ): JournalMergeResult {
   const honorTombstones = options.honorTombstones ?? false;
@@ -271,6 +401,7 @@ export function mergeJournalSegments(
   const normalizeSeg = (seg: BackupJournalSegment): BackupJournalSegment => ({
     ...seg,
     journal_id: seg.journal_id || MAIN_JOURNAL_ID,
+    page_id: seg.page_id ?? null,
   });
 
   const byId = new Map<string, BackupJournalSegment>();
@@ -320,6 +451,7 @@ export function mergeJournalSegments(
           ...loser,
           id: conflictId,
           journal_id: winner.journal_id || MAIN_JOURNAL_ID,
+          page_id: winner.page_id ?? loser.page_id ?? null,
           created_at: Math.max(winner.created_at, loser.created_at) + 1,
           updated_at: Math.max(winner.updated_at, loser.updated_at),
           parent_date: winner.parent_date ?? loser.parent_date,
@@ -354,13 +486,22 @@ export function mergeJournalSegments(
   }
 
   // Orphan guard (Req 14): reassign any segment whose journal was deleted/missing to 'main'
+  // and clear `page_id` if the referenced page was deleted or belongs to a different journal.
   const validJournals = options.validJournalIds;
+  const pageJournalMap = options.pageJournalMap;
   merged = merged.map((seg) => {
     const jid = seg.journal_id || MAIN_JOURNAL_ID;
     if (validJournals && !validJournals.has(jid)) {
-      return { ...seg, journal_id: MAIN_JOURNAL_ID };
+      return { ...seg, journal_id: MAIN_JOURNAL_ID, page_id: null };
     }
-    return { ...seg, journal_id: jid };
+    let pid = seg.page_id ?? null;
+    if (pid && pageJournalMap && pageJournalMap.get(pid) !== jid) {
+      pid = null;
+    }
+    if (jid === MAIN_JOURNAL_ID) {
+      pid = null;
+    }
+    return { ...seg, journal_id: jid, page_id: pid };
   });
 
   // Sort by journal_id (main first), then chronologically within each journal
@@ -729,11 +870,27 @@ export function mergeDurableState(
     tombstones,
     options.honorTombstones
   );
+  const sectionsRes = mergeJournalSections(
+    local.journalSections ?? [],
+    remote.journalSections ?? [],
+    tombstones,
+    options.honorTombstones,
+    journalsRes.validJournalIds
+  );
+  const pagesRes = mergeJournalPages(
+    local.journalPages ?? [],
+    remote.journalPages ?? [],
+    tombstones,
+    options.honorTombstones,
+    journalsRes.validJournalIds,
+    sectionsRes.sectionJournalMap
+  );
   const journalRes = mergeJournalSegments(local.journalSegments, remote.journalSegments, {
     tombstones,
     honorTombstones: options.honorTombstones,
     lastSyncedAt: options.lastSyncedAt,
     validJournalIds: journalsRes.validJournalIds,
+    pageJournalMap: pagesRes.pageJournalMap,
   });
 
   const highlights = mergeHighlights(
@@ -807,6 +964,8 @@ export function mergeDurableState(
       exportedAt: now,
       deviceId: local.deviceId,
       journals: journalsRes.journals,
+      journalSections: sectionsRes.sections,
+      journalPages: pagesRes.pages,
       journalSegments: journalRes.segments,
       highlights,
       annotations,
