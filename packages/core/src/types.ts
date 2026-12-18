@@ -254,11 +254,35 @@ export type SegmentType =
 
 export const MAIN_JOURNAL_ID = 'main';
 
+export type JournalLayoutMode = 'stream' | 'binder';
+
 export interface Journal {
   id: string;
   name: string;
   is_main: boolean;
+  /** Layout mode: `'stream'` (continuous daily log, default) or `'binder'` (Quiet Binder sections + pages). Main Journal is always `'stream'`. */
+  layout_mode?: JournalLayoutMode;
   archived_at: number | null;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface JournalSection {
+  id: string;
+  journal_id: string;
+  name: string;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface JournalPage {
+  id: string;
+  journal_id: string;
+  /** Nullable — `null` means the page sits in the journal's Unfiled group. */
+  section_id: string | null;
+  title: string;
   sort_order: number;
   created_at: number;
   updated_at: number;
@@ -268,6 +292,8 @@ export interface JournalSegment {
   id: string;
   /** Journal this segment belongs to. Defaults to `MAIN_JOURNAL_ID` ('main'). */
   journal_id?: string;
+  /** Binder page this segment belongs to (`null` for stream journals). */
+  page_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type: SegmentType;
@@ -1040,5 +1066,3 @@ export interface DiaryMediaItem {
   updatedAt: number;
   people: DiaryPerson[];
 }
-
-
