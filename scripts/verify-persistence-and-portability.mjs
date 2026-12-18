@@ -573,7 +573,7 @@ try {
   );
   console.log('✓ 5. Everlasting Markdown Vault exports all user data with deterministic SHA-256 diffing');
 
-  // ── 6. Real SQLite Migration v9 + stub book hydration with preserved highlights
+  // ── 6. Real SQLite Migration v10 + stub book hydration with preserved highlights
   const schemaSrc = fs.readFileSync('apps/mobile/src/db/schema.ts', 'utf8');
   const migs = [];
   const migRegex = /version:\s*(\d+),[\s\S]*?sql:\s*`([\s\S]*?)`,/g;
@@ -581,7 +581,7 @@ try {
   while ((match = migRegex.exec(schemaSrc)) !== null) {
     migs.push({ version: Number(match[1]), sql: match[2] });
   }
-  assert.equal(migs[migs.length - 1].version, 9, 'Schema latest migration must be v9');
+  assert.equal(migs[migs.length - 1].version, 10, 'Schema latest migration must be v10');
 
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = OFF;');
@@ -648,7 +648,7 @@ try {
   assert.ok(databaseSrc.includes('PRAGMA journal_mode = WAL;'), 'SQLite WAL mode must be enabled');
   assert.ok(databaseSrc.includes('PRAGMA synchronous = NORMAL;'), 'SQLite synchronous=NORMAL must be enabled');
   assert.ok(databaseSrc.includes('PRAGMA busy_timeout = 5000;'), 'SQLite busy_timeout=5000 must be enabled');
-  console.log('✓ 6. Real SQLite Migration v9, WAL pragmas, and in-place stub book hydration verified');
+  console.log('✓ 6. Real SQLite Migration v10, WAL pragmas, and in-place stub book hydration verified');
 
   // ── 7. Journal autosave concurrent-flush race protection & AppState flush ───
   const journalStoreSrc = fs.readFileSync('apps/mobile/src/journal/journalStore.ts', 'utf8');
