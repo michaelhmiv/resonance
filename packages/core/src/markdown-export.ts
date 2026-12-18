@@ -21,6 +21,8 @@ import type {
   BackupDurableState,
   BackupHighlight,
   BackupJournal,
+  BackupJournalPage,
+  BackupJournalSection,
   BackupJournalSegment,
   BackupJournalSegmentPerson,
   BackupPersonalBook,
@@ -241,6 +243,17 @@ export function buildMarkdownVaultFiles(
           },
         ];
 
+  const sectionsById = new Map<string, BackupJournalSection>();
+  for (const sec of state.journalSections ?? []) {
+    sectionsById.set(sec.id, sec);
+  }
+  const pagesByJournalId = new Map<string, BackupJournalPage[]>();
+  for (const p of state.journalPages ?? []) {
+    const arr = pagesByJournalId.get(p.journal_id) ?? [];
+    arr.push(p);
+    pagesByJournalId.set(p.journal_id, arr);
+  }
+
   let totalEntriesExported = 0;
   const usedJournalFolderNames = new Set<string>();
 
@@ -262,7 +275,13 @@ export function buildMarkdownVaultFiles(
         return a.created_at - b.created_at;
       });
 
-    if (jSegs.length === 0) continue;
+    const isBinder =
+      journal.is_main !== 1 &&
+      journal.id !== MAIN_JOURNAL_ID &&
+      journal.layout_mode === 'binder';
+    const jPages = isBinder ? (pagesByJournalId.get(journal.id) ?? []) : [];
+
+    if (jSegs.length === 0 && jPages.length === 0) continue;
 
     const rawLabel =
       journal.is_main === 1 || journal.id === MAIN_JOURNAL_ID
@@ -275,6 +294,118 @@ export function buildMarkdownVaultFiles(
       folderName = `${folderName} (${journal.id.slice(-4)})`;
     }
     usedJournalFolderNames.add(folderName.toLowerCase());
+
+    if (isBinder) {
+      const segsByPageId = new Map<string, BackupJournalSegment[]>();
+      const unpagedSegs: BackupJournalSegment[] = [];
+      const pageIdSet = new Set(jPages.map((p) => p.id));
+
+      for (const seg of jSegs) {
+        if (seg.page_id && pageIdSet.has(seg.page_id)) {
+          const arr = segsByPageId.get(seg.page_id) ?? [];
+          arr.push(seg);
+          segsByPageId.set(seg.page_id, arr);
+        } else {
+          unpagedSegs.push(seg);
+        }
+      }
+
+      const usedPaths = new Set<string>();
+      const emitBinderPage = (
+        title: string,
+        pageId: string,
+        sectionName: string | null,
+        segs: BackupJournalSegment[]
+      ) => {
+        const safeTitle = sanitizeVaultPathSegment(title, 'Untitled page');
+        const safeSec = sectionName ? sanitizeVaultPathSegment(sectionName, 'Section') : null;
+        const relMediaPrefix = safeSec ? '../../../Media/' : '../../Media/';
+        let baseRelPath = safeSec
+          ? `Journals/${folderName}/${safeSec}/${safeTitle}.md`
+          : `Journals/${folderName}/${safeTitle}.md`;
+        if (usedPaths.has(baseRelPath.toLowerCase())) {
+          const disambig = `${safeTitle} (${pageId.slice(-4)})`;
+          baseRelPath = safeSec
+            ? `Journals/${folderName}/${safeSec}/${disambig}.md`
+            : `Journals/${folderName}/${disambig}.md`;
+        }
+        usedPaths.add(baseRelPath.toLowerCase());
+
+        const lines: string[] = [
+          '---',
+          `journal: ${escapeYamlString(rawLabel)}`,
+          'layout: binder',
+          ...(sectionName ? [`section: ${escapeYamlString(sectionName)}`] : []),
+          `title: ${escapeYamlString(title)}`,
+          `archived: ${journal.archived_at != null ? 'true' : 'false'}`,
+          'source: Resonance',
+          '---',
+          '',
+          `# ${title}`,
+          '',
+        ];
+
+        for (const seg of segs) {
+          const segPeople = peopleBySegId.get(seg.id) ?? [];
+          if (seg.segment_type === 'text') {
+            totalEntriesExported += 1;
+            lines.push((seg.text ?? '').trim(), '');
+            if (segPeople.length > 0) {
+              lines.push(`*People: ${segPeople.join(', ')}*`, '');
+            }
+          } else {
+            totalEntriesExported += 1;
+            const media = mediaBySegmentId.get(seg.id);
+            const mediaPeople = media ? peopleByMediaId.get(media.id) ?? [] : [];
+            const allPeople = Array.from(new Set([...segPeople, ...mediaPeople]));
+            const kindTitle =
+              seg.segment_type === 'voice'
+                ? 'Voice Note'
+                : seg.segment_type === 'photo'
+                  ? 'Photo'
+                  : 'Video';
+            lines.push(`### ${kindTitle}`, '');
+            if (includeMediaLinks && media?.relative_path) {
+              const cleanRel = media.relative_path.replace(/^\/+/, '').replace(/^diary_media\//, '');
+              const relLink = `${relMediaPrefix}${cleanRel}`;
+              if (seg.segment_type === 'photo') {
+                lines.push(`![${media.caption?.trim() || 'Photo'}](${relLink})`, '');
+              } else {
+                lines.push(`[Open ${kindTitle}](${relLink})`, '');
+              }
+            }
+            if (media?.caption?.trim()) lines.push(media.caption.trim(), '');
+            if (media?.transcript?.trim()) {
+              lines.push('**Transcript:**', '', media.transcript.trim(), '');
+            }
+            if (media?.ai_summary?.trim()) {
+              lines.push(`**Summary:** ${media.ai_summary.trim()}`, '');
+            }
+            if (media?.ocr_text?.trim()) {
+              lines.push('**Text in image:**', '', formatBlockquote(media.ocr_text), '');
+            }
+            if (!media && seg.text?.trim()) lines.push(seg.text.trim(), '');
+            if (allPeople.length > 0) lines.push(`*People: ${allPeople.join(', ')}*`, '');
+          }
+        }
+
+        files.push(makeFile(baseRelPath, lines.join('\n')));
+      };
+
+      for (const page of jPages) {
+        const pSegs = segsByPageId.get(page.id) ?? [];
+        const sec =
+          page.section_id && sectionsById.get(page.section_id)?.journal_id === journal.id
+            ? sectionsById.get(page.section_id)!
+            : null;
+        emitBinderPage(page.title || 'Untitled page', page.id, sec?.name ?? null, pSegs);
+      }
+
+      if (unpagedSegs.length > 0) {
+        emitBinderPage('Unfiled Notes', `${journal.id}_unfiled`, null, unpagedSegs);
+      }
+      continue;
+    }
 
     // Group entries by YYYY-MM
     const byMonth = new Map<string, BackupJournalSegment[]>();
