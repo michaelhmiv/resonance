@@ -22,6 +22,7 @@ import {
   type JournalSegment,
   createSegment,
   getSegmentJournalId,
+  getSegmentPageId,
   isMediaSegment,
   isTextSegment,
   reindexPositionsByJournal,
@@ -83,11 +84,13 @@ export function segmentContext(
   if (index < 0) return null;
   const seg = segs[index];
   const jid = getSegmentJournalId(seg);
+  const pid = getSegmentPageId(seg);
 
   let prev: JournalSegment | null = null;
   let prevText: JournalSegment | null = null;
   for (let i = index - 1; i >= 0; i--) {
     if (getSegmentJournalId(segs[i]) !== jid) continue;
+    if (getSegmentPageId(segs[i]) !== pid) continue;
     if (!prev) {
       prev = segs[i];
     }
@@ -265,17 +268,20 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     // fresh text segments of their own (in the same parent_date).
     const parentDate = seg.parent_date;
     const journalId = getSegmentJournalId(seg);
+    const pageId = getSegmentPageId(seg);
     const firstText = before + pieces[0];
     const lastText = pieces[pieces.length - 1] + after;
     const updatedFirst: JournalSegment = {
       ...seg,
       journal_id: journalId,
+      page_id: pageId,
       text: firstText,
       updated_at: Date.now(),
     };
     const middleSegs: JournalSegment[] = pieces.slice(1, -1).map((p, i) =>
       createSegment('text', p, /* re-stamped below */ i, parentDate, {
         journal_id: journalId,
+        page_id: pageId,
       })
     );
     const lastSeg: JournalSegment = createSegment(
@@ -283,7 +289,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       lastText,
       /* re-stamped below */ 0,
       parentDate,
-      { journal_id: journalId }
+      { journal_id: journalId, page_id: pageId }
     );
     const newRun = [updatedFirst, ...middleSegs, lastSeg];
 

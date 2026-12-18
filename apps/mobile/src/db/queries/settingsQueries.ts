@@ -297,18 +297,25 @@ export async function clearAllJournalData(): Promise<number> {
     // Ensure no pending debounced edits race back in after clearing
     await useJournalStore.getState().flush().catch(() => {});
 
-    const [userJournals, allSegments, allMedia] = await Promise.all([
-      db.getAllAsync<{ id: string }>(
-        `SELECT id FROM journals WHERE is_main = 0 AND id != ?;`,
-        [MAIN_JOURNAL_ID]
-      ),
-      db.getAllAsync<{ id: string }>(`SELECT id FROM journal_segments;`),
-      db
-        .getAllAsync<{ id: string; local_uri: string; thumb_uri: string | null }>(
-          `SELECT id, local_uri, thumb_uri FROM diary_media;`
-        )
-        .catch(() => []),
-    ]);
+    const [userJournals, allSections, allPages, allSegments, allMedia] =
+      await Promise.all([
+        db.getAllAsync<{ id: string }>(
+          `SELECT id FROM journals WHERE is_main = 0 AND id != ?;`,
+          [MAIN_JOURNAL_ID]
+        ),
+        db
+          .getAllAsync<{ id: string }>(`SELECT id FROM journal_sections;`)
+          .catch(() => []),
+        db
+          .getAllAsync<{ id: string }>(`SELECT id FROM journal_pages;`)
+          .catch(() => []),
+        db.getAllAsync<{ id: string }>(`SELECT id FROM journal_segments;`),
+        db
+          .getAllAsync<{ id: string; local_uri: string; thumb_uri: string | null }>(
+            `SELECT id, local_uri, thumb_uri FROM diary_media;`
+          )
+          .catch(() => []),
+      ]);
 
     for (const m of allMedia) {
       if (m.local_uri) {
@@ -324,6 +331,8 @@ export async function clearAllJournalData(): Promise<number> {
       await db.runAsync(`DELETE FROM diary_media;`).catch(() => {});
       const result = await db.runAsync(`DELETE FROM journal_segments;`);
       removedChanges = result.changes;
+      await db.runAsync(`DELETE FROM journal_pages;`).catch(() => {});
+      await db.runAsync(`DELETE FROM journal_sections;`).catch(() => {});
       await db.runAsync(
         `DELETE FROM journals WHERE is_main = 0 AND id != ?;`,
         [MAIN_JOURNAL_ID]
@@ -333,6 +342,12 @@ export async function clearAllJournalData(): Promise<number> {
       }
       for (const m of allMedia) {
         await recordTombstone('diary_media', m.id, db);
+      }
+      for (const p of allPages) {
+        await recordTombstone('journal_page', p.id, db);
+      }
+      for (const sec of allSections) {
+        await recordTombstone('journal_section', sec.id, db);
       }
       for (const j of userJournals) {
         await recordTombstone('journal', j.id, db);
