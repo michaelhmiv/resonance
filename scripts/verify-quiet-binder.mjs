@@ -1,0 +1,316 @@
+/**
+ * Contract verification for Quiet Binder layout mode (Issue #176):
+ *  - Core types & segmentModel (`getJournalLayoutMode`, `getSegmentPageId`,
+ *    `insertChronologically` page_id handling)
+ *  - SQLite Migration v10 schema definitions
+ *  - Backup Format v3 deterministic merge (`mergeJournals`,
+ *    `mergeJournalSections`, `mergeJournalPages`, `mergeJournalSegments`,
+ *    v1/v2 backward-compatibility, section/journal tombstone orphan guards,
+ *    and hard-reject on formatVersion >= 4)
+ *  - FocusManager page_id boundary isolation & Markdown Vault binder paths
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = process.cwd();
+
+function compileCoreSubset(outDir) {
+  const files = [
+    'packages/core/src/types.ts',
+    'packages/core/src/segmentModel.ts',
+    'packages/core/src/backup-types.ts',
+    'packages/core/src/backup-merge.ts',
+  ];
+  const tscBin = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+  execFileSync(
+    tscBin,
+    [
+      ...files.map((f) => path.join(ROOT, f)),
+      '--outDir',
+      outDir,
+      '--module',
+      'commonjs',
+      '--target',
+      'ES2020',
+      '--esModuleInterop',
+      '--skipLibCheck',
+    ],
+    { stdio: 'inherit' }
+  );
+}
+
+function emptyState(deviceId, formatVersion = 3) {
+  return {
+    formatVersion,
+    schemaVersion: 10,
+    exportedAt: 1_700_000_000_000,
+    deviceId,
+    journals: [
+      {
+        id: 'main',
+        name: 'Main Journal',
+        is_main: 1,
+        layout_mode: 'stream',
+        archived_at: null,
+        sort_order: 0,
+        created_at: 0,
+        updated_at: 0,
+      },
+    ],
+    journalSections: [],
+    journalPages: [],
+    journalSegments: [],
+    highlights: [],
+    annotations: [],
+    bookmarks: [],
+    readingProgress: [],
+    readingEvents: [],
+    resonanceEvents: [],
+    diaryPeople: [],
+    diaryMedia: [],
+    diaryMediaPeople: [],
+    journalSegmentPeople: [],
+    personalBooks: [],
+    portableSettings: {},
+    tombstones: [],
+  };
+}
+
+function main() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resonance-quiet-binder-'));
+  try {
+    compileCoreSubset(tmpDir);
+    const segModel = require(path.join(tmpDir, 'segmentModel.js'));
+    const backupTypes = require(path.join(tmpDir, 'backup-types.js'));
+    const backupMerge = require(path.join(tmpDir, 'backup-merge.js'));
+
+    // 1. Segment model & layout_mode helpers
+    assert.equal(
+      segModel.getJournalLayoutMode({ is_main: true, layout_mode: 'binder' }),
+      'stream',
+      'Main Journal must always resolve to stream mode'
+    );
+    assert.equal(
+      segModel.getJournalLayoutMode({ is_main: false, layout_mode: 'binder' }),
+      'binder'
+    );
+    assert.equal(
+      segModel.getJournalLayoutMode({ is_main: false }),
+      'stream',
+      'Missing layout_mode defaults to stream'
+    );
+
+    const movedToStream = segModel.insertChronologically(
+      [],
+      [
+        {
+          id: 's1',
+          journal_id: 'j_binder',
+          page_id: 'pg_1',
+          created_at: 100,
+          updated_at: 100,
+          segment_type: 'text',
+          text: 'From binder page',
+          position_index: 0,
+          parent_date: '2026-12-18',
+        },
+      ],
+      'main',
+      200,
+      null
+    );
+    assert.equal(movedToStream[0].journal_id, 'main');
+    assert.equal(movedToStream[0].page_id, null, 'Moving into stream clears page_id');
+
+    const movedToBinder = segModel.insertChronologically(
+      [],
+      movedToStream,
+      'j_binder',
+      300,
+      'pg_new'
+    );
+    assert.equal(movedToBinder[0].journal_id, 'j_binder');
+    assert.equal(movedToBinder[0].page_id, 'pg_new', 'Moving into binder stamps target page_id');
+
+    // 2. Backup Format v3 constants & version guard
+    assert.equal(backupTypes.BACKUP_FORMAT_VERSION, 3);
+    assert.equal(backupTypes.SUPPORTED_BACKUP_FORMAT_VERSION, 3);
+    assert.throws(
+      () => backupMerge.assertSupportedBackupFormat(4),
+      /format v4/,
+      'Must hard-reject formatVersion > 3'
+    );
+
+    // 3. v2 -> v3 backward-compatible import
+    const NOW = 1_766_000_000_000;
+    const localV3 = emptyState('dev_v3', 3);
+    const remoteV2 = {
+      ...emptyState('dev_v2', 2),
+      schemaVersion: 8,
+      journals: [
+        {
+          id: 'main',
+          name: 'Main Journal',
+          is_main: 1,
+          archived_at: null,
+          sort_order: 0,
+          created_at: 0,
+          updated_at: 0,
+        },
+        {
+          id: 'j_legacy_side',
+          name: 'Prayers',
+          is_main: 0,
+          archived_at: null,
+          sort_order: 1,
+          created_at: 1000,
+          updated_at: 1000,
+        },
+      ],
+      journalSections: undefined,
+      journalPages: undefined,
+    };
+    const mergedV2 = backupMerge.mergeDurableState(
+      localV3,
+      remoteV2,
+      { applySettings: false, honorTombstones: false },
+      NOW
+    );
+    const importedSide = mergedV2.merged.journals.find((j) => j.id === 'j_legacy_side');
+    assert.ok(importedSide, 'Legacy v2 side journal should import');
+    assert.equal(importedSide.layout_mode, 'stream', 'Legacy v2 side journal defaults to stream');
+
+    // 4. Binder section deletion -> child pages move to Unfiled; journal deletion -> entries rescued to Main
+    const localBinder = emptyState('dev_a', 3);
+    localBinder.journals.push({
+      id: 'j_study',
+      name: 'Studies',
+      is_main: 0,
+      layout_mode: 'binder',
+      archived_at: null,
+      sort_order: 1,
+      created_at: 1000,
+      updated_at: 1000,
+    });
+    localBinder.journalSections.push({
+      id: 'sec_1',
+      journal_id: 'j_study',
+      name: 'Romans',
+      sort_order: 0,
+      created_at: 1100,
+      updated_at: 1100,
+    });
+    localBinder.journalPages.push({
+      id: 'pg_1',
+      journal_id: 'j_study',
+      section_id: 'sec_1',
+      title: 'Chapter 8 Notes',
+      sort_order: 0,
+      created_at: 1200,
+      updated_at: 1200,
+    });
+    localBinder.journalSegments.push({
+      id: 'seg_pg_1',
+      journal_id: 'j_study',
+      page_id: 'pg_1',
+      created_at: 1300,
+      updated_at: 1300,
+      segment_type: 'text',
+      text: 'No condemnation.',
+      position_index: 0,
+      parent_date: '2026-12-18',
+    });
+
+    // Remote tombstones section `sec_1`
+    const remoteDeleteSec = emptyState('dev_b', 3);
+    remoteDeleteSec.tombstones.push({
+      entity_type: 'journal_section',
+      entity_id: 'sec_1',
+      deleted_at: NOW - 1000,
+    });
+
+    const afterSecDelete = backupMerge.mergeDurableState(
+      localBinder,
+      remoteDeleteSec,
+      { applySettings: false, honorTombstones: true },
+      NOW
+    );
+    assert.equal(afterSecDelete.merged.journalSections.length, 0, 'Tombstoned section removed');
+    assert.equal(afterSecDelete.merged.journalPages.length, 1, 'Child page preserved');
+    assert.equal(
+      afterSecDelete.merged.journalPages[0].section_id,
+      null,
+      'Child page falls back to Unfiled (section_id = null)'
+    );
+    assert.equal(
+      afterSecDelete.merged.journalSegments[0].page_id,
+      'pg_1',
+      'Segment stays attached to its preserved page'
+    );
+
+    // Remote tombstones the entire binder journal `j_study`
+    const remoteDeleteJournal = emptyState('dev_c', 3);
+    remoteDeleteJournal.tombstones.push({
+      entity_type: 'journal',
+      entity_id: 'j_study',
+      deleted_at: NOW - 500,
+    });
+
+    const afterJournalDelete = backupMerge.mergeDurableState(
+      localBinder,
+      remoteDeleteJournal,
+      { applySettings: false, honorTombstones: true },
+      NOW
+    );
+    assert.equal(afterJournalDelete.merged.journals.length, 1, 'Only Main Journal remains');
+    assert.equal(afterJournalDelete.merged.journalSections.length, 0, 'Orphan sections dropped');
+    assert.equal(afterJournalDelete.merged.journalPages.length, 0, 'Orphan pages dropped');
+    assert.equal(afterJournalDelete.merged.journalSegments.length, 1, 'Writing preserved!');
+    assert.equal(afterJournalDelete.merged.journalSegments[0].journal_id, 'main');
+    assert.equal(afterJournalDelete.merged.journalSegments[0].page_id, null);
+
+    // 5. Static contract checks on SQLite Migration v10, focusManager, and markdown-export
+    const schemaSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/db/schema.ts'),
+      'utf8'
+    );
+    assert.match(schemaSrc, /version:\s*10\b/, 'Migration v10 must exist');
+    assert.match(schemaSrc, /layout_mode TEXT NOT NULL DEFAULT 'stream'/);
+    assert.match(schemaSrc, /CREATE TABLE IF NOT EXISTS journal_sections/);
+    assert.match(schemaSrc, /CREATE TABLE IF NOT EXISTS journal_pages/);
+    assert.match(schemaSrc, /ADD COLUMN page_id TEXT/);
+
+    const focusSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/journal/focusManager.ts'),
+      'utf8'
+    );
+    assert.match(
+      focusSrc,
+      /getSegmentPageId\(segs\[i\]\)\s*!==\s*pid/,
+      'focusManager segmentContext must scope by page_id'
+    );
+
+    const mdSrc = fs.readFileSync(
+      path.join(ROOT, 'packages/core/src/markdown-export.ts'),
+      'utf8'
+    );
+    assert.match(mdSrc, /layout: binder/, 'Markdown export must tag binder pages');
+    assert.match(
+      mdSrc,
+      /Journals\/\$\{folderName\}\/\$\{safeSec\}\/\$\{safeTitle\}\.md/,
+      'Markdown export must emit section subfolder paths for binder pages'
+    );
+
+    console.log('✓ All Quiet Binder contract checks passed (Issue #176).');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main();

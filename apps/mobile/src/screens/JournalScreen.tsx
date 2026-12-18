@@ -56,7 +56,9 @@ import {
   type ResonanceCard,
   type ResonanceResult,
   createSegment,
+  getJournalLayoutMode,
   getSegmentJournalId,
+  getSegmentPageId,
   toParentDate,
   formatDateLong,
   isTextSegment,
@@ -82,6 +84,7 @@ import {
   HeaderSettingsButton,
   headerChromeStyles,
 } from '../components/HeaderChrome';
+import { BinderIndexView } from '../components/BinderIndexView';
 import { JournalSwitcherSheet } from '../components/JournalSwitcherSheet';
 import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
 import { MoveToJournalSheet } from '../components/MoveToJournalSheet';
@@ -105,16 +108,28 @@ export function JournalScreen(): ReactNode {
   const { connection: db, status } = useDbStore();
   const {
     journals,
+    sections,
+    pages,
     activeJournalId,
+    activePageId,
     segments,
     loading,
     load,
     setActiveJournal,
+    setActivePage,
     createJournal,
     renameJournal,
     archiveJournal,
     unarchiveJournal,
     deleteJournal,
+    createSection,
+    renameSection,
+    deleteSection,
+    createPage,
+    renamePage,
+    movePageToSection,
+    deletePage,
+    movePageToJournal,
     moveSegments,
     restoreMoveUndo,
     insertSegment,
@@ -166,6 +181,8 @@ export function JournalScreen(): ReactNode {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectionMode = selectedIds.size > 0;
   const [moveSheetOpen, setMoveSheetOpen] = useState(false);
+  const [movingPageId, setMovingPageId] = useState<string | null>(null);
+  const [pageTitleDraft, setPageTitleDraft] = useState('');
   const [undoToast, setUndoToast] = useState<{
     message: string;
     snapshot: MoveUndoSnapshot;
@@ -277,6 +294,41 @@ export function JournalScreen(): ReactNode {
   );
   const isMainJournal = !activeJournal || activeJournal.is_main || activeJournal.id === MAIN_JOURNAL_ID;
   const isActiveJournalArchived = Boolean(activeJournal && !isMainJournal && activeJournal.archived_at != null);
+  const isBinderJournal = getJournalLayoutMode(activeJournal) === 'binder';
+
+  const activeJournalSections = useMemo(
+    () => sections.filter((s) => s.journal_id === activeJournalId),
+    [sections, activeJournalId]
+  );
+  const activeJournalPages = useMemo(
+    () => pages.filter((p) => p.journal_id === activeJournalId),
+    [pages, activeJournalId]
+  );
+  const activePage = useMemo(
+    () =>
+      isBinderJournal && activePageId
+        ? activeJournalPages.find((p) => p.id === activePageId) ?? null
+        : null,
+    [isBinderJournal, activePageId, activeJournalPages]
+  );
+  const activePageSection = useMemo(
+    () =>
+      activePage?.section_id
+        ? activeJournalSections.find((s) => s.id === activePage.section_id) ?? null
+        : null,
+    [activePage, activeJournalSections]
+  );
+
+  useEffect(() => {
+    setPageTitleDraft(activePage?.title ?? '');
+  }, [activePage?.id, activePage?.title]);
+
+  const showingBinderIndex =
+    isBinderJournal &&
+    !activePage &&
+    !isCrossJournalSearch &&
+    !searchVisible &&
+    !filterPerson;
 
   const handleSelectJournal = useCallback(
     (journalId: string) => {
@@ -338,6 +390,22 @@ export function JournalScreen(): ReactNode {
   const handleMoveToJournal = useCallback(
     (targetJournalId: string) => {
       blur();
+      if (movingPageId) {
+        const pid = movingPageId;
+        setMovingPageId(null);
+        setMoveSheetOpen(false);
+        void movePageToJournal(pid, targetJournalId).then((snapshot) => {
+          if (snapshot) {
+            const target = journals.find((j) => j.id === targetJournalId);
+            const targetName =
+              !target || target.is_main || target.id === MAIN_JOURNAL_ID
+                ? 'Main Journal'
+                : target.name;
+            showMoveUndoToast(Math.max(1, snapshot.movedIds.length), targetName, snapshot);
+          }
+        });
+        return;
+      }
       const ids = Array.from(selectedIds);
       const snapshot = moveSegments(ids, targetJournalId);
       setSelectedIds(new Set());
@@ -351,7 +419,7 @@ export function JournalScreen(): ReactNode {
         showMoveUndoToast(snapshot.movedIds.length, targetName, snapshot);
       }
     },
-    [blur, selectedIds, moveSegments, journals, showMoveUndoToast]
+    [blur, movingPageId, movePageToJournal, selectedIds, moveSegments, journals, showMoveUndoToast]
   );
 
   const handleCreateAndMove = useCallback(
@@ -521,23 +589,34 @@ export function JournalScreen(): ReactNode {
     exitSelectionMode,
   ]);
 
-  // ── Segments belonging to the currently viewed journal ─────────────────
-  const activeJournalSegments = useMemo(
+  // ── Segments belonging to the currently viewed journal (or open binder page) ─
+  const allActiveJournalSegments = useMemo(
     () => segments.filter((s) => getSegmentJournalId(s) === activeJournalId),
     [segments, activeJournalId]
   );
+  const activeJournalSegments = useMemo(() => {
+    if (isBinderJournal && activePage) {
+      return allActiveJournalSegments.filter(
+        (s) => getSegmentPageId(s) === activePage.id
+      );
+    }
+    return allActiveJournalSegments;
+  }, [isBinderJournal, activePage, allActiveJournalSegments]);
 
-  // ── Initialize: create first text segment if active non-archived journal is empty ─
+  // ── Initialize: create first text segment if active non-archived stream journal
+  //    or open Quiet Binder page is empty ─
   useEffect(() => {
     if (
       hasLoadedFromDb &&
       !loading &&
       !isActiveJournalArchived &&
+      (!isBinderJournal || activePage != null) &&
       activeJournalSegments.length === 0
     ) {
       const parentDate = toParentDate();
       const seg = createSegment('text', '', 0, parentDate, {
         journal_id: activeJournalId,
+        page_id: activePage?.id ?? null,
       });
       insertSegment(seg);
       setTimeout(() => focusSegment(seg.id, 0), 100);
@@ -546,6 +625,8 @@ export function JournalScreen(): ReactNode {
     hasLoadedFromDb,
     loading,
     isActiveJournalArchived,
+    isBinderJournal,
+    activePage,
     activeJournalId,
     activeJournalSegments.length,
     insertSegment,
@@ -622,7 +703,8 @@ export function JournalScreen(): ReactNode {
   ]);
 
   visibleSegmentsRef.current = visibleSegments;
-  const items: ListItem[] = useBuildItems(visibleSegments);
+  const omitDateDividers = Boolean(isBinderJournal && activePage && !isCrossJournalSearch);
+  const items: ListItem[] = useBuildItems(visibleSegments, omitDateDividers);
 
   const handleOpenEchoCard = useCallback(
     (card: ResonanceCard) => {
@@ -670,6 +752,10 @@ export function JournalScreen(): ReactNode {
         if (targetJid !== activeJournalId) {
           setActiveJournal(targetJid);
         }
+        const targetPid = getSegmentPageId(targetSeg);
+        if (targetPid) {
+          setActivePage(targetPid);
+        }
       }
       setActiveFilter('all');
       setFilterPerson(null);
@@ -692,9 +778,13 @@ export function JournalScreen(): ReactNode {
       if (targetJid !== activeJournalId) {
         setActiveJournal(targetJid);
       }
+      const targetPid = getSegmentPageId(seg);
+      if (targetPid) {
+        setActivePage(targetPid);
+      }
       setPendingScrollSegmentId(seg.id);
     },
-    [blur, activeJournalId, setActiveJournal]
+    [blur, activeJournalId, setActiveJournal, setActivePage]
   );
 
   useEffect(() => {
@@ -717,18 +807,29 @@ export function JournalScreen(): ReactNode {
   const handleContinueWriting = useCallback(() => {
     if (isActiveJournalArchived) return;
     const parentDate = toParentDate();
-    const seg = createSegment('text', '', activeJournalSegments.length, parentDate, {
+    const seg = createSegment('text', '', allActiveJournalSegments.length, parentDate, {
       journal_id: activeJournalId,
+      page_id: activePage?.id ?? null,
     });
     insertSegment(seg);
     setTimeout(() => focusSegment(seg.id, 0), 80);
   }, [
     isActiveJournalArchived,
-    activeJournalSegments.length,
+    allActiveJournalSegments.length,
     activeJournalId,
+    activePage,
     insertSegment,
     focusSegment,
   ]);
+
+  const handleCreateAndOpenBinderPage = useCallback(
+    async (opts?: { title?: string; sectionId?: string | null }) => {
+      if (!activeJournal || isActiveJournalArchived) return;
+      const created = await createPage(activeJournal.id, opts);
+      setActivePage(created.id);
+    },
+    [activeJournal, isActiveJournalArchived, createPage, setActivePage]
+  );
 
   // Tapping the empty page area below the last entry starts writing there:
   // focus the journal's last text segment at its end, or fall back to
@@ -957,6 +1058,94 @@ export function JournalScreen(): ReactNode {
           ) : null}
         </View>
       ) : null}
+
+      {/* ── Quiet Binder Index OR Focused Page Header + FlashList ──── */}
+      {showingBinderIndex && activeJournal ? (
+        <BinderIndexView
+          journal={activeJournal}
+          sections={activeJournalSections}
+          pages={activeJournalPages}
+          segments={allActiveJournalSegments}
+          isArchived={isActiveJournalArchived}
+          onOpenPage={(pid) => {
+            blur();
+            setActivePage(pid);
+          }}
+          onCreatePage={handleCreateAndOpenBinderPage}
+          onCreateSection={async (name) => {
+            await createSection(activeJournal.id, name);
+          }}
+          onRenameSection={renameSection}
+          onDeleteSection={deleteSection}
+          onMovePageToSection={movePageToSection}
+          onRequestMovePageToJournal={(pid) => {
+            setMovingPageId(pid);
+            setMoveSheetOpen(true);
+          }}
+          onDeletePage={deletePage}
+        />
+      ) : (
+        <>
+          {isBinderJournal && activePage && !isCrossJournalSearch ? (
+            <View style={styles.binderPageBar}>
+              <View style={styles.binderPageNavRow}>
+                <Pressable
+                  onPress={() => {
+                    blur();
+                    setSelectedIds(new Set());
+                    setActivePage(null);
+                  }}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.binderBackBtn, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to binder index"
+                >
+                  <Feather name="chevron-left" size={16} color={colors.accent} />
+                  <Text style={styles.binderBackText} numberOfLines={1}>
+                    {activePageSection?.name ?? activeJournal?.name ?? 'Binder'}
+                  </Text>
+                </Pressable>
+                {!isActiveJournalArchived ? (
+                  <Pressable
+                    onPress={() => {
+                      blur();
+                      setMovingPageId(activePage.id);
+                      setMoveSheetOpen(true);
+                    }}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.binderNavAction, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Move page to another journal"
+                  >
+                    <Feather name="corner-up-right" size={14} color={colors.textSecondary} />
+                    <Text style={styles.binderNavActionText}>Move</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <TextInput
+                value={pageTitleDraft}
+                onChangeText={setPageTitleDraft}
+                onBlur={() => {
+                  const trimmed = pageTitleDraft.trim() || 'Untitled page';
+                  if (trimmed !== activePage.title) {
+                    void renamePage(activePage.id, trimmed);
+                  }
+                }}
+                onSubmitEditing={() => {
+                  const trimmed = pageTitleDraft.trim() || 'Untitled page';
+                  if (trimmed !== activePage.title) {
+                    void renamePage(activePage.id, trimmed);
+                  }
+                }}
+                editable={!isActiveJournalArchived}
+                placeholder="Page title…"
+                placeholderTextColor={colors.placeholder}
+                style={styles.binderPageTitleInput}
+                returnKeyType="done"
+                maxLength={80}
+              />
+            </View>
+          ) : null}
 
       {(() => {
         const showEmptyPrompt =
@@ -1235,6 +1424,8 @@ export function JournalScreen(): ReactNode {
           </View>
         );
       })()}
+        </>
+      )}
 
       {/* ── Selection Mode bottom bar OR OpenRouter-gated Capture Bar ── */}
       {selectionMode ? (
@@ -1264,7 +1455,7 @@ export function JournalScreen(): ReactNode {
             <Text style={styles.deleteActionText}>Delete</Text>
           </Pressable>
         </View>
-      ) : !isActiveJournalArchived ? (
+      ) : !isActiveJournalArchived && !showingBinderIndex ? (
         <DiaryCaptureBar
           activeEntryText={activeSegmentText}
           onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
@@ -1299,8 +1490,17 @@ export function JournalScreen(): ReactNode {
       {/* ── Move-to-Journal Destination Sheet (Req 6) ─────────────── */}
       <MoveToJournalSheet
         visible={moveSheetOpen}
-        onClose={() => setMoveSheetOpen(false)}
+        onClose={() => {
+          setMoveSheetOpen(false);
+          setMovingPageId(null);
+        }}
         selectedCount={selectedIds.size}
+        titleOverride={movingPageId ? 'Move page to journal…' : undefined}
+        subtitleOverride={
+          movingPageId
+            ? (pages.find((p) => p.id === movingPageId)?.title ?? '1 page')
+            : undefined
+        }
         journals={journals}
         segments={segments}
         excludeJournalId={isCrossJournalSearch ? null : activeJournalId}
@@ -1458,7 +1658,10 @@ export function JournalScreen(): ReactNode {
 
 // ── Build items with date dividers and verse-of-day ────────────────────────
 
-function useBuildItems(segments: JournalSegment[]): ListItem[] {
+function useBuildItems(
+  segments: JournalSegment[],
+  omitDateDividers = false
+): ListItem[] {
   return useMemo(() => {
     const items: ListItem[] = [];
     let lastParentDate: string | null = null;
@@ -1466,7 +1669,7 @@ function useBuildItems(segments: JournalSegment[]): ListItem[] {
     for (const seg of segments) {
       const segDate = seg.parent_date;
 
-      if (segDate && segDate !== lastParentDate) {
+      if (!omitDateDividers && segDate && segDate !== lastParentDate) {
         items.push({
           kind: 'date_divider',
           label: formatDateLabel(segDate),
@@ -1478,7 +1681,7 @@ function useBuildItems(segments: JournalSegment[]): ListItem[] {
     }
 
     return items;
-  }, [segments]);
+  }, [segments, omitDateDividers]);
 }
 
 function formatDateLabel(parentDate: string): string {
@@ -2141,5 +2344,57 @@ const createStyles = (colors: ThemeColors) =>
       fontFamily: fontFamilies.sansSemibold,
       fontSize: 12,
       color: colors.accent,
+    },
+    binderPageBar: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      gap: 6,
+    },
+    binderPageNavRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    binderBackBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      flexShrink: 1,
+      minWidth: 0,
+    },
+    binderBackText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+      flexShrink: 1,
+    },
+    binderNavAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 4,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    binderNavActionText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    binderPageTitleInput: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      lineHeight: 28,
+      color: colors.textPrimary,
+      paddingVertical: 2,
+      paddingHorizontal: 0,
     },
   });

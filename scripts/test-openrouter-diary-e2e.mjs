@@ -43,8 +43,8 @@ function loadRealMigrations() {
   while ((m = regex.exec(src)) !== null) {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
-  assert.ok(migrations.length >= 9, `Expected >= 9 migrations, found ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 9, 'Latest schema version must be 9');
+  assert.ok(migrations.length >= 10, `Expected >= 10 migrations, found ${migrations.length}`);
+  assert.equal(migrations[migrations.length - 1].version, 10, 'Latest schema version must be 10');
   return migrations;
 }
 
@@ -72,7 +72,7 @@ function applyMigrations(db, fromExclusive, toInclusive) {
   }
 }
 
-function openFreshDb(maxVersion = 9) {
+function openFreshDb(maxVersion = 10) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
   applyMigrations(db, 0, maxVersion);
@@ -91,8 +91,8 @@ console.log('\n=== OpenRouter BYOK & Multimodal Life Diary — Real E2E Test Sui
 
 // ── 1. Real SQLite Schema Migrations ────────────────────────────────────────
 
-await test('SQLite fresh migration v1 -> v9 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
-  const db = openFreshDb(9);
+await test('SQLite fresh migration v1 -> v10 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
+  const db = openFreshDb(10);
   const tables = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;`)
     .all()
@@ -104,6 +104,8 @@ await test('SQLite fresh migration v1 -> v9 with PRAGMA foreign_keys = ON & fore
     'personal_books',
     'passage_vectors',
     'journals',
+    'journal_sections',
+    'journal_pages',
     'journal_segments',
     'journal_segment_vectors',
     'highlights',
@@ -143,7 +145,7 @@ await test('SQLite fresh migration v1 -> v9 with PRAGMA foreign_keys = ON & fore
   db.close();
 });
 
-await test('SQLite upgrade v4 -> v9 preserves existing passages, vectors, journal, highlights & FK targets', () => {
+await test('SQLite upgrade v4 -> v10 preserves existing passages, vectors, journal, highlights & FK targets', () => {
   const db = openFreshDb(4);
   const now = Date.now();
 
@@ -189,8 +191,8 @@ await test('SQLite upgrade v4 -> v9 preserves existing passages, vectors, journa
      VALUES ('hl_v4_1:highlight', 'hl_v4_1', 'highlight', 'voyage-4-nano', 512, 0.01, ?, 'Psalm 23:1', ?);`
   ).run(makeInt8Vec(512, 9), now);
 
-  // Now run Migrations v5 -> v9!
-  applyMigrations(db, 4, 9);
+  // Now run Migrations v5 -> v10!
+  applyMigrations(db, 4, 10);
 
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM passage_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segments').get().c, 1);

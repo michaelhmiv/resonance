@@ -29,6 +29,8 @@ import {
   type BackupDurableState,
   type BackupHighlight,
   type BackupJournal,
+  type BackupJournalPage,
+  type BackupJournalSection,
   type BackupJournalSegment,
   type BackupJournalSegmentPerson,
   type BackupOcrPassage,
@@ -173,6 +175,8 @@ export async function collectLocalDurableState(options: {
   const deviceId = await getOrCreateDeviceId();
   const [
     journals,
+    journalSections,
+    journalPages,
     journalSegments,
     highlights,
     annotations,
@@ -189,11 +193,19 @@ export async function collectLocalDurableState(options: {
     tombstones,
   ] = await Promise.all([
     db.getAllAsync<BackupJournal>(
-      `SELECT id, name, is_main, archived_at, sort_order, created_at, updated_at
+      `SELECT id, name, is_main, layout_mode, archived_at, sort_order, created_at, updated_at
        FROM journals ORDER BY is_main DESC, sort_order ASC, created_at ASC;`
     ),
+    db.getAllAsync<BackupJournalSection>(
+      `SELECT id, journal_id, name, sort_order, created_at, updated_at
+       FROM journal_sections ORDER BY journal_id ASC, sort_order ASC, created_at ASC;`
+    ),
+    db.getAllAsync<BackupJournalPage>(
+      `SELECT id, journal_id, section_id, title, sort_order, created_at, updated_at
+       FROM journal_pages ORDER BY journal_id ASC, sort_order ASC, updated_at DESC;`
+    ),
     db.getAllAsync<BackupJournalSegment>(
-      `SELECT id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date
+      `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date
        FROM journal_segments ORDER BY journal_id ASC, position_index ASC;`
     ),
     db.getAllAsync<BackupHighlight>(
@@ -454,6 +466,8 @@ export async function collectLocalDurableState(options: {
       exportedAt: Date.now(),
       deviceId,
       journals,
+      journalSections,
+      journalPages,
       journalSegments,
       highlights,
       annotations,
@@ -498,6 +512,7 @@ export async function applyMergedStateToDatabase(params: {
               id: MAIN_JOURNAL_ID,
               name: 'Main Journal',
               is_main: 1,
+              layout_mode: 'stream',
               archived_at: null,
               sort_order: 0,
               created_at: 0,
@@ -505,14 +520,21 @@ export async function applyMergedStateToDatabase(params: {
             },
           ];
     for (const j of journalsToApply) {
+      const layoutMode =
+        j.id === MAIN_JOURNAL_ID
+          ? 'stream'
+          : j.layout_mode === 'binder'
+            ? 'binder'
+            : 'stream';
       await db.runAsync(
         `INSERT INTO journals
-           (id, name, is_main, archived_at, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+           (id, name, is_main, layout_mode, archived_at, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           j.id,
           j.name,
           j.id === MAIN_JOURNAL_ID ? 1 : j.is_main ? 1 : 0,
+          layoutMode,
           j.id === MAIN_JOURNAL_ID ? null : (j.archived_at ?? null),
           j.sort_order ?? 0,
           j.created_at ?? 0,
@@ -522,21 +544,58 @@ export async function applyMergedStateToDatabase(params: {
     }
     await db.runAsync(
       `INSERT OR IGNORE INTO journals
-         (id, name, is_main, archived_at, sort_order, created_at, updated_at)
-       VALUES (?, 'Main Journal', 1, NULL, 0, 0, 0);`,
+         (id, name, is_main, layout_mode, archived_at, sort_order, created_at, updated_at)
+       VALUES (?, 'Main Journal', 1, 'stream', NULL, 0, 0, 0);`,
       [MAIN_JOURNAL_ID]
     );
+
+    // 0b. Quiet Binder sections & pages (format v3+)
+    await db.runAsync(`DELETE FROM journal_sections;`);
+    for (const sec of merged.journalSections ?? []) {
+      await db.runAsync(
+        `INSERT INTO journal_sections
+           (id, journal_id, name, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?);`,
+        [
+          sec.id,
+          sec.journal_id,
+          sec.name,
+          sec.sort_order ?? 0,
+          sec.created_at ?? 0,
+          sec.updated_at ?? 0,
+        ]
+      );
+    }
+
+    await db.runAsync(`DELETE FROM journal_pages;`);
+    for (const page of merged.journalPages ?? []) {
+      await db.runAsync(
+        `INSERT INTO journal_pages
+           (id, journal_id, section_id, title, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [
+          page.id,
+          page.journal_id,
+          page.section_id ?? null,
+          page.title,
+          page.sort_order ?? 0,
+          page.created_at ?? 0,
+          page.updated_at ?? 0,
+        ]
+      );
+    }
 
     // 1. Journal segments (replace with merged per-journal contiguous 0..n-1 set)
     await db.runAsync(`DELETE FROM journal_segments;`);
     for (const seg of merged.journalSegments) {
       await db.runAsync(
         `INSERT INTO journal_segments
-           (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+           (id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           seg.id,
           seg.journal_id || MAIN_JOURNAL_ID,
+          seg.page_id ?? null,
           seg.created_at,
           seg.updated_at,
           seg.segment_type,

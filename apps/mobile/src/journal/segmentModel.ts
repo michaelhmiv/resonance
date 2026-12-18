@@ -15,11 +15,16 @@ import { MAIN_JOURNAL_ID } from '@resonance/core';
 export {
   MAIN_JOURNAL_ID,
   getSegmentJournalId,
+  getSegmentPageId,
+  getJournalLayoutMode,
   reindexPositionsByJournal,
   insertChronologically,
   isCountableEntrySegment,
   countJournalEntries,
   sortJournalsForSwitcher,
+  type JournalLayoutMode,
+  type JournalSection,
+  type JournalPage,
 } from '@resonance/core';
 
 /** Every segment kind stored in `journal_segments.segment_type`. */
@@ -38,6 +43,8 @@ export interface JournalSegment {
   id: string;
   /** Journal this segment belongs to. Defaults to `MAIN_JOURNAL_ID` ('main'). */
   journal_id?: string;
+  /** Binder page this segment belongs to (`null` for stream journals). */
+  page_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type: SegmentType;
@@ -53,6 +60,7 @@ export interface JournalSegment {
 export interface SegmentRow {
   id: string;
   journal_id?: string | null;
+  page_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type: string;
@@ -66,6 +74,7 @@ export function rowToSegment(row: SegmentRow): JournalSegment {
   return {
     id: row.id,
     journal_id: row.journal_id || MAIN_JOURNAL_ID,
+    page_id: row.page_id ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     segment_type: row.segment_type as SegmentType,

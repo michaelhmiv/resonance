@@ -20,6 +20,7 @@ import { Feather } from '@expo/vector-icons';
 import {
   MAIN_JOURNAL_ID,
   countJournalEntries,
+  getJournalLayoutMode,
   sortJournalsForSwitcher,
   type Journal,
   type JournalSegment,
@@ -31,6 +32,8 @@ export interface MoveToJournalSheetProps {
   visible: boolean;
   onClose: () => void;
   selectedCount: number;
+  titleOverride?: string;
+  subtitleOverride?: string;
   journals: Journal[];
   segments: JournalSegment[];
   /** Excluded from destinations (typically the currently viewed journal). */
@@ -43,6 +46,8 @@ export function MoveToJournalSheet({
   visible,
   onClose,
   selectedCount,
+  titleOverride,
+  subtitleOverride,
   journals,
   segments,
   excludeJournalId,
@@ -105,8 +110,8 @@ export function MoveToJournalSheet({
       header={
         <View style={styles.header}>
           <View style={{ flex: 1, minWidth: 0, marginRight: spacing.sm }}>
-            <Text style={styles.headerTitle}>Move to journal…</Text>
-            <Text style={styles.headerSubtitle}>{entryLabel}</Text>
+            <Text style={styles.headerTitle}>{titleOverride ?? 'Move to journal…'}</Text>
+            <Text style={styles.headerSubtitle}>{subtitleOverride ?? entryLabel}</Text>
           </View>
           <Pressable
             onPress={onClose}
@@ -143,9 +148,16 @@ export function MoveToJournalSheet({
                     accessibilityRole="button"
                     accessibilityLabel={`Move to ${displayName}`}
                   >
-                    <Text style={styles.rowName} numberOfLines={1}>
-                      {displayName}
-                    </Text>
+                    <View style={styles.rowNameWrap}>
+                      <Text style={styles.rowName} numberOfLines={1}>
+                        {displayName}
+                      </Text>
+                      {!isMain && getJournalLayoutMode(j) === 'binder' ? (
+                        <View style={styles.binderBadge}>
+                          <Text style={styles.binderBadgeText}>Binder</Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text style={styles.rowCount}>{count}</Text>
                   </Pressable>
                 </View>
@@ -271,12 +283,32 @@ function createStyles(colors: ThemeColors) {
     rowPressed: {
       opacity: 0.72,
     },
+    rowNameWrap: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingRight: spacing.sm,
+    },
     rowName: {
       fontFamily: fontFamilies.sans,
       fontSize: 15.5,
       color: colors.textPrimary,
-      flex: 1,
-      paddingRight: spacing.sm,
+      flexShrink: 1,
+    },
+    binderBadge: {
+      marginLeft: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    binderBadgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 10.5,
+      color: colors.textTertiary,
     },
     rowCount: {
       fontFamily: fontFamilies.sans,

@@ -10,12 +10,19 @@
  * (design spec §3.1, §5.2 — segment types & positioning)
  */
 
-import { MAIN_JOURNAL_ID, type Journal, type JournalSegment, type SegmentType } from './types';
+import {
+  MAIN_JOURNAL_ID,
+  type Journal,
+  type JournalLayoutMode,
+  type JournalSegment,
+  type SegmentType,
+} from './types';
 
 /** Raw SQLite row — `segment_type` is a plain string until narrowed. */
 export interface SegmentRow {
   id: string;
   journal_id?: string | null;
+  page_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type: string;
@@ -29,6 +36,7 @@ export function rowToSegment(row: SegmentRow): JournalSegment {
   return {
     id: row.id,
     journal_id: row.journal_id || MAIN_JOURNAL_ID,
+    page_id: row.page_id ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     segment_type: row.segment_type as SegmentType,
@@ -43,6 +51,21 @@ export function getSegmentJournalId(
   s: Pick<JournalSegment, 'journal_id'>
 ): string {
   return s.journal_id || MAIN_JOURNAL_ID;
+}
+
+/** Normalize a segment's `page_id` (`null` for stream journals). */
+export function getSegmentPageId(
+  s: Pick<JournalSegment, 'page_id'>
+): string | null {
+  return s.page_id ?? null;
+}
+
+/** Normalize a journal's `layout_mode`. Main Journal is always `'stream'`. */
+export function getJournalLayoutMode(
+  j?: Pick<Journal, 'is_main' | 'layout_mode'> | null
+): JournalLayoutMode {
+  if (!j || j.is_main) return 'stream';
+  return j.layout_mode === 'binder' ? 'binder' : 'stream';
 }
 
 // ── Type guards / predicates ──────────────────────────────────────────────────
@@ -112,13 +135,15 @@ export function insertChronologically(
   targetSegments: JournalSegment[],
   movedSegments: JournalSegment[],
   targetJournalId: string,
-  now = Date.now()
+  now = Date.now(),
+  targetPageId: string | null = null
 ): JournalSegment[] {
   const movedIds = new Set(movedSegments.map((s) => s.id));
   const kept = targetSegments.filter((s) => !movedIds.has(s.id));
   const stampedMoved = movedSegments.map((s) => ({
     ...s,
     journal_id: targetJournalId,
+    page_id: targetPageId ?? null,
     updated_at: now,
   }));
 
@@ -219,6 +244,7 @@ export function createSegment(
   return {
     id: overrides?.id ?? generateSegmentId(),
     journal_id: overrides?.journal_id ?? MAIN_JOURNAL_ID,
+    page_id: overrides?.page_id ?? null,
     created_at: overrides?.created_at ?? now,
     updated_at: overrides?.updated_at ?? now,
     segment_type: type,
