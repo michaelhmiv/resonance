@@ -642,6 +642,46 @@ export const MIGRATIONS: Migration[] = [
         ON personal_books (source_uri);
     `,
   },
+  {
+    version: 10,
+    description:
+      'Quiet Binder layout mode: journals.layout_mode, journal_sections, journal_pages, and journal_segments.page_id',
+    sql: `
+      ALTER TABLE journals
+        ADD COLUMN layout_mode TEXT NOT NULL DEFAULT 'stream';
+
+      CREATE TABLE IF NOT EXISTS journal_sections (
+        id         TEXT PRIMARY KEY,
+        journal_id TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_journal_sections_journal
+        ON journal_sections (journal_id, sort_order, created_at);
+
+      CREATE TABLE IF NOT EXISTS journal_pages (
+        id         TEXT PRIMARY KEY,
+        journal_id TEXT NOT NULL,
+        section_id TEXT,
+        title      TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_journal_pages_journal_section
+        ON journal_pages (journal_id, section_id, sort_order, updated_at);
+
+      ALTER TABLE journal_segments
+        ADD COLUMN page_id TEXT;
+
+      CREATE INDEX IF NOT EXISTS idx_journal_segments_page_pos
+        ON journal_segments (journal_id, page_id, position_index);
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */
