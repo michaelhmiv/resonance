@@ -347,6 +347,7 @@ export async function getDiaryStorageStats(): Promise<DiaryStorageStats> {
 async function persistSegmentRowImmediately(seg: {
   id: string;
   journal_id?: string;
+  page_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type: string;
@@ -358,10 +359,11 @@ async function persistSegmentRowImmediately(seg: {
   if (!db) return;
   await db.runAsync(
     `INSERT INTO journal_segments
-       (id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       (id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        journal_id = excluded.journal_id,
+       page_id = excluded.page_id,
        updated_at = excluded.updated_at,
        segment_type = excluded.segment_type,
        text = excluded.text,
@@ -370,6 +372,7 @@ async function persistSegmentRowImmediately(seg: {
     [
       seg.id,
       seg.journal_id || MAIN_JOURNAL_ID,
+      seg.page_id ?? null,
       seg.created_at,
       seg.updated_at,
       seg.segment_type,
@@ -380,12 +383,18 @@ async function persistSegmentRowImmediately(seg: {
   );
 }
 
-/** Resolve the currently active writable journal (falls back to Main if archived). */
-function getActiveCaptureJournalId(): string {
+/** Resolve the currently active writable journal & optional binder page (falls back to Main if archived). */
+function getActiveCaptureTarget(): { journalId: string; pageId: string | null } {
   const state = useJournalStore.getState();
   const active = state.journals.find((j) => j.id === state.activeJournalId);
-  if (!active || active.archived_at != null) return MAIN_JOURNAL_ID;
-  return active.id;
+  if (!active || active.archived_at != null) {
+    return { journalId: MAIN_JOURNAL_ID, pageId: null };
+  }
+  const pageId =
+    active.layout_mode === 'binder' && state.activePageId
+      ? state.activePageId
+      : null;
+  return { journalId: active.id, pageId };
 }
 
 export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
@@ -420,12 +429,14 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     const now = Date.now();
     const dateStr = parentDate ?? toParentDate(new Date(now));
     const journalState = useJournalStore.getState();
-    const targetJournalId = getActiveCaptureJournalId();
+    const { journalId: targetJournalId, pageId: targetPageId } =
+      getActiveCaptureTarget();
     const nextPos = journalState.segments.filter(
       (s) => getSegmentJournalId(s) === targetJournalId
     ).length;
     const seg = createSegment('voice', '', nextPos, dateStr, {
       journal_id: targetJournalId,
+      page_id: targetPageId,
     });
     journalState.insertSegment(seg);
     // Flush segment row immediately so diary_media FK constraint succeeds under PRAGMA foreign_keys = ON
@@ -466,12 +477,14 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       const now = Date.now();
       const dateStr = parentDate ?? toParentDate(new Date(now));
       const journalState = useJournalStore.getState();
-      const targetJournalId = getActiveCaptureJournalId();
+      const { journalId: targetJournalId, pageId: targetPageId } =
+        getActiveCaptureTarget();
       const nextPos = journalState.segments.filter(
         (s) => getSegmentJournalId(s) === targetJournalId
       ).length;
       const seg = createSegment('photo', '', nextPos, dateStr, {
         journal_id: targetJournalId,
+        page_id: targetPageId,
       });
       journalState.insertSegment(seg);
       await persistSegmentRowImmediately(seg);
@@ -547,12 +560,14 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     const now = Date.now();
     const dateStr = parentDate ?? toParentDate(new Date(now));
     const journalState = useJournalStore.getState();
-    const targetJournalId = getActiveCaptureJournalId();
+    const { journalId: targetJournalId, pageId: targetPageId } =
+      getActiveCaptureTarget();
     const nextPos = journalState.segments.filter(
       (s) => getSegmentJournalId(s) === targetJournalId
     ).length;
     const seg = createSegment('video', '', nextPos, dateStr, {
       journal_id: targetJournalId,
+      page_id: targetPageId,
     });
     journalState.insertSegment(seg);
     await persistSegmentRowImmediately(seg);
