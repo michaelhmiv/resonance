@@ -11,8 +11,8 @@
  *  - Versioned format with hard reject on formatVersion > SUPPORTED (Q19).
  */
 
-export const BACKUP_FORMAT_VERSION = 2;
-export const SUPPORTED_BACKUP_FORMAT_VERSION = 2;
+export const BACKUP_FORMAT_VERSION = 3;
+export const SUPPORTED_BACKUP_FORMAT_VERSION = 3;
 
 /** Retain tombstones for 90 days before pruning (Q7). */
 export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -84,7 +84,28 @@ export interface BackupJournal {
   id: string;
   name: string;
   is_main: number;
+  /** Layout mode (added in format v3; defaults to 'stream' on v1/v2 import). */
+  layout_mode?: 'stream' | 'binder';
   archived_at: number | null;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface BackupJournalSection {
+  id: string;
+  journal_id: string;
+  name: string;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface BackupJournalPage {
+  id: string;
+  journal_id: string;
+  section_id: string | null;
+  title: string;
   sort_order: number;
   created_at: number;
   updated_at: number;
@@ -94,6 +115,8 @@ export interface BackupJournalSegment {
   id: string;
   /** Journal assignment (added in format v2; defaults to 'main' on v1 import). */
   journal_id?: string;
+  /** Binder page assignment (added in format v3; null on stream journals / v1–v2 import). */
+  page_id?: string | null;
   created_at: number;
   updated_at: number;
   segment_type:
@@ -258,6 +281,8 @@ export interface BackupPersonalBook {
 
 export type TombstoneEntityType =
   | 'journal'
+  | 'journal_section'
+  | 'journal_page'
   | 'journal_segment'
   | 'highlight'
   | 'annotation'
@@ -279,6 +304,10 @@ export interface BackupDurableState {
   deviceId: string;
   /** Journal records (added in format v2; omitted in v1 backups). */
   journals?: BackupJournal[];
+  /** Quiet Binder section records (added in format v3; omitted in v1–v2 backups). */
+  journalSections?: BackupJournalSection[];
+  /** Quiet Binder page records (added in format v3; omitted in v1–v2 backups). */
+  journalPages?: BackupJournalPage[];
   journalSegments: BackupJournalSegment[];
   highlights: BackupHighlight[];
   annotations: BackupAnnotation[];
@@ -314,6 +343,8 @@ export interface BackupBlobDescriptor {
 
 export interface BackupCounts {
   journals?: number;
+  journalSections?: number;
+  journalPages?: number;
   journalSegments: number;
   highlights: number;
   annotations: number;
