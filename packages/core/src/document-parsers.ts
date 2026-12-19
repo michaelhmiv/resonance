@@ -2105,8 +2105,10 @@ export async function parseEpubBytesAsync(
   options?: AsyncParseOptions
 ): Promise<RawDocumentExtraction> {
   const warnings: string[] = [];
+  const startedAt = Date.now();
+  const timeBudgetMs = options?.timeBudgetMs ?? 30_000;
   const zip = openZipArchive(bytes);
-  let lastYieldAt = Date.now();
+  let lastYieldAt = startedAt;
 
   const maybeYield = async (progressFraction?: number) => {
     const now = Date.now();
@@ -2215,8 +2217,13 @@ export async function parseEpubBytesAsync(
   let pendingToc: { title: string; level: number; compositeTitle: string } | null = null;
   const hasRichOfficialToc = tocByPath.size >= 5;
   let chapterCount = 0;
+  let hitTimeBudget = false;
 
   for (let idx = 0; idx < spineIds.length; idx++) {
+    if (Date.now() - startedAt > timeBudgetMs) {
+      hitTimeBudget = true;
+      break;
+    }
     const item = manifest.get(spineIds[idx]);
     if (!item) continue;
     const isHtml = item.mediaType.includes('html') || /\.(xhtml|html|htm)$/i.test(item.href);
@@ -2294,6 +2301,11 @@ export async function parseEpubBytesAsync(
     await maybeYield(0.08 + 0.9 * ((idx + 1) / Math.max(1, spineIds.length)));
   }
 
+  if (hitTimeBudget) {
+    warnings.push(
+      'This EPUB is unusually large; Resonance imported the extracted chapters so far to keep your phone responsive.'
+    );
+  }
   const auxSummary = formatAuxiliarySummary(auxCounts);
   if (auxSummary) warnings.push(auxSummary);
 

@@ -40,12 +40,17 @@ import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class ResonanceSafBridgeModule(
   private val reactContext: ReactApplicationContext
 ) : ReactContextBaseJavaModule(reactContext) {
 
-  private val ioExecutor = Executors.newFixedThreadPool(2)
+  // Separate cached pool for read/scan calls from single-thread writer so cancelled
+  // or slow cloud SAF scans never starve Markdown mirror writes or display-name queries.
+  private val scanExecutor = Executors.newCachedThreadPool()
+  private val writeExecutor = Executors.newSingleThreadExecutor()
+  private val scanGeneration = AtomicLong(0L)
 
   override fun getName(): String = "ResonanceSafBridge"
 
@@ -117,7 +122,9 @@ class ResonanceSafBridgeModule(
   private fun queryChildrenWithCloudWait(
     cr: ContentResolver,
     childrenUri: Uri,
-    isCloudAuthority: Boolean
+    isCloudAuthority: Boolean,
+    isCancelled: () -> Boolean,
+    deadlineMs: Long
   ): List<ChildDocRow> {
     val projection = arrayOf(
       DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -131,6 +138,9 @@ class ResonanceSafBridgeModule(
     var lastRows: List<ChildDocRow> = emptyList()
 
     for (attempt in 0 until maxAttempts) {
+      if (isCancelled() || System.currentTimeMillis() >= deadlineMs) {
+        return lastRows
+      }
       var cursor: Cursor? = null
       var isLoading = false
       try {
@@ -161,7 +171,8 @@ class ResonanceSafBridgeModule(
         }
         try {
           cursor.registerContentObserver(observer)
-          latch.await(1500L, TimeUnit.MILLISECONDS)
+          val remainingMs = (deadlineMs - System.currentTimeMillis()).coerceIn(100L, 1200L)
+          latch.await(remainingMs, TimeUnit.MILLISECONDS)
         } catch (_: Throwable) {
           Thread.sleep(600)
         } finally {
@@ -182,8 +193,13 @@ class ResonanceSafBridgeModule(
   }
 
   @ReactMethod
+  fun cancelDirectoryScan() {
+    scanGeneration.incrementAndGet()
+  }
+
+  @ReactMethod
   fun getTreeDisplayName(treeUriString: String, promise: Promise) {
-    ioExecutor.execute {
+    scanExecutor.execute {
       try {
         val cr = reactContext.contentResolver
         val treeUri = normalizeTreeUri(treeUriString)
@@ -205,7 +221,10 @@ class ResonanceSafBridgeModule(
     maxFiles: Int,
     promise: Promise
   ) {
-    ioExecutor.execute {
+    val myGen = scanGeneration.incrementAndGet()
+    val isCancelled = { scanGeneration.get() != myGen }
+    val deadlineMs = System.currentTimeMillis() + 90_000L
+    scanExecutor.execute {
       val result = JSONObject()
       val entriesArray = JSONArray()
       try {
@@ -234,8 +253,16 @@ class ResonanceSafBridgeModule(
         var filesFound = 0
         var failedSubfolders = 0
         var hitLimit = false
+        var timedOut = false
 
         while (queue.isNotEmpty()) {
+          if (isCancelled()) {
+            break
+          }
+          if (System.currentTimeMillis() >= deadlineMs) {
+            timedOut = true
+            break
+          }
           if (foldersScanned >= maxFolders || filesFound >= maxFiles) {
             hitLimit = true
             break
@@ -243,7 +270,7 @@ class ResonanceSafBridgeModule(
           val node = queue.removeFirst()
           val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, node.docId)
           val children: List<ChildDocRow> = try {
-            queryChildrenWithCloudWait(cr, childrenUri, isCloudAuthority)
+            queryChildrenWithCloudWait(cr, childrenUri, isCloudAuthority, isCancelled, deadlineMs)
           } catch (sec: SecurityException) {
             if (node.depth == 0) {
               result.put("permissionLost", true)
@@ -309,6 +336,7 @@ class ResonanceSafBridgeModule(
         result.put("foldersScanned", foldersScanned)
         result.put("failedSubfolders", failedSubfolders)
         result.put("hitLimit", hitLimit)
+        result.put("timedOut", timedOut)
         result.put("entries", entriesArray)
         promise.resolve(result.toString())
       } catch (sec: SecurityException) {
@@ -384,7 +412,7 @@ class ResonanceSafBridgeModule(
    */
   @ReactMethod
   fun writeTextFilesToTree(treeUriString: String, filesJson: String, promise: Promise) {
-    ioExecutor.execute {
+    writeExecutor.execute {
       val result = JSONObject()
       try {
         val cr = reactContext.contentResolver

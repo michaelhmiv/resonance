@@ -23,6 +23,7 @@ export interface NativeSafTreeScanResult {
   foldersScanned: number;
   failedSubfolders: number;
   hitLimit: boolean;
+  timedOut?: boolean;
   entries: NativeSafTreeEntry[];
 }
 
@@ -41,6 +42,7 @@ export interface NativeSafWriteResult {
 
 interface NativeSafBridgeSpec {
   getTreeDisplayName(treeUriString: string): Promise<string | null>;
+  cancelDirectoryScan?(): void;
   listDirectoryTree(
     treeUriString: string,
     maxDepth: number,
@@ -119,8 +121,19 @@ export async function listSafDirectoryTreeNative(params: {
     foldersScanned: Number(parsed.foldersScanned) || 0,
     failedSubfolders: Number(parsed.failedSubfolders) || 0,
     hitLimit: Boolean(parsed.hitLimit),
+    timedOut: Boolean(parsed.timedOut),
     entries: Array.isArray(parsed.entries) ? parsed.entries : [],
   };
+}
+
+export function cancelSafDirectoryScanNative(): void {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.cancelDirectoryScan !== 'function') return;
+  try {
+    bridge.cancelDirectoryScan();
+  } catch {
+    // ignore
+  }
 }
 
 export async function writeTextFilesToSafTreeNative(

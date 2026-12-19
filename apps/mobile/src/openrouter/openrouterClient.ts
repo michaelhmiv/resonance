@@ -46,6 +46,8 @@ export type OpenRouterErrorCode =
   | 'rate_limited'
   | 'bad_request'
   | 'network'
+  | 'timeout'
+  | 'aborted'
   | 'unknown';
 
 export class OpenRouterApiError extends Error {
@@ -365,6 +367,8 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const OPENROUTER_FETCH_TIMEOUT_MS = 45_000;
+
 async function openRouterFetch<T>(
   path: string,
   options: {
@@ -374,6 +378,10 @@ async function openRouterFetch<T>(
     maxRetries?: number;
     /** Enforce strict `provider.zdr = true` in addition to `data_collection: 'deny'`. */
     strictZdr?: boolean;
+    /** Optional per-request timeout in ms (defaults to 45s so background sockets never hang forever). */
+    timeoutMs?: number;
+    /** Optional external AbortSignal (e.g. user tapped Pause). */
+    signal?: AbortSignal;
   } = {}
 ): Promise<T> {
   const apiKey = options.apiKeyOverride ?? useOpenRouterStore.getState().apiKey;
@@ -398,26 +406,62 @@ async function openRouterFetch<T>(
         }
       : undefined;
 
+  const timeoutMs = options.timeoutMs ?? OPENROUTER_FETCH_TIMEOUT_MS;
+  const externalSignal = options.signal;
+
   let attempt = 0;
   while (true) {
+    if (externalSignal?.aborted) {
+      throw new OpenRouterApiError('Request aborted.', 0, 'aborted');
+    }
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    const onExternalAbort = () => {
+      controller?.abort();
+    };
+    if (externalSignal && controller) {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timeoutId =
+      controller && timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : null;
+
     let resp: Response;
     try {
       resp = await fetch(`${OPENROUTER_BASE}${path}`, {
         method,
         headers: buildHeaders(apiKey, method === 'POST' ? 'application/json' : ''),
         body: payload ? JSON.stringify(payload) : undefined,
+        ...(controller ? { signal: controller.signal } : {}),
       });
     } catch (err) {
+      if (externalSignal?.aborted) {
+        throw new OpenRouterApiError('Request aborted.', 0, 'aborted');
+      }
       if (attempt < maxRetries) {
         attempt++;
         await sleep(500 * attempt);
         continue;
       }
       throw new OpenRouterApiError(
-        err instanceof Error ? err.message : 'Network error reaching OpenRouter.',
+        timedOut
+          ? 'Timed out reaching OpenRouter. Check your connection and try again.'
+          : err instanceof Error
+            ? err.message
+            : 'Network error reaching OpenRouter.',
         0,
-        'network'
+        timedOut ? 'timeout' : 'network'
       );
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (externalSignal && controller) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
     }
 
     if (resp.ok) {
@@ -734,6 +778,8 @@ export async function embedTextsViaOpenRouter(
     modelId?: string;
     inputType: 'query' | 'document';
     contextualDocumentChunks?: boolean;
+    signal?: AbortSignal;
+    timeoutMs?: number;
   }
 ): Promise<Float32Array[]> {
   if (texts.length === 0) return [];
@@ -773,6 +819,8 @@ export async function embedTextsViaOpenRouter(
     res = await openRouterFetch<OpenRouterEmbeddingResponse>('/embeddings', {
       method: 'POST',
       body,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
     });
   } catch (err) {
     // Graceful retry without optional `dimensions` or `input_type` if a custom provider rejects them
@@ -785,6 +833,8 @@ export async function embedTextsViaOpenRouter(
       res = await openRouterFetch<OpenRouterEmbeddingResponse>('/embeddings', {
         method: 'POST',
         body: fallbackBody,
+        signal: options.signal,
+        timeoutMs: options.timeoutMs,
       });
     } else {
       throw err;

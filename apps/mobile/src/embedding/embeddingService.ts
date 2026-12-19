@@ -719,7 +719,8 @@ export async function embedPassage(
  */
 export async function embedPassagesBatch(
   items: Array<{ text: string; titleContext?: string | null }>,
-  scope: 'books' | 'journal' = 'books'
+  scope: 'books' | 'journal' = 'books',
+  options?: { signal?: AbortSignal }
 ): Promise<{ modelId: string; vectors: Array<Float32Array | null> }> {
   if (items.length === 0) {
     return { modelId: getActiveEmbeddingModelId(scope), vectors: [] };
@@ -738,6 +739,7 @@ export async function embedPassagesBatch(
         modelId,
         inputType: 'document',
         contextualDocumentChunks: modelSupportsContextualEmbeddings(modelId),
+        signal: options?.signal,
       });
       lastEmbeddingError = null;
       return {
@@ -745,6 +747,9 @@ export async function embedPassagesBatch(
         vectors: items.map((_, i) => vecs[i] ?? null),
       };
     } catch (err) {
+      if (options?.signal?.aborted) {
+        return { modelId, vectors: items.map(() => null) };
+      }
       const msg = err instanceof Error ? err.message : String(err);
       lastEmbeddingError = `OpenRouter batch embedding failed: ${msg}`;
       if (!isLocalEmbedderAvailable()) {

@@ -164,8 +164,11 @@ function AppContent(): ReactNode {
           .flush()
           .catch(() => {})
           .finally(() => {
-            void useBackupStore.getState().runAutoBackupIfDue();
-            void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+            // Avoid SQLite/SAF contention while personal books are actively importing
+            if (!usePersonalLibraryStore.getState().batchImporting) {
+              void useBackupStore.getState().runAutoBackupIfDue();
+              void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+            }
           });
       } else if (nextState === 'active') {
         clearForegroundTimers();
@@ -186,8 +189,10 @@ function AppContent(): ReactNode {
               void backfillUnembeddedHighlights();
             }, 1300),
             setTimeout(() => {
-              void useBackupStore.getState().runAutoBackupIfDue();
-              void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+              if (!usePersonalLibraryStore.getState().batchImporting) {
+                void useBackupStore.getState().runAutoBackupIfDue();
+                void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+              }
             }, 2000)
           );
         });
