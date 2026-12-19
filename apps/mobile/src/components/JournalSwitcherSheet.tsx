@@ -3,21 +3,28 @@
  * managing Journals (Option A, locked spec §3).
  *
  * Layout & posture:
+ *  - Unmounts completely when `visible={false}` so closed sheets never recompute
+ *    journal counts or sorting while typing.
  *  - Uses the app's real `BottomSheetModal` and `@resonance/theme` tokens only.
  *  - `Main Journal` is pinned first, followed by active user journals ordered
  *    by most-recently-written (`sortJournalsForSwitcher`).
  *  - Each row shows a quiet muted entry count and an accent checkmark on the
  *    active journal. No timestamps, previews, or unread badges.
- *  - Inline `+ New journal` input (just a name — zero organization ceremony).
+ *  - Inline `+ New journal` input with Daily Stream / Quiet Binder toggle,
+ *    auto-scroll into view above the keyboard, loading indicator, and inline
+ *    error reporting.
  *  - Per-journal `···` actions for non-main journals: Rename, Archive, Delete
  *    (non-destructive delete with `"Archive instead"` option when non-empty).
  *  - Collapsible `Archived (N)` disclosure section at the bottom (rendered only
  *    when ≥1 archived journal exists).
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  InteractionManager,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -52,7 +59,22 @@ export interface JournalSwitcherSheetProps {
   onDeleteJournal: (journalId: string) => Promise<void>;
 }
 
-export function JournalSwitcherSheet({
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
+export function JournalSwitcherSheet(props: JournalSwitcherSheetProps): ReactNode {
+  if (!props.visible) return null;
+  return <JournalSwitcherSheetInner {...props} />;
+}
+
+function JournalSwitcherSheetInner({
   visible,
   onClose,
   journals,
@@ -66,12 +88,14 @@ export function JournalSwitcherSheet({
   onDeleteJournal,
 }: JournalSwitcherSheetProps): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
+  const scrollRef = useRef<ScrollView>(null);
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newLayoutMode, setNewLayoutMode] = useState<JournalLayoutMode>('stream');
   const [submitting, setSubmitting] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -79,18 +103,21 @@ export function JournalSwitcherSheet({
   const [menuJournalId, setMenuJournalId] = useState<string | null>(null);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
 
-  // Reset transient UI state whenever sheet opens/closes
+  // Keep the inline "+ New journal" form + Create button scrolled above the keyboard
   useEffect(() => {
-    if (!visible) {
-      setCreating(false);
-      setNewName('');
-      setNewLayoutMode('stream');
-      setRenamingId(null);
-      setRenameText('');
-      setMenuJournalId(null);
-      setSubmitting(false);
-    }
-  }, [visible]);
+    if (!creating) return;
+    const scrollToBottom = () => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    };
+    const t1 = setTimeout(scrollToBottom, 60);
+    const t2 = setTimeout(scrollToBottom, 260);
+    const kbSub = Keyboard.addListener('keyboardDidShow', scrollToBottom);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      kbSub.remove();
+    };
+  }, [creating]);
 
   const { activeJournals, archivedJournals, entryCounts } = useMemo(() => {
     const active = sortJournalsForSwitcher(
@@ -112,13 +139,23 @@ export function JournalSwitcherSheet({
     const trimmed = newName.trim();
     if (!trimmed || submitting) return;
     setSubmitting(true);
+    setErrorText(null);
     try {
       const created = await onCreateJournal(trimmed, newLayoutMode);
       setNewName('');
       setNewLayoutMode('stream');
       setCreating(false);
-      onSelectJournal(created.id);
+      Keyboard.dismiss();
       onClose();
+      // Defer switching until the modal teardown completes so Android doesn't
+      // swallow the new journal's initial TextInput.focus().
+      InteractionManager.runAfterInteractions(() => {
+        onSelectJournal(created.id);
+      });
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Could not create journal. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -132,10 +169,15 @@ export function JournalSwitcherSheet({
       return;
     }
     setSubmitting(true);
+    setErrorText(null);
     try {
       await onRenameJournal(renamingId, trimmed);
       setRenamingId(null);
       setRenameText('');
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Could not rename journal. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -144,6 +186,14 @@ export function JournalSwitcherSheet({
   const handleRequestDelete = useCallback(
     (journal: Journal) => {
       setMenuJournalId(null);
+      const runDelete = () => {
+        setErrorText(null);
+        void onDeleteJournal(journal.id).catch((err) => {
+          setErrorText(
+            err instanceof Error ? err.message : 'Could not delete journal. Please try again.'
+          );
+        });
+      };
       const count = entryCounts.get(journal.id) ?? 0;
       if (count === 0) {
         Alert.alert(
@@ -154,7 +204,7 @@ export function JournalSwitcherSheet({
             {
               text: 'Delete',
               style: 'destructive',
-              onPress: () => void onDeleteJournal(journal.id),
+              onPress: runDelete,
             },
           ]
         );
@@ -169,19 +219,26 @@ export function JournalSwitcherSheet({
             {
               text: 'Delete & move entries',
               style: 'destructive' as const,
-              onPress: () => void onDeleteJournal(journal.id),
+              onPress: runDelete,
             },
           ]
         : [
             { text: 'Cancel', style: 'cancel' as const },
             {
               text: 'Archive instead',
-              onPress: () => void onArchiveJournal(journal.id),
+              onPress: () => {
+                setErrorText(null);
+                void onArchiveJournal(journal.id).catch((err) => {
+                  setErrorText(
+                    err instanceof Error ? err.message : 'Could not archive journal.'
+                  );
+                });
+              },
             },
             {
               text: 'Delete & move entries',
               style: 'destructive' as const,
-              onPress: () => void onDeleteJournal(journal.id),
+              onPress: runDelete,
             },
           ];
 
@@ -207,7 +264,10 @@ export function JournalSwitcherSheet({
         <View key={journal.id} style={styles.inlineFormRow}>
           <TextInput
             value={renameText}
-            onChangeText={setRenameText}
+            onChangeText={(txt) => {
+              setRenameText(txt);
+              if (errorText) setErrorText(null);
+            }}
             placeholder="Journal name"
             placeholderTextColor={colors.placeholder}
             style={styles.inlineInput}
@@ -218,12 +278,21 @@ export function JournalSwitcherSheet({
           />
           <Pressable
             onPress={() => void handleConfirmRename()}
-            style={({ pressed }) => [styles.inlineSaveBtn, pressed && styles.rowPressed]}
+            disabled={submitting}
+            style={({ pressed }) => [
+              styles.inlineSaveBtn,
+              submitting && styles.inlineSaveBtnDisabled,
+              pressed && styles.rowPressed,
+            ]}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Save journal name"
           >
-            <Text style={styles.inlineSaveText}>Save</Text>
+            {submitting ? (
+              <ActivityIndicator size="small" color={colors.surface} />
+            ) : (
+              <Text style={styles.inlineSaveText}>Save</Text>
+            )}
           </Pressable>
           <Pressable
             onPress={() => setRenamingId(null)}
@@ -312,6 +381,7 @@ export function JournalSwitcherSheet({
             <Pressable
               onPress={() => {
                 setMenuJournalId(null);
+                setErrorText(null);
                 setRenamingId(journal.id);
                 setRenameText(journal.name);
               }}
@@ -326,11 +396,15 @@ export function JournalSwitcherSheet({
             <Pressable
               onPress={() => {
                 setMenuJournalId(null);
-                if (isArchivedRow) {
-                  void onUnarchiveJournal(journal.id);
-                } else {
-                  void onArchiveJournal(journal.id);
-                }
+                setErrorText(null);
+                const action = isArchivedRow
+                  ? onUnarchiveJournal(journal.id)
+                  : onArchiveJournal(journal.id);
+                void action.catch((err) => {
+                  setErrorText(
+                    err instanceof Error ? err.message : 'Could not update journal.'
+                  );
+                });
               }}
               style={({ pressed }) => [styles.trayBtn, pressed && styles.rowPressed]}
               accessibilityRole="button"
@@ -383,10 +457,18 @@ export function JournalSwitcherSheet({
       }
     >
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.scrollContent}
       >
+        {errorText ? (
+          <View style={styles.errorBox}>
+            <Feather name="alert-circle" size={14} color={colors.danger} />
+            <Text style={styles.errorText}>{errorText}</Text>
+          </View>
+        ) : null}
+
         <View style={styles.listCard}>
           {activeJournals.map((j, idx) => (
             <View key={j.id}>
@@ -402,7 +484,10 @@ export function JournalSwitcherSheet({
             <View style={styles.newJournalCard}>
               <TextInput
                 value={newName}
-                onChangeText={setNewName}
+                onChangeText={(txt) => {
+                  setNewName(txt);
+                  if (errorText) setErrorText(null);
+                }}
                 placeholder="Journal name…"
                 placeholderTextColor={colors.placeholder}
                 style={styles.inlineInput}
@@ -423,13 +508,18 @@ export function JournalSwitcherSheet({
                 accessibilityRole="button"
                 accessibilityLabel="Create journal"
               >
-                <Text style={styles.inlineSaveText}>Create</Text>
+                {submitting ? (
+                  <ActivityIndicator size="small" color={colors.surface} />
+                ) : (
+                  <Text style={styles.inlineSaveText}>Create</Text>
+                )}
               </Pressable>
               <Pressable
                 onPress={() => {
                   setCreating(false);
                   setNewName('');
                   setNewLayoutMode('stream');
+                  setErrorText(null);
                 }}
                 hitSlop={8}
                 style={({ pressed }) => [styles.iconCancelBtn, pressed && styles.rowPressed]}
@@ -442,6 +532,7 @@ export function JournalSwitcherSheet({
             <View style={styles.layoutToggleRow}>
               <Pressable
                 onPress={() => setNewLayoutMode('stream')}
+                disabled={submitting}
                 style={[
                   styles.layoutToggleOption,
                   newLayoutMode === 'stream' && styles.layoutToggleOptionActive,
@@ -460,6 +551,7 @@ export function JournalSwitcherSheet({
               </Pressable>
               <Pressable
                 onPress={() => setNewLayoutMode('binder')}
+                disabled={submitting}
                 style={[
                   styles.layoutToggleOption,
                   newLayoutMode === 'binder' && styles.layoutToggleOptionActive,
@@ -482,6 +574,7 @@ export function JournalSwitcherSheet({
           <Pressable
             onPress={() => {
               setMenuJournalId(null);
+              setErrorText(null);
               setCreating(true);
             }}
             style={({ pressed }) => [styles.newJournalBtn, pressed && styles.rowPressed]}
@@ -556,6 +649,25 @@ function createStyles(colors: ThemeColors) {
       paddingTop: spacing.md,
       paddingBottom: spacing.lg,
       gap: spacing.md,
+    },
+    errorBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.sm,
+      backgroundColor: colors.dangerSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.dangerBorder,
+    },
+    errorText: {
+      flex: 1,
+      minWidth: 0,
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 17,
+      color: colors.danger,
     },
     listCard: {
       backgroundColor: colors.surface,
@@ -748,6 +860,7 @@ function createStyles(colors: ThemeColors) {
     },
     inlineInput: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 15,
       color: colors.textPrimary,
@@ -755,11 +868,13 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 0,
     },
     inlineSaveBtn: {
+      minWidth: 64,
       minHeight: 34,
       paddingHorizontal: 14,
       paddingVertical: 6,
       borderRadius: radii.sm,
       backgroundColor: colors.accent,
+      alignItems: 'center',
       justifyContent: 'center',
     },
     inlineSaveBtnDisabled: {

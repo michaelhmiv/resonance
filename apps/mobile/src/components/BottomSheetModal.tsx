@@ -1,19 +1,24 @@
 /**
  * Reusable BottomSheetModal for mobile sheets (PersonalLibraryImportModal,
- * LibraryCatalogModal, OfflineEngineSheet).
+ * LibraryCatalogModal, OfflineEngineSheet, JournalSwitcherSheet, MoveToJournalSheet).
  *
- * Guarantees reliable dismissal on Android (including API 36 edge-to-edge) & iOS:
+ * Guarantees reliable dismissal and keyboard responsiveness on Android
+ * (including API 35/36 edge-to-edge) & iOS:
  *   1. Unmounts completely when `visible={false}` (zero background renders/subscriptions).
  *   2. Tappable dimmed backdrop closes immediately.
  *   3. Interactive swipe-down gesture on the handle + header bar smoothly drags
  *      the sheet down and dismisses when pulled > 80px or flicked (vy > 0.45).
  *   4. Generous 44×44 Close button + Android hardware Back (`onRequestClose`).
+ *   5. Uses `KeyboardAvoidingView behavior="padding"` on iOS and explicit
+ *      `Keyboard.addListener` bottom offset on Android so translucent modals
+ *      never collapse auto-height sheets when the soft keyboard opens.
  */
 
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
@@ -42,8 +47,18 @@ export interface BottomSheetModalProps {
   children: ReactNode;
   /** Optional footer pinned to the bottom of the sheet above system nav bar. */
   footer?: ReactNode;
-  /** Whether to wrap overlay in KeyboardAvoidingView on iOS and Android. Defaults to true. */
+  /** Whether to adjust sheet position when the soft keyboard opens. Defaults to true. */
   avoidKeyboard?: boolean;
+}
+
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
 }
 
 export function BottomSheetModal({
@@ -57,11 +72,13 @@ export function BottomSheetModal({
   avoidKeyboard = true,
 }: BottomSheetModalProps): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
 
   // Preserve auto-height when callers pass `height={undefined}` alongside `maxHeight`.
   const resolvedHeight: DimensionValue | undefined =
@@ -71,10 +88,33 @@ export function BottomSheetModal({
   useEffect(() => {
     if (visible) {
       translateY.setValue(0);
+    } else {
+      setAndroidKeyboardHeight(0);
     }
   }, [visible, translateY]);
 
+  // On Android edge-to-edge translucent modals, KeyboardAvoidingView behavior="height"
+  // fights adjustResize and can collapse auto-height sheets. Track keyboard height directly.
+  useEffect(() => {
+    if (!visible || !avoidKeyboard || Platform.OS !== 'android') {
+      setAndroidKeyboardHeight(0);
+      return;
+    }
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      const h = e.endCoordinates?.height ?? 0;
+      setAndroidKeyboardHeight(h > 0 ? h : 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible, avoidKeyboard]);
+
   const animateDismiss = useCallback(() => {
+    Keyboard.dismiss();
     Animated.timing(translateY, {
       toValue: SCREEN_HEIGHT,
       duration: 180,
@@ -104,6 +144,7 @@ export function BottomSheetModal({
           gestureState.dy > DISMISS_DISTANCE ||
           gestureState.vy > DISMISS_VELOCITY
         ) {
+          Keyboard.dismiss();
           Animated.timing(translateY, {
             toValue: SCREEN_HEIGHT,
             duration: 170,
@@ -131,8 +172,19 @@ export function BottomSheetModal({
 
   if (!visible) return null;
 
+  const androidBottomLift =
+    Platform.OS === 'android' && avoidKeyboard ? androidKeyboardHeight : 0;
+
   const sheetContent = (
-    <View style={[styles.overlay, { paddingTop: insets.top + spacing.xs }]}>
+    <View
+      style={[
+        styles.overlay,
+        {
+          paddingTop: insets.top + spacing.xs,
+          paddingBottom: androidBottomLift,
+        },
+      ]}
+    >
       <Pressable
         style={styles.backdrop}
         onPress={animateDismiss}
@@ -145,7 +197,10 @@ export function BottomSheetModal({
           resolvedHeight !== undefined ? { height: resolvedHeight } : null,
           maxHeight !== undefined ? { maxHeight } : null,
           {
-            paddingBottom: Math.max(insets.bottom, spacing.sm),
+            paddingBottom:
+              androidBottomLift > 0
+                ? spacing.sm
+                : Math.max(insets.bottom, spacing.sm),
             transform: [{ translateY }],
           },
         ]}
@@ -175,11 +230,8 @@ export function BottomSheetModal({
       animationType="slide"
       onRequestClose={onClose}
     >
-      {avoidKeyboard ? (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.flexOne}
-        >
+      {avoidKeyboard && Platform.OS === 'ios' ? (
+        <KeyboardAvoidingView behavior="padding" style={styles.flexOne}>
           {sheetContent}
         </KeyboardAvoidingView>
       ) : (
