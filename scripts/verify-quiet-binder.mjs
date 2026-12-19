@@ -414,6 +414,70 @@ function main() {
       'settings/components.tsx must cache StyleSheets per theme via WeakMap'
     );
 
+    // 8. Issue #181 contract checks (JournalScreen memoized extraData & rollover decoupling,
+    //    Settings WeakMap caching & granular selectors, Resonance media size guard, backup yields)
+    const journalScreenSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/screens/JournalScreen.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      journalScreenSrc.includes('extraData={listExtraData}') &&
+        journalScreenSrc.includes('const listExtraData = useMemo('),
+      'JournalScreen.tsx must memoize FlashList extraData with useMemo'
+    );
+    assert.ok(
+      !journalScreenSrc.includes('} = useJournalStore();') &&
+        !journalScreenSrc.includes('} = useFocusStore();'),
+      'JournalScreen.tsx must use granular Zustand selectors instead of broad destructuring'
+    );
+    assert.ok(
+      journalScreenSrc.includes('useJournalStore.getState().segments'),
+      'JournalScreen.tsx daily-rollover effect must read segments via getState() instead of depending on activeJournalSegments'
+    );
+
+    const settingsScreenSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      settingsScreenSrc.includes('new WeakMap<ThemeColors') &&
+        !settingsScreenSrc.includes('} = usePersonalLibraryStore();') &&
+        !settingsScreenSrc.includes('} = useOfflineEngineStore();'),
+      'SettingsScreen.tsx must use WeakMap style cache and granular store selectors'
+    );
+
+    const backupSectionSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/BackupSettingsSection.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      backupSectionSrc.includes('new WeakMap<ThemeColors') &&
+        !backupSectionSrc.includes('} = useBackupStore();') &&
+        !backupSectionSrc.includes('} = useMarkdownMirrorStore();'),
+      'BackupSettingsSection.tsx must use WeakMap style cache and granular store selectors'
+    );
+
+    const resonanceSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
+      'utf8'
+    );
+    assert.ok(
+      resonanceSrc.includes('MAX_DECISION2_IMAGE_BYTES') &&
+        resonanceSrc.includes('MAX_DECISION2_AUDIO_BYTES') &&
+        resonanceSrc.includes('readBase64WithinLimit'),
+      'resonanceService.ts must enforce a byte-size guard before Base64-encoding Decision 2 media'
+    );
+
+    const backupSerializerSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/backup/backupSerializer.ts'),
+      'utf8'
+    );
+    assert.ok(
+      backupSerializerSrc.includes('function yieldToUi') &&
+        backupSerializerSrc.includes('await yieldToUi()'),
+      'backupSerializer.ts must yield cooperatively to the UI thread in heavy loops'
+    );
+
     console.log('✓ All Quiet Binder & Responsiveness contract checks passed.');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

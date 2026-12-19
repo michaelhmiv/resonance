@@ -1308,32 +1308,56 @@ async function loadSegmentMultimodalContext(segmentId: string): Promise<{
       .filter((s): s is string => Boolean(s && s.length > 0))
       .join('\n');
 
+    const MAX_DECISION2_IMAGE_BYTES = 5 * 1024 * 1024;
+    const MAX_DECISION2_AUDIO_BYTES = 8 * 1024 * 1024;
+
+    const readBase64WithinLimit = async (
+      uri: string,
+      maxBytes: number,
+      label: string
+    ): Promise<string | null> => {
+      const info = await FileSystem.getInfoAsync(uri);
+      if (!info.exists) return null;
+      const size = 'size' in info && typeof info.size === 'number' ? info.size : null;
+      if (size != null && size > maxBytes) {
+        console.warn(
+          `[resonanceService] Skipping oversized ${label} attachment for Decision 2 (${size} bytes > ${maxBytes} limit)`
+        );
+        return null;
+      }
+      return FileSystem.readAsStringAsync(uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+    };
+
     const attachments: MultimodalAttachment[] = [];
     if (media) {
       if (segmentType === 'photo' && media.local_uri) {
-        const info = await FileSystem.getInfoAsync(media.local_uri);
-        if (info.exists) {
-          const b64 = await FileSystem.readAsStringAsync(media.local_uri, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
+        const b64 = await readBase64WithinLimit(
+          media.local_uri,
+          MAX_DECISION2_IMAGE_BYTES,
+          'photo'
+        );
+        if (b64) {
           const mime = media.mime_type?.trim() || 'image/jpeg';
           attachments.push({ kind: 'image', dataUrl: `data:${mime};base64,${b64}` });
         }
-      } else if (segmentType === 'video' && (media.thumbnail_uri || media.local_uri)) {
-        const uri = media.thumbnail_uri ?? media.local_uri!;
-        const info = await FileSystem.getInfoAsync(uri);
-        if (info.exists && media.thumbnail_uri) {
-          const b64 = await FileSystem.readAsStringAsync(media.thumbnail_uri, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
+      } else if (segmentType === 'video' && media.thumbnail_uri) {
+        const b64 = await readBase64WithinLimit(
+          media.thumbnail_uri,
+          MAX_DECISION2_IMAGE_BYTES,
+          'video thumbnail'
+        );
+        if (b64) {
           attachments.push({ kind: 'image', dataUrl: `data:image/jpeg;base64,${b64}` });
         }
       } else if (segmentType === 'voice' && media.local_uri) {
-        const info = await FileSystem.getInfoAsync(media.local_uri);
-        if (info.exists) {
-          const b64 = await FileSystem.readAsStringAsync(media.local_uri, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
+        const b64 = await readBase64WithinLimit(
+          media.local_uri,
+          MAX_DECISION2_AUDIO_BYTES,
+          'voice audio'
+        );
+        if (b64) {
           attachments.push({
             kind: 'audio',
             base64Data: b64,
