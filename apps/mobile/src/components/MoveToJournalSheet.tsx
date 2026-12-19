@@ -2,13 +2,16 @@
  * MoveToJournalSheet — compact BottomSheetModal destination picker for single
  * and bulk entry moves (locked spec §3 Req 1 & Req 6).
  *
- * Lists active journals (excluding the current journal if all selected entries
- * belong to it) plus an inline `+ New journal…` row so users can create a
- * destination and move in one smooth flow.
+ * Unmounts completely when `visible={false}` so closed sheets never recompute
+ * journal counts or sorting while typing. Lists active journals (excluding the
+ * current journal if all selected entries belong to it) plus an inline
+ * `+ New journal…` row so users can create a destination and move in one flow.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ActivityIndicator,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -42,7 +45,22 @@ export interface MoveToJournalSheetProps {
   onCreateAndMove: (name: string) => Promise<void>;
 }
 
-export function MoveToJournalSheet({
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
+export function MoveToJournalSheet(props: MoveToJournalSheetProps): ReactNode {
+  if (!props.visible) return null;
+  return <MoveToJournalSheetInner {...props} />;
+}
+
+function MoveToJournalSheetInner({
   visible,
   onClose,
   selectedCount,
@@ -55,19 +73,28 @@ export function MoveToJournalSheet({
   onCreateAndMove,
 }: MoveToJournalSheetProps): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
+  const scrollRef = useRef<ScrollView>(null);
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!visible) {
-      setCreating(false);
-      setNewName('');
-      setSubmitting(false);
-    }
-  }, [visible]);
+    if (!creating) return;
+    const scrollToBottom = () => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    };
+    const t1 = setTimeout(scrollToBottom, 60);
+    const t2 = setTimeout(scrollToBottom, 260);
+    const kbSub = Keyboard.addListener('keyboardDidShow', scrollToBottom);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      kbSub.remove();
+    };
+  }, [creating]);
 
   const { destinations, counts } = useMemo(() => {
     const active = sortJournalsForSwitcher(
@@ -89,11 +116,17 @@ export function MoveToJournalSheet({
     const trimmed = newName.trim();
     if (!trimmed || submitting) return;
     setSubmitting(true);
+    setErrorText(null);
     try {
       await onCreateAndMove(trimmed);
       setNewName('');
       setCreating(false);
+      Keyboard.dismiss();
       onClose();
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Could not create journal. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -126,10 +159,18 @@ export function MoveToJournalSheet({
       }
     >
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.scrollContent}
       >
+        {errorText ? (
+          <View style={styles.errorBox}>
+            <Feather name="alert-circle" size={14} color={colors.danger} />
+            <Text style={styles.errorText}>{errorText}</Text>
+          </View>
+        ) : null}
+
         {destinations.length > 0 ? (
           <View style={styles.listCard}>
             {destinations.map((j, idx) => {
@@ -174,7 +215,10 @@ export function MoveToJournalSheet({
           <View style={styles.newJournalCard}>
             <TextInput
               value={newName}
-              onChangeText={setNewName}
+              onChangeText={(txt) => {
+                setNewName(txt);
+                if (errorText) setErrorText(null);
+              }}
               placeholder="New journal name…"
               placeholderTextColor={colors.placeholder}
               style={styles.inlineInput}
@@ -195,12 +239,17 @@ export function MoveToJournalSheet({
               accessibilityRole="button"
               accessibilityLabel="Create journal and move"
             >
-              <Text style={styles.inlineSaveText}>Move</Text>
+              {submitting ? (
+                <ActivityIndicator size="small" color={colors.surface} />
+              ) : (
+                <Text style={styles.inlineSaveText}>Move</Text>
+              )}
             </Pressable>
             <Pressable
               onPress={() => {
                 setCreating(false);
                 setNewName('');
+                setErrorText(null);
               }}
               hitSlop={8}
               style={({ pressed }) => [styles.iconCancelBtn, pressed && styles.rowPressed]}
@@ -212,7 +261,10 @@ export function MoveToJournalSheet({
           </View>
         ) : (
           <Pressable
-            onPress={() => setCreating(true)}
+            onPress={() => {
+              setErrorText(null);
+              setCreating(true);
+            }}
             style={({ pressed }) => [styles.newJournalBtn, pressed && styles.rowPressed]}
             accessibilityRole="button"
             accessibilityLabel="New journal"
@@ -259,6 +311,25 @@ function createStyles(colors: ThemeColors) {
       paddingTop: spacing.md,
       paddingBottom: spacing.lg,
       gap: spacing.md,
+    },
+    errorBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.sm,
+      backgroundColor: colors.dangerSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.dangerBorder,
+    },
+    errorText: {
+      flex: 1,
+      minWidth: 0,
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 17,
+      color: colors.danger,
     },
     listCard: {
       backgroundColor: colors.surface,
@@ -352,6 +423,7 @@ function createStyles(colors: ThemeColors) {
     },
     inlineInput: {
       flex: 1,
+      minWidth: 0,
       fontFamily: fontFamilies.sans,
       fontSize: 15,
       color: colors.textPrimary,
@@ -359,11 +431,13 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 0,
     },
     inlineSaveBtn: {
+      minWidth: 58,
       minHeight: 34,
       paddingHorizontal: 14,
       paddingVertical: 6,
       borderRadius: radii.sm,
       backgroundColor: colors.accent,
+      alignItems: 'center',
       justifyContent: 'center',
     },
     inlineSaveBtnDisabled: {

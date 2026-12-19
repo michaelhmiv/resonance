@@ -39,13 +39,14 @@ jobs:
           npm run verify:online-echo-router
           npm run verify:backup-sync
           node scripts/verify-multiple-journals.mjs
+          node scripts/verify-quiet-binder.mjs
           npm run verify:persistence-and-portability
       - name: Existing OpenRouter SQLite E2E suite
         run: node scripts/test-openrouter-diary-e2e.mjs
       - name: Live OpenRouter Strict ZDR & Gemini Embedding 2 Multimodal Verification
         if: ${{ env.OPENROUTER_API_KEY != '' }}
         run: |
-          node - <<'NODE'
+          node <<'NODE'
           const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
           if (!apiKey) {
             console.log('No OPENROUTER_API_KEY available; skipping live ZDR probe.');

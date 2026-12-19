@@ -1,5 +1,6 @@
 /**
- * Contract verification for Quiet Binder layout mode (Issue #176):
+ * Contract verification for Quiet Binder layout mode (Issue #176) and
+ * Journal Sheet / Startup Responsiveness hardening:
  *  - Core types & segmentModel (`getJournalLayoutMode`, `getSegmentPageId`,
  *    `insertChronologically` page_id handling)
  *  - SQLite Migration v10 schema definitions
@@ -8,6 +9,8 @@
  *    v1/v2 backward-compatibility, section/journal tombstone orphan guards,
  *    and hard-reject on formatVersion >= 4)
  *  - FocusManager page_id boundary isolation & Markdown Vault binder paths
+ *  - BottomSheetModal Android keyboard handling, closed-sheet unmount guards,
+ *    error reporting, and deferred startup sync catch-up
  */
 
 import assert from 'node:assert/strict';
@@ -307,7 +310,70 @@ function main() {
       'Markdown export must emit section subfolder paths for binder pages'
     );
 
-    console.log('✓ All Quiet Binder contract checks passed (Issue #176).');
+    // 6. Responsiveness & reliability contract checks (sheets, keyboard, deferred boot sync)
+    const sheetSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/BottomSheetModal.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      sheetSrc.includes("Keyboard.addListener('keyboardDidShow'") &&
+        !sheetSrc.includes("behavior={Platform.OS === 'ios' ? 'padding' : 'height'}"),
+      'BottomSheetModal must track Android keyboard height explicitly instead of behavior="height"'
+    );
+
+    const switcherSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/JournalSwitcherSheet.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      switcherSrc.includes('if (!props.visible) return null;'),
+      'JournalSwitcherSheet must unmount completely when closed'
+    );
+    assert.ok(
+      switcherSrc.includes('InteractionManager.runAfterInteractions') &&
+        switcherSrc.includes('setErrorText('),
+      'JournalSwitcherSheet must surface creation errors and defer post-create focus'
+    );
+
+    const moveSheetSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/MoveToJournalSheet.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      moveSheetSrc.includes('if (!props.visible) return null;'),
+      'MoveToJournalSheet must unmount completely when closed'
+    );
+
+    const binderViewSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/BinderIndexView.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      binderViewSrc.includes('handleCreatePageGuarded') &&
+        binderViewSrc.includes('setErrorText('),
+      'BinderIndexView must guard against double-tap duplicate creation and surface errors'
+    );
+
+    const backupStoreSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/backup/backupStore.ts'),
+      'utf8'
+    );
+    assert.ok(
+      backupStoreSrc.includes('InteractionManager.runAfterInteractions'),
+      'backupStore must defer startup catch-up sync after interactions'
+    );
+
+    const mirrorSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/export/markdownMirrorService.ts'),
+      'utf8'
+    );
+    assert.ok(
+      mirrorSrc.includes('InteractionManager.runAfterInteractions') &&
+        mirrorSrc.includes('yieldToUi'),
+      'markdownMirrorService must defer startup catch-up and yield during sync'
+    );
+
+    console.log('✓ All Quiet Binder & Responsiveness contract checks passed.');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

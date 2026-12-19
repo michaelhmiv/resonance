@@ -8,6 +8,7 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -50,6 +51,16 @@ export interface BinderIndexViewProps {
   onDeletePage: (pageId: string) => Promise<void>;
 }
 
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
 function buildPagePreview(pageSegs: JournalSegment[]): string {
   for (const s of pageSegs) {
     if (isTextSegment(s)) {
@@ -78,13 +89,15 @@ export function BinderIndexView({
   onDeletePage,
 }: BinderIndexViewProps): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(
     () => new Set()
   );
   const [creatingSection, setCreatingSection] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
 
   const [sectionMenuId, setSectionMenuId] = useState<string | null>(null);
   const [renamingSectionId, setRenamingSectionId] = useState<string | null>(null);
@@ -145,23 +158,64 @@ export function BinderIndexView({
     });
   }, []);
 
+  const handleCreatePageGuarded = useCallback(
+    async (opts?: { title?: string; sectionId?: string | null }) => {
+      if (submitting) return;
+      setSubmitting(true);
+      setErrorText(null);
+      try {
+        await onCreatePage(opts);
+      } catch (err) {
+        setErrorText(
+          err instanceof Error ? err.message : 'Could not create page. Please try again.'
+        );
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [submitting, onCreatePage]
+  );
+
   const handleCreateSectionSubmit = useCallback(async () => {
     const trimmed = newSectionName.trim();
-    if (!trimmed) return;
-    await onCreateSection(trimmed);
-    setNewSectionName('');
-    setCreatingSection(false);
-  }, [newSectionName, onCreateSection]);
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    setErrorText(null);
+    try {
+      await onCreateSection(trimmed);
+      setNewSectionName('');
+      setCreatingSection(false);
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Could not create section. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }, [newSectionName, submitting, onCreateSection]);
 
   const handleConfirmRenameSection = useCallback(async () => {
-    if (!renamingSectionId) return;
+    if (!renamingSectionId || submitting) return;
     const trimmed = renameSectionText.trim();
-    if (trimmed) {
-      await onRenameSection(renamingSectionId, trimmed);
+    if (!trimmed) {
+      setRenamingSectionId(null);
+      setRenameSectionText('');
+      return;
     }
-    setRenamingSectionId(null);
-    setRenameSectionText('');
-  }, [renamingSectionId, renameSectionText, onRenameSection]);
+    setSubmitting(true);
+    setErrorText(null);
+    try {
+      await onRenameSection(renamingSectionId, trimmed);
+      setRenamingSectionId(null);
+      setRenameSectionText('');
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Could not rename section. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }, [renamingSectionId, renameSectionText, submitting, onRenameSection]);
 
   const handleRequestDeleteSection = useCallback(
     (section: JournalSection) => {
@@ -176,7 +230,14 @@ export function BinderIndexView({
         {
           text: 'Delete section',
           style: 'destructive',
-          onPress: () => void onDeleteSection(section.id),
+          onPress: () => {
+            setErrorText(null);
+            void onDeleteSection(section.id).catch((err) => {
+              setErrorText(
+                err instanceof Error ? err.message : 'Could not delete section.'
+              );
+            });
+          },
         },
       ]);
     },
@@ -194,7 +255,14 @@ export function BinderIndexView({
           {
             text: 'Delete',
             style: 'destructive',
-            onPress: () => void onDeletePage(page.id),
+            onPress: () => {
+              setErrorText(null);
+              void onDeletePage(page.id).catch((err) => {
+                setErrorText(
+                  err instanceof Error ? err.message : 'Could not delete page.'
+                );
+              });
+            },
           },
         ]
       );
@@ -305,7 +373,11 @@ export function BinderIndexView({
               onPress={() => {
                 setMovingSectionPageId(null);
                 setPageMenuId(null);
-                void onMovePageToSection(page.id, null);
+                void onMovePageToSection(page.id, null).catch((err) => {
+                  setErrorText(
+                    err instanceof Error ? err.message : 'Could not move page.'
+                  );
+                });
               }}
               style={[
                 styles.sectionChip,
@@ -329,7 +401,11 @@ export function BinderIndexView({
                   onPress={() => {
                     setMovingSectionPageId(null);
                     setPageMenuId(null);
-                    void onMovePageToSection(page.id, sec.id);
+                    void onMovePageToSection(page.id, sec.id).catch((err) => {
+                      setErrorText(
+                        err instanceof Error ? err.message : 'Could not move page.'
+                      );
+                    });
                   }}
                   style={[styles.sectionChip, isCurrent && styles.sectionChipActive]}
                 >
@@ -373,8 +449,10 @@ export function BinderIndexView({
               onPress={() => {
                 setSectionMenuId(null);
                 setPageMenuId(null);
+                setErrorText(null);
                 setCreatingSection((v) => !v);
               }}
+              disabled={submitting}
               style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="New section"
@@ -383,8 +461,13 @@ export function BinderIndexView({
               <Text style={styles.secondaryBtnText}>Section</Text>
             </Pressable>
             <Pressable
-              onPress={() => void onCreatePage({ sectionId: null })}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+              onPress={() => void handleCreatePageGuarded({ sectionId: null })}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                submitting && styles.inlineSaveBtnDisabled,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
               accessibilityLabel="New page"
             >
@@ -395,12 +478,22 @@ export function BinderIndexView({
         ) : null}
       </View>
 
+      {errorText ? (
+        <View style={styles.errorBox}>
+          <Feather name="alert-circle" size={14} color={colors.danger} />
+          <Text style={styles.errorText}>{errorText}</Text>
+        </View>
+      ) : null}
+
       {/* ── Inline + New section form ─────────────────────────────────────── */}
       {creatingSection && !isArchived ? (
         <View style={styles.inlineFormCard}>
           <TextInput
             value={newSectionName}
-            onChangeText={setNewSectionName}
+            onChangeText={(txt) => {
+              setNewSectionName(txt);
+              if (errorText) setErrorText(null);
+            }}
             placeholder="Section name (e.g. Studies, Ideas)…"
             placeholderTextColor={colors.placeholder}
             style={styles.inlineInput}
@@ -411,19 +504,24 @@ export function BinderIndexView({
           />
           <Pressable
             onPress={() => void handleCreateSectionSubmit()}
-            disabled={!newSectionName.trim()}
+            disabled={!newSectionName.trim() || submitting}
             style={({ pressed }) => [
               styles.inlineSaveBtn,
-              !newSectionName.trim() && styles.inlineSaveBtnDisabled,
+              (!newSectionName.trim() || submitting) && styles.inlineSaveBtnDisabled,
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.inlineSaveText}>Add</Text>
+            {submitting ? (
+              <ActivityIndicator size="small" color={colors.surface} />
+            ) : (
+              <Text style={styles.inlineSaveText}>Add</Text>
+            )}
           </Pressable>
           <Pressable
             onPress={() => {
               setCreatingSection(false);
               setNewSectionName('');
+              setErrorText(null);
             }}
             hitSlop={8}
             style={styles.iconCancelBtn}
@@ -449,14 +547,23 @@ export function BinderIndexView({
           {!isArchived ? (
             <View style={styles.emptyBtns}>
               <Pressable
-                onPress={() => void onCreatePage({ sectionId: null })}
-                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                onPress={() => void handleCreatePageGuarded({ sectionId: null })}
+                disabled={submitting}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  submitting && styles.inlineSaveBtnDisabled,
+                  pressed && styles.pressed,
+                ]}
               >
                 <Feather name="plus" size={14} color={colors.surface} />
                 <Text style={styles.primaryBtnText}>Start first page</Text>
               </Pressable>
               <Pressable
-                onPress={() => setCreatingSection(true)}
+                onPress={() => {
+                  setErrorText(null);
+                  setCreatingSection(true);
+                }}
+                disabled={submitting}
                 style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
               >
                 <Feather name="folder-plus" size={14} color={colors.textSecondary} />
@@ -491,9 +598,18 @@ export function BinderIndexView({
                 />
                 <Pressable
                   onPress={() => void handleConfirmRenameSection()}
-                  style={({ pressed }) => [styles.inlineSaveBtn, pressed && styles.pressed]}
+                  disabled={submitting}
+                  style={({ pressed }) => [
+                    styles.inlineSaveBtn,
+                    submitting && styles.inlineSaveBtnDisabled,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={styles.inlineSaveText}>Save</Text>
+                  {submitting ? (
+                    <ActivityIndicator size="small" color={colors.surface} />
+                  ) : (
+                    <Text style={styles.inlineSaveText}>Save</Text>
+                  )}
                 </Pressable>
                 <Pressable
                   onPress={() => setRenamingSectionId(null)}
@@ -525,7 +641,8 @@ export function BinderIndexView({
                 {!isArchived ? (
                   <View style={styles.sectionHeaderRight}>
                     <Pressable
-                      onPress={() => void onCreatePage({ sectionId: section.id })}
+                      onPress={() => void handleCreatePageGuarded({ sectionId: section.id })}
+                      disabled={submitting}
                       hitSlop={8}
                       style={({ pressed }) => [styles.sectionIconBtn, pressed && styles.pressed]}
                       accessibilityRole="button"
@@ -591,9 +708,10 @@ export function BinderIndexView({
                 <Pressable
                   onPress={
                     !isArchived
-                      ? () => void onCreatePage({ sectionId: section.id })
+                      ? () => void handleCreatePageGuarded({ sectionId: section.id })
                       : undefined
                   }
+                  disabled={submitting}
                   style={styles.emptySectionRow}
                 >
                   <Text style={styles.emptySectionText}>
@@ -654,6 +772,25 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: spacing.xs,
     },
+    errorBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.sm,
+      backgroundColor: colors.dangerSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.dangerBorder,
+    },
+    errorText: {
+      flex: 1,
+      minWidth: 0,
+      fontFamily: fontFamilies.sans,
+      fontSize: 12.5,
+      lineHeight: 17,
+      color: colors.danger,
+    },
     primaryBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -705,10 +842,13 @@ function createStyles(colors: ThemeColors) {
       paddingVertical: spacing.xs,
     },
     inlineSaveBtn: {
+      minWidth: 52,
       paddingHorizontal: spacing.md,
       paddingVertical: 7,
       borderRadius: radii.sm,
       backgroundColor: colors.accent,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     inlineSaveBtnDisabled: {
       opacity: 0.45,
