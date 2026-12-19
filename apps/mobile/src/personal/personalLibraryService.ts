@@ -78,6 +78,7 @@ import {
 } from '../utils/backgroundKeepAlive';
 import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 import {
+  cancelSafDirectoryScanNative,
   detectSourceOriginFromUri,
   getSafTreeDisplayNameNative,
   listSafDirectoryTreeNative,
@@ -251,6 +252,7 @@ export interface PersonalLibraryState {
     targets: DiscoveredFolderFile[]
   ) => Promise<{ imported: number; lastBookId: string | null }>;
   cancelBatchImport: () => void;
+  clearStuckBatchQueue: () => Promise<void>;
   clearBatchBanner: () => void;
   dismissLastImported: () => void;
   resumeBackgroundWork: () => Promise<void>;
@@ -275,13 +277,26 @@ export interface PersonalLibraryState {
 
 // ── Internal helpers ────────────────────────────────────────────────────────
 
+type QueuedBatchFile = DiscoveredFolderFile & { attempts?: number };
+
+const MAX_BATCH_ATTEMPTS = 2;
+const STALE_BATCH_LOCK_MS = 90_000;
+const STALE_EMBED_LOCK_MS = 90_000;
+const LOCAL_BOOK_STAGE_TIMEOUT_MS = 60_000;
+const CLOUD_BOOK_STAGE_TIMEOUT_MS = 120_000;
+
 let embeddingLoopRunning = false;
+let embeddingLoopLastActivityAt = 0;
+let embeddingRunGeneration = 0;
+let embeddingAbortController: AbortController | null = null;
 let embeddingPauseFlag = false;
 let embeddingRescanRequested = false;
 let embeddingForceRequested = false;
 let embeddingRetryErrorsRequested = false;
 const sessionRetriedErrorBooks = new Set<string>();
 let batchLoopRunning = false;
+let batchLoopLastActivityAt = 0;
+let batchRunGeneration = 0;
 let batchCancelFlag = false;
 let activeScanRunId = 0;
 let activeScanPromise: Promise<DiscoveredFolderFile[]> | null = null;
@@ -327,21 +342,55 @@ async function readSetting(key: string): Promise<string | null> {
   }
 }
 
-async function writeSetting(key: string, value: string | null): Promise<void> {
+async function writeSetting(key: string, value: string | null): Promise<boolean> {
   const db = getDatabase();
-  if (!db) return;
+  if (!db) return false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (value === null) {
+        await db.runAsync(`DELETE FROM app_settings WHERE key = ?;`, [key]);
+      } else {
+        await db.runAsync(
+          `INSERT INTO app_settings (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+          [key, value]
+        );
+      }
+      return true;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+  }
+  return false;
+}
+
+async function readBatchQueue(): Promise<QueuedBatchFile[]> {
+  const raw = await readSetting(KEY_BATCH_QUEUE);
+  if (!raw) return [];
   try {
-    if (value === null) {
-      await db.runAsync(`DELETE FROM app_settings WHERE key = ?;`, [key]);
-    } else {
-      await db.runAsync(
-        `INSERT INTO app_settings (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
-        [key, value]
-      );
+    const parsed = JSON.parse(raw) as QueuedBatchFile[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    await writeSetting(KEY_BATCH_QUEUE, null);
+    return [];
+  }
+}
+
+async function cleanupOrphanedStagingFiles(): Promise<void> {
+  try {
+    const queued = await readBatchQueue();
+    const activeUris = new Set(queued.map((f) => f.uri));
+    const entries = await FileSystem.readDirectoryAsync(PERSONAL_STAGING_DIR);
+    for (const name of entries) {
+      const fullUri = `${PERSONAL_STAGING_DIR}${name}`;
+      if (!activeUris.has(fullUri)) {
+        void FileSystem.deleteAsync(fullUri, { idempotent: true }).catch(() => {});
+      }
     }
   } catch {
-    // ignore
+    // non-fatal
   }
 }
 
@@ -451,7 +500,8 @@ function makePersonalBookId(titleOrFilename: string): string {
   return `personal_${slug || 'work'}_${suffix}`;
 }
 
-const READ_TIMEOUT_MS = 20_000;
+const LOCAL_READ_TIMEOUT_MS = 25_000;
+const CLOUD_READ_TIMEOUT_MS = 90_000;
 const HEADER_PEEK_TIMEOUT_MS = 3_000;
 const MAX_HEADER_PEEKS_PER_SCAN = 30;
 
@@ -481,22 +531,43 @@ function isGenericBinaryMime(mimeType: string | null | undefined): boolean {
  * (`FileSystem.copyAsync`) so temporary SAF read grants never expire and
  * subsequent reads never stall on ContentResolver streams.
  */
-async function stageContentUriLocally(uri: string, hintExt = 'bin'): Promise<string | null> {
+async function stageContentUriLocally(
+  uri: string,
+  hintExt = 'bin',
+  timeoutMs?: number
+): Promise<string | null> {
   if (!uri.startsWith('content://')) return null;
   await ensurePersonalDirs();
+  const effectiveTimeout =
+    timeoutMs ?? (providerLabelFromUri(uri) ? CLOUD_READ_TIMEOUT_MS : LOCAL_READ_TIMEOUT_MS);
   const safeExt = hintExt.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
   const dest = `${PERSONAL_STAGING_DIR}stage_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 7)}.${safeExt}`;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
   try {
-    const copyPromise = FileSystem.copyAsync({ from: uri, to: dest }).then(() => dest);
+    const copyPromise = FileSystem.copyAsync({ from: uri, to: dest })
+      .then(() => {
+        if (timedOut) {
+          void FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+          return null;
+        }
+        return dest;
+      })
+      .catch(() => {
+        void FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+        return null;
+      });
     const timeoutPromise = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), READ_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        timedOut = true;
+        resolve(null);
+      }, effectiveTimeout);
     });
-    const staged = await Promise.race([copyPromise, timeoutPromise]);
-    return staged;
+    return await Promise.race([copyPromise, timeoutPromise]);
   } catch {
+    void FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
     return null;
   } finally {
     if (timer) clearTimeout(timer);
@@ -530,6 +601,7 @@ async function peekHeaderFormatAsync(uri: string): Promise<PersonalSourceFormat 
 
 async function readUriBytes(uri: string): Promise<Uint8Array> {
   const provider = providerLabelFromUri(uri);
+  const timeoutMs = provider ? CLOUD_READ_TIMEOUT_MS : LOCAL_READ_TIMEOUT_MS;
   const timeoutErr = new Error(
     provider
       ? `Timed out downloading from ${provider}. Check your connection or try importing fewer files at once.`
@@ -538,15 +610,23 @@ async function readUriBytes(uri: string): Promise<Uint8Array> {
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(timeoutErr), READ_TIMEOUT_MS);
+    timer = setTimeout(() => reject(timeoutErr), timeoutMs);
   });
 
   const readPromise = (async (): Promise<Uint8Array> => {
-    // For Android SAF `content://` URIs, native copyAsync to a local temp file avoids
-    // slow/hanging ContentResolver byte bridges on local Downloads & Drive providers.
+    // For Android SAF `content://` URIs, always stage to local storage via native
+    // copyAsync first. Never fall back to raw `ExpoFile(content://).bytes()`, which
+    // can hang indefinitely on Google Drive's ContentResolver stream bridge.
     let tempStaged: string | null = null;
     if (uri.startsWith('content://')) {
-      tempStaged = await stageContentUriLocally(uri);
+      tempStaged = await stageContentUriLocally(uri, 'bin', Math.max(10_000, timeoutMs - 2_000));
+      if (!tempStaged) {
+        throw new Error(
+          provider
+            ? `Could not download file from ${provider}. Check your connection or re-link the folder.`
+            : 'Could not read file from storage. Permission may have expired.'
+        );
+      }
     }
     const targetUri = tempStaged ?? uri;
     try {
@@ -679,14 +759,19 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       void get().processEmbeddingQueue({ retryErrors: true });
     });
 
-    // Resume any interrupted personal batch imports or pending embeddings right away
-    void get().resumeBackgroundWork();
+    // Clean up orphaned staging copies left by any prior crash/timeout
+    void cleanupOrphanedStagingFiles();
 
-    // Quietly check the connected folder if due on launch (or if stub books await re-hydration)
-    if (folderUri) {
-      const hasStubs = works.some((w) => w.syncStatus === 'needs_source_file');
-      void get().runAutoScanIfDue({ trigger: 'launch', force: hasStubs });
-    }
+    // Serialize queue resumption before launch auto-scan so both never race
+    // on cold boot before `batchLoopRunning` is set.
+    const hasStubs = works.some((w) => w.syncStatus === 'needs_source_file');
+    void get()
+      .resumeBackgroundWork()
+      .finally(() => {
+        if (folderUri) {
+          void get().runAutoScanIfDue({ trigger: 'launch', force: hasStubs });
+        }
+      });
   },
 
   async refreshWorks() {
@@ -791,16 +876,18 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         let effectiveUri = originalUri;
         if (originalUri.startsWith('content://')) {
           const staged = await stageContentUriLocally(originalUri, format ?? 'bin');
-          if (staged) {
-            effectiveUri = staged;
-            if (sizeBytes <= 0) {
-              try {
-                const info = await FileSystem.getInfoAsync(staged);
-                const sz = (info as { size?: number }).size;
-                if (typeof sz === 'number' && sz > 0) sizeBytes = sz;
-              } catch {
-                // ignore
-              }
+          if (!staged) {
+            unsupported.push(opaque ? 'selected cloud file (download failed)' : `${rawName} (download failed)`);
+            continue;
+          }
+          effectiveUri = staged;
+          if (sizeBytes <= 0) {
+            try {
+              const info = await FileSystem.getInfoAsync(staged);
+              const sz = (info as { size?: number }).size;
+              if (typeof sz === 'number' && sz > 0) sizeBytes = sz;
+            } catch {
+              // ignore
             }
           }
         }
@@ -937,6 +1024,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
   cancelScan() {
     activeScanRunId++;
     activeScanPromise = null;
+    cancelSafDirectoryScanNative();
     if (get().scanning) {
       set({ scanning: false, scanProgress: null });
     }
@@ -1053,6 +1141,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             } else {
               set({ folderPermissionLost: false });
               let skippedGoogleDocs = 0;
+              let skippedShortcuts = 0;
               let headerPeeksUsed = 0;
               let fallbackFileIdx = 1;
               let folderFilesFound = 0;
@@ -1068,6 +1157,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                 if (mimeLower.startsWith('application/vnd.google-apps.')) {
                   if (mimeLower === 'application/vnd.google-apps.document') {
                     skippedGoogleDocs++;
+                  } else if (mimeLower === 'application/vnd.google-apps.shortcut') {
+                    skippedShortcuts++;
                   }
                   continue;
                 }
@@ -1130,7 +1221,11 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               });
 
               const notices: string[] = [];
-              if (nativeScan.hitLimit) {
+              if (nativeScan.timedOut) {
+                notices.push(
+                  `Folder scan paused after 90s (${folderFilesFound} books found across ${nativeScan.foldersScanned} folders). Link a smaller subfolder if your Drive tree is very large.`
+                );
+              } else if (nativeScan.hitLimit) {
                 notices.push(
                   `Showing the first ${folderFilesFound} books across ${nativeScan.foldersScanned} folders. For massive cloud trees, link a more specific subfolder or use "Choose files".`
                 );
@@ -1142,6 +1237,11 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               if (skippedGoogleDocs > 0) {
                 notices.push(
                   `Skipped ${skippedGoogleDocs} native Google Doc${skippedGoogleDocs === 1 ? '' : 's'} (export as EPUB, PDF, or DOCX to import).`
+                );
+              }
+              if (skippedShortcuts > 0) {
+                notices.push(
+                  `Skipped ${skippedShortcuts} Google Drive shortcut${skippedShortcuts === 1 ? '' : 's'} (link the target folder directly to import them).`
                 );
               }
               scanNotice = notices.length > 0 ? notices.join(' ') : null;
@@ -1672,36 +1772,62 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
   cancelBatchImport() {
     batchCancelFlag = true;
+    batchRunGeneration++;
+    batchLoopRunning = false;
+    batchLoopLastActivityAt = 0;
+    void writeSetting(KEY_BATCH_QUEUE, null);
+    void releaseBackgroundTask('personal_import');
+    set({
+      batchImporting: false,
+      batchProgress: null,
+      batchSummary: 'Import stopped.',
+    });
+  },
+
+  async clearStuckBatchQueue() {
+    batchCancelFlag = true;
+    batchRunGeneration++;
+    batchLoopRunning = false;
+    batchLoopLastActivityAt = 0;
+    await writeSetting(KEY_BATCH_QUEUE, null);
+    void releaseBackgroundTask('personal_import');
+    set({
+      batchImporting: false,
+      batchProgress: null,
+      batchError: null,
+      batchSummary: 'Cleared pending import queue.',
+    });
+    void cleanupOrphanedStagingFiles();
   },
 
   async startBatchImport(targets: DiscoveredFolderFile[]) {
     if (targets.length === 0) return { imported: 0, lastBookId: null };
 
     // Persist pending targets so closing the modal or backgrounding never loses the queue
-    const existingRaw = await readSetting(KEY_BATCH_QUEUE);
-    let queued: DiscoveredFolderFile[] = [];
-    if (existingRaw) {
-      try {
-        const parsed = JSON.parse(existingRaw) as DiscoveredFolderFile[];
-        if (Array.isArray(parsed)) queued = parsed;
-      } catch {
-        queued = [];
-      }
-    }
+    const queued: QueuedBatchFile[] = await readBatchQueue();
     const seen = new Set(queued.map((f) => f.uri));
     for (const t of targets) {
       if (!seen.has(t.uri)) {
         seen.add(t.uri);
-        queued.push(t);
+        queued.push({ ...t, attempts: (t as QueuedBatchFile).attempts ?? 0 });
       }
     }
     await writeSetting(KEY_BATCH_QUEUE, JSON.stringify(queued));
 
     if (batchLoopRunning) {
-      return { imported: 0, lastBookId: null };
+      if (Date.now() - batchLoopLastActivityAt > STALE_BATCH_LOCK_MS) {
+        // Recover automatically if a prior loop stalled on a hung native/network call
+        batchRunGeneration++;
+        batchLoopRunning = false;
+      } else {
+        return { imported: 0, lastBookId: null };
+      }
     }
 
+    const myGen = ++batchRunGeneration;
+    const isStaleRun = () => batchRunGeneration !== myGen || batchCancelFlag;
     batchLoopRunning = true;
+    batchLoopLastActivityAt = Date.now();
     batchCancelFlag = false;
     get().pauseEmbeddingQueue();
 
@@ -1736,34 +1862,64 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     let skippedDupes = 0;
     let failedCount = 0;
     const errorSamples: string[] = [];
+    const processedUrisThisRun = new Set<string>();
     let lastBookId: string | null = null;
     let lastDuplicateWork: PersonalWorkMetadata | null = null;
     let cancelled = false;
 
     try {
       while (true) {
-        if (batchCancelFlag) {
+        if (isStaleRun()) {
           cancelled = true;
           break;
         }
+        batchLoopLastActivityAt = Date.now();
 
         // Re-read queue in case additional files were appended while running
-        const currentRaw = await readSetting(KEY_BATCH_QUEUE);
-        let remaining: DiscoveredFolderFile[] = [];
-        if (currentRaw) {
-          try {
-            const parsed = JSON.parse(currentRaw) as DiscoveredFolderFile[];
-            if (Array.isArray(parsed)) remaining = parsed;
-          } catch {
-            remaining = [];
+        const rawRemaining = await readBatchQueue();
+        const remaining = rawRemaining.filter((f) => !processedUrisThisRun.has(f.uri));
+        if (remaining.length === 0) {
+          if (rawRemaining.length > 0) {
+            await writeSetting(KEY_BATCH_QUEUE, null);
           }
+          break;
         }
-        if (remaining.length === 0) break;
 
         const file = remaining[0];
+        const priorAttempts = typeof file.attempts === 'number' ? file.attempts : 0;
+
+        // Poison-pill guard: if this file already crashed or stalled the app twice,
+        // quarantine/skip it instead of trapping reopen in an infinite loop.
+        if (priorAttempts >= MAX_BATCH_ATTEMPTS) {
+          processedUrisThisRun.add(file.uri);
+          failedCount++;
+          if (file.uri.startsWith(PERSONAL_STAGING_DIR)) {
+            void FileSystem.deleteAsync(file.uri, { idempotent: true }).catch(() => {});
+          }
+          if (errorSamples.length < 2) {
+            errorSamples.push(`${file.filename}: skipped after repeated interruptions`);
+          }
+          const afterSkip = rawRemaining.filter((f) => f.uri !== file.uri);
+          await writeSetting(
+            KEY_BATCH_QUEUE,
+            afterSkip.length > 0 ? JSON.stringify(afterSkip) : null
+          );
+          continue;
+        }
+
+        // Persist incremented attempt count BEFORE touching the file so an OOM/crash
+        // during download or parsing is recorded on next cold boot.
+        const markedQueue = rawRemaining.map((f) =>
+          f.uri === file.uri ? { ...f, attempts: priorAttempts + 1 } : f
+        );
+        await writeSetting(KEY_BATCH_QUEUE, JSON.stringify(markedQueue));
+
         const processedSoFar = importedCount + skippedDupes + failedCount;
         const total = processedSoFar + remaining.length;
         const isCloud = Boolean(providerLabelFromUri(file.uri));
+        const stageTimeoutMs = isCloud
+          ? CLOUD_BOOK_STAGE_TIMEOUT_MS
+          : LOCAL_BOOK_STAGE_TIMEOUT_MS;
 
         set({
           batchProgress: {
@@ -1788,48 +1944,73 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         });
         await yieldToUi();
 
+        let stageTimer: ReturnType<typeof setTimeout> | null = null;
+        const stageTimeoutPromise = new Promise<never>((_, reject) => {
+          stageTimer = setTimeout(() => {
+            reject(
+              new Error(
+                isCloud
+                  ? 'Timed out importing from cloud storage.'
+                  : 'Timed out importing file.'
+              )
+            );
+          }, stageTimeoutMs);
+        });
+
         try {
-          const result = await get().inspectFile(file, {
-            isCancelled: () => batchCancelFlag,
-            onStage: (stage) => {
-              set({
-                batchProgress: {
-                  currentIndex: processedSoFar + 1,
-                  total,
-                  currentFilename: file.filename,
-                  stage,
-                  stagePct: stage === 'extracting' ? 5 : undefined,
-                  imported: importedCount,
-                  skipped: skippedDupes,
-                  failed: failedCount,
-                },
-              });
-            },
-            onProgress: (pct) => {
-              set((s) =>
-                s.batchProgress
-                  ? {
-                      batchProgress: {
-                        ...s.batchProgress,
-                        stage: 'extracting',
-                        stagePct: pct,
-                      },
-                    }
-                  : s
-              );
-              updateBackgroundTask('personal_import', {
-                title:
-                  total === 1
-                    ? 'Loading book into Library'
-                    : `Loading ${processedSoFar + 1} of ${total} books`,
-                text: `Extracting (${pct}%) · ${file.filename}`,
-                progress: Math.round(
-                  ((processedSoFar + 0.15 + (pct / 100) * 0.75) / Math.max(1, total)) * 100
-                ),
-                max: 100,
-              });
-            },
-          });
+          const result = await Promise.race([
+            get().inspectFile(file, {
+              isCancelled: () => isStaleRun(),
+              onStage: (stage) => {
+                if (isStaleRun()) return;
+                batchLoopLastActivityAt = Date.now();
+                set({
+                  batchProgress: {
+                    currentIndex: processedSoFar + 1,
+                    total,
+                    currentFilename: file.filename,
+                    stage,
+                    stagePct: stage === 'extracting' ? 5 : undefined,
+                    imported: importedCount,
+                    skipped: skippedDupes,
+                    failed: failedCount,
+                  },
+                });
+              },
+              onProgress: (pct) => {
+                if (isStaleRun()) return;
+                batchLoopLastActivityAt = Date.now();
+                set((s) =>
+                  s.batchProgress
+                    ? {
+                        batchProgress: {
+                          ...s.batchProgress,
+                          stage: 'extracting',
+                          stagePct: pct,
+                        },
+                      }
+                    : s
+                );
+                updateBackgroundTask('personal_import', {
+                  title:
+                    total === 1
+                      ? 'Loading book into Library'
+                      : `Loading ${processedSoFar + 1} of ${total} books`,
+                  text: `Extracting (${pct}%) · ${file.filename}`,
+                  progress: Math.round(
+                    ((processedSoFar + 0.15 + (pct / 100) * 0.75) / Math.max(1, total)) * 100
+                  ),
+                  max: 100,
+                });
+              },
+            }),
+            stageTimeoutPromise,
+          ]);
+
+          if (isStaleRun()) {
+            cancelled = true;
+            break;
+          }
 
           if (result.duplicateWork) {
             skippedDupes++;
@@ -1847,6 +2028,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             }
           } else {
             const stub = result.hydrateStubWork ?? null;
+            batchLoopLastActivityAt = Date.now();
             set({
               batchProgress: {
                 currentIndex: processedSoFar + 1,
@@ -1861,29 +2043,32 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             });
             await yieldToUi();
 
-            const saved = await get().commitImport(
-              result,
-              {
-                title: stub?.title || result.processed.suggestedTitle,
-                author: stub?.author || result.processed.suggestedAuthor,
-                era: stub?.era || result.processed.suggestedEra || 'Personal',
-                collection: stub?.collection || 'Personal Library',
-                tags: stub?.tags?.length ? stub.tags : result.processed.suggestedTags,
-                notes: stub?.notes || result.processed.suggestedNotes,
-                includeInResonance: stub
-                  ? stub.includeInResonance
-                  : !result.processed.ocrRequired,
-              },
-              {
-                replaceExistingBookId: stub?.bookId,
-                deferEmbedding: true,
-              }
-            );
+            const saved = await Promise.race([
+              get().commitImport(
+                result,
+                {
+                  title: stub?.title || result.processed.suggestedTitle,
+                  author: stub?.author || result.processed.suggestedAuthor,
+                  era: stub?.era || result.processed.suggestedEra || 'Personal',
+                  collection: stub?.collection || 'Personal Library',
+                  tags: stub?.tags?.length ? stub.tags : result.processed.suggestedTags,
+                  notes: stub?.notes || result.processed.suggestedNotes,
+                  includeInResonance: stub
+                    ? stub.includeInResonance
+                    : !result.processed.ocrRequired,
+                },
+                {
+                  replaceExistingBookId: stub?.bookId,
+                  deferEmbedding: true,
+                }
+              ),
+              stageTimeoutPromise,
+            ]);
             importedCount++;
             lastBookId = saved.bookId;
           }
         } catch (err) {
-          if (batchCancelFlag) {
+          if (isStaleRun()) {
             cancelled = true;
             break;
           }
@@ -1895,19 +2080,30 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
           if (errorSamples.length < 2) {
             errorSamples.push(`${file.filename}: ${msg}`);
           }
+        } finally {
+          if (stageTimer) clearTimeout(stageTimer);
         }
 
-        // Pop processed item from persisted queue
-        const nextRemaining = remaining.slice(1);
+        // Pop processed item by URI so any files appended mid-flight are preserved,
+        // and track in-memory so a transient SQLite error can never loop infinitely.
+        processedUrisThisRun.add(file.uri);
+        const latestQueue = await readBatchQueue();
+        const nextRemaining = latestQueue.filter((f) => f.uri !== file.uri);
         await writeSetting(
           KEY_BATCH_QUEUE,
           nextRemaining.length > 0 ? JSON.stringify(nextRemaining) : null
         );
+        batchLoopLastActivityAt = Date.now();
         await yieldToUi();
       }
 
       if (cancelled) {
         await writeSetting(KEY_BATCH_QUEUE, null);
+      }
+
+      // If this run was superseded by cancelBatchImport() or a newer run, exit quietly
+      if (batchRunGeneration !== myGen) {
+        return { imported: importedCount, lastBookId };
       }
 
       if (importedCount === 0) {
@@ -1959,37 +2155,52 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
       return { imported: importedCount, lastBookId };
     } finally {
-      batchLoopRunning = false;
-      batchCancelFlag = false;
-      set({
-        batchImporting: false,
-        batchProgress: null,
-      });
-      // Kick off Stage 2 embedding BEFORE releasing Stage 1 keep-alive so Android's
-      // dataSync foreground service transitions seamlessly without stopping if the
-      // user already left the app during Stage 1.
-      const embedPromise = get().processEmbeddingQueue();
-      setTimeout(() => {
-        void releaseBackgroundTask('personal_import');
-      }, 300);
-      void embedPromise;
+      if (batchRunGeneration === myGen) {
+        batchLoopRunning = false;
+        batchLoopLastActivityAt = 0;
+        batchCancelFlag = false;
+        set({
+          batchImporting: false,
+          batchProgress: null,
+        });
+        // Kick off Stage 2 embedding BEFORE releasing Stage 1 keep-alive so Android's
+        // dataSync foreground service transitions seamlessly without stopping if the
+        // user already left the app during Stage 1.
+        const embedPromise = get().processEmbeddingQueue();
+        setTimeout(() => {
+          void releaseBackgroundTask('personal_import');
+        }, 300);
+        void embedPromise;
+      }
     }
   },
 
   async resumeBackgroundWork() {
+    // 0. Recover from any stale/deadlocked in-memory lock (e.g. OS froze a background
+    //    socket or native I/O call before the user reopened the app).
+    if (batchLoopRunning && Date.now() - batchLoopLastActivityAt > STALE_BATCH_LOCK_MS) {
+      batchRunGeneration++;
+      batchLoopRunning = false;
+      batchLoopLastActivityAt = 0;
+      set({ batchImporting: false, batchProgress: null });
+      void releaseBackgroundTask('personal_import');
+    }
+    if (embeddingLoopRunning && Date.now() - embeddingLoopLastActivityAt > STALE_EMBED_LOCK_MS) {
+      embeddingRunGeneration++;
+      embeddingAbortController?.abort();
+      embeddingAbortController = null;
+      embeddingLoopRunning = false;
+      embeddingLoopLastActivityAt = 0;
+      set({ embeddingActiveBookId: null, embeddingProgress: null });
+      void releaseBackgroundTask('personal_embed');
+    }
+
     // 1. Resume any interrupted personal batch import queue
     if (!batchLoopRunning) {
-      const queuedRaw = await readSetting(KEY_BATCH_QUEUE);
-      if (queuedRaw) {
-        try {
-          const parsed = JSON.parse(queuedRaw) as DiscoveredFolderFile[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            void get().startBatchImport(parsed);
-            return; // startBatchImport triggers processEmbeddingQueue when done
-          }
-        } catch {
-          await writeSetting(KEY_BATCH_QUEUE, null);
-        }
+      const queued = await readBatchQueue();
+      if (queued.length > 0) {
+        void get().startBatchImport(queued);
+        return; // startBatchImport triggers processEmbeddingQueue when done
       }
     }
 
@@ -2100,8 +2311,15 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
   pauseEmbeddingQueue() {
     embeddingPauseFlag = true;
+    embeddingRunGeneration++;
+    embeddingAbortController?.abort();
+    embeddingAbortController = null;
+    embeddingLoopRunning = false;
+    embeddingLoopLastActivityAt = 0;
+    void releaseBackgroundTask('personal_embed');
     set((s) => ({
       embeddingPaused: true,
+      embeddingActiveBookId: null,
       embeddingProgress:
         s.embeddingProgress?.phase === 'error' ? s.embeddingProgress : null,
     }));
@@ -2128,16 +2346,28 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     }
 
     if (embeddingLoopRunning) {
-      // Do NOT drop newly added books when a pass is already running or unwinding a pause.
-      embeddingRescanRequested = true;
-      if (force) embeddingForceRequested = true;
-      if (retryErrors) embeddingRetryErrorsRequested = true;
-      embeddingPauseFlag = false;
-      set({ embeddingPaused: false });
-      return;
+      if (Date.now() - embeddingLoopLastActivityAt > STALE_EMBED_LOCK_MS) {
+        embeddingRunGeneration++;
+        embeddingAbortController?.abort();
+        embeddingAbortController = null;
+        embeddingLoopRunning = false;
+      } else {
+        // Do NOT drop newly added books when a pass is already running or unwinding a pause.
+        embeddingRescanRequested = true;
+        if (force) embeddingForceRequested = true;
+        if (retryErrors) embeddingRetryErrorsRequested = true;
+        embeddingPauseFlag = false;
+        set({ embeddingPaused: false });
+        return;
+      }
     }
 
+    const myEmbedGen = ++embeddingRunGeneration;
+    const isEmbedStale = () => embeddingRunGeneration !== myEmbedGen || embeddingPauseFlag;
+    const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    embeddingAbortController = abortCtrl;
     embeddingLoopRunning = true;
+    embeddingLoopLastActivityAt = Date.now();
     embeddingPauseFlag = false;
     embeddingRescanRequested = false;
     embeddingForceRequested = force;
@@ -2148,7 +2378,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     let keepAliveAcquired = false;
 
     try {
-      while (!embeddingPauseFlag) {
+      while (!isEmbedStale()) {
+        embeddingLoopLastActivityAt = Date.now();
         const passForce = embeddingForceRequested;
         const passRetryErrors = embeddingRetryErrorsRequested;
         embeddingRescanRequested = false;
@@ -2253,7 +2484,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
         for (let wIdx = 0; wIdx < pending.length; wIdx++) {
           const work = pending[wIdx];
-          if (embeddingPauseFlag) break;
+          if (isEmbedStale()) break;
 
           if (work.embeddingStatus === 'error') {
             sessionRetriedErrorBooks.add(work.bookId);
@@ -2308,10 +2539,11 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
           const batchSize = openRouterBooksEnabled ? 32 : 1;
 
           for (let i = 0; i < remainingPassages.length; i += batchSize) {
-            if (embeddingPauseFlag) break;
+            if (isEmbedStale()) break;
+            embeddingLoopLastActivityAt = Date.now();
             const batch = remainingPassages.slice(i, i + batchSize);
             await yieldToUi();
-            if (embeddingPauseFlag) break;
+            if (isEmbedStale()) break;
 
             const batchInput = batch.map((p) => ({
               text: p.text,
@@ -2330,10 +2562,12 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             // so background embedding keeps going without pausing on single network hiccups.
             const maxAttempts = openRouterBooksEnabled ? 3 : 2;
             for (let attempt = 0; attempt < maxAttempts; attempt++) {
-              if (embeddingPauseFlag) break;
+              if (isEmbedStale()) break;
               try {
                 if (openRouterBooksEnabled) {
-                  const res = await embedPassagesBatch(batchInput, 'books');
+                  const res = await embedPassagesBatch(batchInput, 'books', {
+                    signal: abortCtrl?.signal,
+                  });
                   usedModelId = res.modelId;
                   vectors = res.vectors;
                 } else {
@@ -2361,7 +2595,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               batchFailed = true;
               // Never retry if user paused, credits are exhausted, or local ONNX unloaded
               if (
-                embeddingPauseFlag ||
+                isEmbedStale() ||
                 (openRouterBooksEnabled && useOpenRouterStore.getState().creditsExhausted) ||
                 (!openRouterBooksEnabled && !isEmbeddingReady())
               ) {
@@ -2373,7 +2607,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               }
             }
 
-            if (embeddingPauseFlag) break;
+            if (isEmbedStale()) break;
+            embeddingLoopLastActivityAt = Date.now();
 
             if (!batchFailed) {
               for (let j = 0; j < batch.length; j++) {
@@ -2452,7 +2687,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             }
           }
 
-          if (embeddingPauseFlag || interrupted) {
+          if (isEmbedStale() || interrupted) {
             await updatePersonalEmbeddingState(work.bookId, {
               status: 'pending',
               embeddedChunks: embedded,
@@ -2502,6 +2737,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         }
       }
     } catch (err) {
+      if (isEmbedStale()) {
+        return;
+      }
       const errMsg = err instanceof Error ? err.message : String(err);
       endedWithError = true;
       set({
@@ -2517,17 +2755,23 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         },
       });
     } finally {
-      embeddingLoopRunning = false;
-      embeddingRescanRequested = false;
-      embeddingForceRequested = false;
-      embeddingRetryErrorsRequested = false;
-      if (keepAliveAcquired) {
-        void releaseBackgroundTask('personal_embed');
+      if (embeddingRunGeneration === myEmbedGen) {
+        embeddingLoopRunning = false;
+        embeddingLoopLastActivityAt = 0;
+        if (embeddingAbortController === abortCtrl) {
+          embeddingAbortController = null;
+        }
+        embeddingRescanRequested = false;
+        embeddingForceRequested = false;
+        embeddingRetryErrorsRequested = false;
+        if (keepAliveAcquired) {
+          void releaseBackgroundTask('personal_embed');
+        }
+        set((s) => ({
+          embeddingActiveBookId: null,
+          embeddingProgress: endedWithError ? s.embeddingProgress : null,
+        }));
       }
-      set((s) => ({
-        embeddingActiveBookId: null,
-        embeddingProgress: endedWithError ? s.embeddingProgress : null,
-      }));
     }
   },
 }));
