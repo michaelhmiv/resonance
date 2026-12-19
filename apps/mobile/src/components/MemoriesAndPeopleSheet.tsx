@@ -2,6 +2,9 @@
  * MemoriesAndPeopleSheet — browsable Life Diary hub accessible from the Journal
  * header (and linked from Patterns' People & Moments card).
  *
+ * Unmounts completely when `visible={false}` so closed sheets never subscribe
+ * to `useDiaryMediaStore` or recompute gallery filters while typing.
+ *
  * Two quiet tabs:
  *   - People: every tagged person with memory counts → tap to filter Journal
  *   - Gallery: Photos, Videos, and Voice archive → tap to jump to that memory
@@ -38,7 +41,22 @@ interface Props {
   onSelectMemory: (item: DiaryMediaItem) => void;
 }
 
-export function MemoriesAndPeopleSheet({
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
+export function MemoriesAndPeopleSheet(props: Props): ReactNode {
+  if (!props.visible) return null;
+  return <MemoriesAndPeopleSheetInner {...props} />;
+}
+
+function MemoriesAndPeopleSheetInner({
   visible,
   initialTab = 'gallery',
   onClose,
@@ -46,7 +64,7 @@ export function MemoriesAndPeopleSheet({
   onSelectMemory,
 }: Props): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
 
   const allMedia = useDiaryMediaStore((s) => s.allMedia);

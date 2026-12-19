@@ -10,7 +10,8 @@
  *    and hard-reject on formatVersion >= 4)
  *  - FocusManager page_id boundary isolation & Markdown Vault binder paths
  *  - BottomSheetModal Android keyboard handling, closed-sheet unmount guards,
- *    error reporting, and deferred startup sync catch-up
+ *    error reporting, optimistic store writes, persisted Binder page recency,
+ *    empty stub pruning, and staggered startup/foreground sync
  */
 
 import assert from 'node:assert/strict';
@@ -371,6 +372,46 @@ function main() {
       mirrorSrc.includes('InteractionManager.runAfterInteractions') &&
         mirrorSrc.includes('yieldToUi'),
       'markdownMirrorService must defer startup catch-up and yield during sync'
+    );
+
+    // 7. Pass 2+3 contract checks (App foreground stagger, optimistic store & page persistence, sheet/settings caching)
+    const appSrc = fs.readFileSync(path.join(ROOT, 'apps/mobile/App.tsx'), 'utf8');
+    assert.ok(
+      appSrc.includes('InteractionManager.runAfterInteractions') &&
+        appSrc.includes('clearForegroundTimers'),
+      'App.tsx must stagger foreground tasks and cancel pending timers on background/unmount'
+    );
+
+    const storeSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/journal/journalStore.ts'),
+      'utf8'
+    );
+    assert.ok(
+      storeSrc.includes('pendingPageTouches') &&
+        storeSrc.includes('UPDATE journal_pages SET updated_at = MAX(updated_at, ?)'),
+      'journalStore must persist journal_pages.updated_at in flushPending()'
+    );
+    assert.ok(
+      storeSrc.includes('pruneEmptyBinderPageStub'),
+      'journalStore must prune untouched empty Quiet Binder page stubs when navigating away'
+    );
+
+    const memoriesSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/MemoriesAndPeopleSheet.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      memoriesSrc.includes('if (!props.visible) return null;'),
+      'MemoriesAndPeopleSheet must unmount completely when closed'
+    );
+
+    const settingsCompSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/screens/settings/components.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      settingsCompSrc.includes('new WeakMap<ThemeColors'),
+      'settings/components.tsx must cache StyleSheets per theme via WeakMap'
     );
 
     console.log('✓ All Quiet Binder & Responsiveness contract checks passed.');

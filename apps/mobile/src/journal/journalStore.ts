@@ -3,7 +3,7 @@
  *
  * Single source of truth for the `journals` list, `activeJournalId`, and the
  * ordered segment list across all journals. Loads from SQLite on mount, and
- * persists edits through a debounced auto-save (~1.2s after the last keystroke)
+ * persists edits through a debounced auto-save (~600ms after the last keystroke)
  * so writing always feels local and immediate while the database stays
  * consistent.
  *
@@ -100,7 +100,7 @@ export interface JournalStoreState {
   load: (db: DatabaseConnection) => Promise<void>;
   /** Switch the active journal (pruning any untouched empty stub in the previous journal). */
   setActiveJournal: (journalId: string) => void;
-  /** Open a Quiet Binder page (or pass `null` to return to the binder index). */
+  /** Open a Quiet Binder page (or pass `null` to return to the binder index, pruning untouched empty stubs). */
   setActivePage: (pageId: string | null) => void;
   /** Create a new user journal (`'stream'` by default, or `'binder'` for Quiet Binder). */
   createJournal: (name: string, layoutMode?: JournalLayoutMode) => Promise<Journal>;
@@ -179,6 +179,7 @@ let dbRef: DatabaseConnection | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingUpserts = new Map<string, JournalSegment>();
 const pendingDeletes = new Set<string>();
+const pendingPageTouches = new Map<string, number>();
 let activeFlushPromise: Promise<void> | null = null;
 const flushListeners = new Set<() => void>();
 
@@ -214,12 +215,16 @@ function scheduleSave(): void {
 
 /** Upsert a single segment (and cancel any pending delete for it). */
 function markDirty(seg: JournalSegment): void {
+  const pid = getSegmentPageId(seg);
   pendingDeletes.delete(seg.id);
   pendingUpserts.set(seg.id, {
     ...seg,
     journal_id: getSegmentJournalId(seg),
-    page_id: getSegmentPageId(seg),
+    page_id: pid,
   });
+  if (pid) {
+    pendingPageTouches.set(pid, Math.max(pendingPageTouches.get(pid) ?? 0, seg.updated_at));
+  }
   scheduleSave();
 }
 
@@ -262,7 +267,8 @@ function sortAllSegments(segments: JournalSegment[]): JournalSegment[] {
 }
 
 /**
- * Race-free serialized drain of all queued upserts & deletes into SQLite:
+ * Race-free serialized drain of all queued upserts, deletes, and Binder page
+ * `updated_at` touches into SQLite:
  *  - Concurrent callers (e.g. AppState backgrounding, deleteJournal, backup)
  *    await the in-flight drain instead of returning prematurely.
  *  - Keystrokes arriving while a SQLite transaction is in flight are NEVER
@@ -277,7 +283,11 @@ export async function flushPending(): Promise<void> {
 
   if (activeFlushPromise) {
     await activeFlushPromise;
-    if (pendingUpserts.size === 0 && pendingDeletes.size === 0) {
+    if (
+      pendingUpserts.size === 0 &&
+      pendingDeletes.size === 0 &&
+      pendingPageTouches.size === 0
+    ) {
       return;
     }
     return flushPending();
@@ -285,15 +295,26 @@ export async function flushPending(): Promise<void> {
 
   const db = dbRef;
   if (!db) return;
-  if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return;
+  if (
+    pendingUpserts.size === 0 &&
+    pendingDeletes.size === 0 &&
+    pendingPageTouches.size === 0
+  ) {
+    return;
+  }
 
   const runDrain = async () => {
     useJournalStore.setState({ saving: true });
     let wroteAny = false;
     try {
-      while (pendingUpserts.size > 0 || pendingDeletes.size > 0) {
+      while (
+        pendingUpserts.size > 0 ||
+        pendingDeletes.size > 0 ||
+        pendingPageTouches.size > 0
+      ) {
         const batchUpserts = new Map(pendingUpserts);
         const batchDeletes = new Set(pendingDeletes);
+        const batchPageTouches = new Map(pendingPageTouches);
 
         await db.withTransactionAsync(async () => {
           for (const seg of batchUpserts.values()) {
@@ -324,6 +345,13 @@ export async function flushPending(): Promise<void> {
             await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, id);
             await recordTombstone('journal_segment', id, db);
           }
+          for (const [pageId, updatedAt] of batchPageTouches.entries()) {
+            await db.runAsync(
+              `UPDATE journal_pages SET updated_at = MAX(updated_at, ?) WHERE id = ?;`,
+              updatedAt,
+              pageId
+            );
+          }
         });
 
         // Remove ONLY the exact committed entries so edits typed mid-transaction survive!
@@ -335,6 +363,11 @@ export async function flushPending(): Promise<void> {
         for (const id of batchDeletes) {
           if (!pendingUpserts.has(id)) {
             pendingDeletes.delete(id);
+          }
+        }
+        for (const [pageId, ts] of batchPageTouches.entries()) {
+          if (pendingPageTouches.get(pageId) === ts) {
+            pendingPageTouches.delete(pageId);
           }
         }
         wroteAny = true;
@@ -408,6 +441,59 @@ function deriveMovedPageTitle(segs: JournalSegment[], fallback = 'Moved note'): 
   return fallback;
 }
 
+/**
+ * Prune an untouched empty Quiet Binder page stub (`Untitled page` with zero
+ * countable segments) when navigating away so tapping "+ Page" and backing out
+ * doesn't leave behind empty clutter.
+ */
+function pruneEmptyBinderPageStub(
+  prevPageId: string,
+  pages: JournalPage[],
+  segments: JournalSegment[]
+): { nextPages: JournalPage[]; nextSegments: JournalSegment[] } {
+  const page = pages.find((p) => p.id === prevPageId);
+  if (!page) return { nextPages: pages, nextSegments: segments };
+  const trimmedTitle = page.title.trim();
+  const isDefaultTitle =
+    trimmedTitle.length === 0 || trimmedTitle.toLowerCase() === 'untitled page';
+  if (!isDefaultTitle) return { nextPages: pages, nextSegments: segments };
+
+  const pageSegs = segments.filter((s) => getSegmentPageId(s) === prevPageId);
+  if (pageSegs.some(isCountableEntrySegment)) {
+    return { nextPages: pages, nextSegments: segments };
+  }
+
+  const stubSegIds = pageSegs.map((s) => s.id);
+  const stubSet = new Set(stubSegIds);
+  for (const stubId of stubSegIds) {
+    pendingUpserts.delete(stubId);
+    pendingDeletes.delete(stubId);
+  }
+  pendingPageTouches.delete(prevPageId);
+
+  const db = dbRef;
+  if (db) {
+    void (async () => {
+      for (const stubId of stubSegIds) {
+        await db
+          .runAsync(`DELETE FROM journal_segments WHERE id = ?;`, stubId)
+          .catch(() => {});
+      }
+      await db
+        .runAsync(`DELETE FROM journal_pages WHERE id = ?;`, prevPageId)
+        .catch(() => {});
+    })();
+  }
+
+  return {
+    nextPages: pages.filter((p) => p.id !== prevPageId),
+    nextSegments:
+      stubSegIds.length > 0
+        ? segments.filter((s) => !stubSet.has(s.id))
+        : segments,
+  };
+}
+
 export const useJournalStore = create<JournalStoreState>((set, get) => ({
   journals: [createMainJournalRecord()],
   sections: [],
@@ -479,15 +565,30 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
   },
 
   setActiveJournal: (journalId) => {
-    const { journals, activeJournalId: prevJournalId, segments } = get();
+    const {
+      journals,
+      pages,
+      activeJournalId: prevJournalId,
+      activePageId: prevPageId,
+      segments,
+    } = get();
     const targetExists = journals.some((j) => j.id === journalId);
     const nextId = targetExists ? journalId : MAIN_JOURNAL_ID;
 
+    let nextPages = pages;
+    let nextSegments = segments;
+
+    // Prune any untouched empty Binder page stub before switching journals
+    if (prevPageId && prevJournalId !== nextId) {
+      const pruned = pruneEmptyBinderPageStub(prevPageId, nextPages, nextSegments);
+      nextPages = pruned.nextPages;
+      nextSegments = pruned.nextSegments;
+    }
+
     // Req 12: If leaving an empty journal that only has untouched blank text stub(s),
     // prune them cleanly without recording tombstones so empty journals stay at 0.
-    let nextSegments = segments;
     if (prevJournalId && prevJournalId !== nextId) {
-      const prevSegs = segments.filter(
+      const prevSegs = nextSegments.filter(
         (s) => getSegmentJournalId(s) === prevJournalId
       );
       const hasRealEntries = prevSegs.some(isCountableEntrySegment);
@@ -497,7 +598,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
           .map((s) => s.id);
         if (stubIds.length > 0) {
           const stubSet = new Set(stubIds);
-          nextSegments = segments.filter((s) => !stubSet.has(s.id));
+          nextSegments = nextSegments.filter((s) => !stubSet.has(s.id));
           for (const stubId of stubIds) {
             pendingUpserts.delete(stubId);
             pendingDeletes.delete(stubId);
@@ -516,20 +617,38 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       }
     }
 
-    set({ activeJournalId: nextId, activePageId: null, segments: nextSegments });
+    set({
+      activeJournalId: nextId,
+      activePageId: null,
+      pages: nextPages,
+      segments: nextSegments,
+    });
     void setLastActiveJournalId(nextId, dbRef);
   },
 
   setActivePage: (pageId) => {
+    const { pages, segments, activeJournalId, activePageId: prevPageId } = get();
+    let nextPages = pages;
+    let nextSegments = segments;
+
+    if (prevPageId && prevPageId !== pageId) {
+      const pruned = pruneEmptyBinderPageStub(prevPageId, nextPages, nextSegments);
+      nextPages = pruned.nextPages;
+      nextSegments = pruned.nextSegments;
+    }
+
     if (!pageId) {
-      set({ activePageId: null });
+      set({ activePageId: null, pages: nextPages, segments: nextSegments });
       return;
     }
-    const { pages, activeJournalId } = get();
-    const match = pages.find(
+    const match = nextPages.find(
       (p) => p.id === pageId && p.journal_id === activeJournalId
     );
-    set({ activePageId: match ? match.id : null });
+    set({
+      activePageId: match ? match.id : null,
+      pages: nextPages,
+      segments: nextSegments,
+    });
   },
 
   createJournal: async (rawName, layoutMode = 'stream') => {
@@ -550,10 +669,18 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       created_at: now,
       updated_at: now,
     };
-    await upsertJournal(journal, dbRef);
+    // Optimistic state update so the UI responds immediately even if SQLite is busy
     set({ journals: [...existing, journal] });
-    notifyFlushListeners();
-    return journal;
+    try {
+      await upsertJournal(journal, dbRef);
+      notifyFlushListeners();
+      return journal;
+    } catch (err) {
+      set((s) => ({
+        journals: s.journals.filter((j) => j.id !== journal.id),
+      }));
+      throw err;
+    }
   },
 
   renameJournal: async (journalId, rawName) => {
@@ -674,10 +801,17 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       created_at: now,
       updated_at: now,
     };
-    await upsertJournalSection(section, dbRef);
     set({ sections: [...existing, section] });
-    notifyFlushListeners();
-    return section;
+    try {
+      await upsertJournalSection(section, dbRef);
+      notifyFlushListeners();
+      return section;
+    } catch (err) {
+      set((s) => ({
+        sections: s.sections.filter((sec) => sec.id !== section.id),
+      }));
+      throw err;
+    }
   },
 
   renameSection: async (sectionId, rawName) => {
@@ -722,10 +856,17 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       created_at: now,
       updated_at: now,
     };
-    await upsertJournalPage(page, dbRef);
     set({ pages: [page, ...existing] });
-    notifyFlushListeners();
-    return page;
+    try {
+      await upsertJournalPage(page, dbRef);
+      notifyFlushListeners();
+      return page;
+    } catch (err) {
+      set((s) => ({
+        pages: s.pages.filter((p) => p.id !== page.id),
+      }));
+      throw err;
+    }
   },
 
   renamePage: async (pageId, rawTitle) => {
@@ -770,6 +911,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       }
       await flushPending();
     }
+    pendingPageTouches.delete(pageId);
     await deleteJournalPageRow(pageId, dbRef);
     set({
       pages: pages.filter((p) => p.id !== pageId),
@@ -853,6 +995,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
         sortAllSegments([...others, ...updatedTarget]),
         movingSegs.map((s) => s.id)
       );
+      pendingPageTouches.delete(pageId);
       await deleteJournalPageRow(pageId, dbRef);
       set({
         pages: pages.filter((p) => p.id !== pageId),
@@ -942,6 +1085,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       movedSet.has(s.id) ? { ...s, updated_at: now } : { ...s }
     );
     if (snapshot.createdPageId) {
+      pendingPageTouches.delete(snapshot.createdPageId);
       void deleteJournalPageRow(snapshot.createdPageId, dbRef);
     }
     if (snapshot.previousPages) {
