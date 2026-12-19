@@ -1,0 +1,62 @@
+name: Apply Issue #181 Patch & Verify
+
+on:
+  push:
+    branches: [perf/app-cleanup-pass-2]
+    paths:
+      - "issue-181-perf-cleanup.patch"
+      - ".github/workflows/apply-issue-181.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: perf/app-cleanup-pass-2
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Apply Issue #181 patch cleanly
+        run: |
+          if [ ! -f issue-181-perf-cleanup.patch ]; then
+            echo "Patch file not found; nothing to apply."
+            exit 0
+          fi
+          git apply --check issue-181-perf-cleanup.patch
+          git apply issue-181-perf-cleanup.patch
+          rm -f issue-181-perf-cleanup.patch .github/workflows/apply-issue-181.yml
+          git status --short
+      - name: Install Node dependencies
+        run: npm ci --ignore-scripts
+      - name: Full TypeScript typecheck (core, theme, ui, screens, mobile, web)
+        run: |
+          npm run typecheck
+          npm run typecheck:web
+      - name: Core Essence, Reader, Backup & Portability Unit Verification
+        run: |
+          node scripts/verify-essence-retrieval.mjs
+          node scripts/verify-openrouter-diary.mjs
+          npm run verify:reader-v2
+          npm run verify:reader-parsers
+          npm run verify:online-echo-router
+          npm run verify:backup-sync
+          node scripts/verify-multiple-journals.mjs
+          node scripts/verify-quiet-binder.mjs
+          npm run verify:persistence-and-portability
+      - name: Existing OpenRouter SQLite E2E suite
+        run: node scripts/test-openrouter-diary-e2e.mjs
+      - name: Commit applied changes and push back to perf/app-cleanup-pass-2
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "perf(mobile): implement Issue #181 selectors, media guard, and backup yields"
+          git push origin HEAD:refs/heads/perf/app-cleanup-pass-2
+          echo "Pushed commit: $(git rev-parse HEAD)"
