@@ -309,7 +309,10 @@ export async function collectLocalDurableState(options: {
 
   // Diary media metadata + optional binary files (Q2)
   const diaryMedia: BackupDiaryMedia[] = [];
+  let mediaIter = 0;
   for (const m of diaryMediaRows) {
+    mediaIter += 1;
+    if (mediaIter % 10 === 0) await yieldToUi();
     let fileSha: string | null = null;
     let thumbSha: string | null = null;
     if (options.includeDiaryMedia && m.local_uri) {
@@ -376,7 +379,10 @@ export async function collectLocalDurableState(options: {
 
   // Personal books + OCR passages for ocr_required=1 + smart local-only source files (Q3)
   const personalBooks: BackupPersonalBook[] = [];
+  let bookIter = 0;
   for (const pb of personalBookRows) {
+    bookIter += 1;
+    if (bookIter % 3 === 0) await yieldToUi();
     let ocrPassages: BackupOcrPassage[] | undefined;
     if (pb.ocr_required === 1) {
       const pRows = await db.getAllAsync<{
@@ -795,7 +801,10 @@ export async function applyMergedStateToDatabase(params: {
   // 6. Restore personal books (outside the main tx so async PDF/EPUB extraction yields cleanly)
   let personalBooksRestored = 0;
   let personalBooksStubbed = 0;
+  let restoreBookIter = 0;
   for (const pb of merged.personalBooks) {
+    restoreBookIter += 1;
+    if (restoreBookIter > 1) await yieldToUi();
     const existingCountRow = await db.getFirstAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM passages WHERE book_id = ?;`,
       [pb.book_id]
@@ -952,6 +961,10 @@ export async function applyMergedStateToDatabase(params: {
   return { personalBooksRestored, personalBooksStubbed };
 }
 
+function yieldToUi(ms = 16): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function backfillRestoredJournalVectors(
   db: NonNullable<ReturnType<typeof getDatabase>>
 ): Promise<void> {
@@ -972,6 +985,7 @@ async function backfillRestoredJournalVectors(
       const cleaned = seg.text?.trim() ?? '';
       if (cleaned.length < 12) continue;
       await storeSegmentVector(seg.id, cleaned).catch(() => {});
+      await yieldToUi();
     }
   } catch {
     // Non-fatal: segments embed lazily on next edit/search

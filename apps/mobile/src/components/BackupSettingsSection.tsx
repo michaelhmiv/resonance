@@ -8,7 +8,7 @@
  *  - Pre-restore safety snapshot rollback ("Undo last restore", Q12)
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -68,53 +68,49 @@ function formatRelativeTime(ts: number | null): string {
 
 export function BackupSettingsSection(): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
 
-  const {
-    loaded,
-    status,
-    connectedEmail,
-    autoBackupEnabled,
-    includePersonalFiles,
-    includeDiaryMedia,
-    wifiOnlyBlobs,
-    encryptionEnabled,
-    hasConfiguredPassphrase,
-    lastBackupAt,
-    lastErrorKind,
-    lastErrorMessage,
-    skippedBlobsForCellular,
-    snapshots,
-    load,
-    connectGoogleDrive,
-    disconnectGoogleDrive,
-    setAutoBackupEnabled,
-    setIncludePersonalFiles,
-    setIncludeDiaryMedia,
-    setWifiOnlyBlobs,
-    enableEncryption,
-    disableEncryption,
-    backupNow,
-    restoreFromDrive,
-    undoRestore,
-  } = useBackupStore();
+  const loaded = useBackupStore((s) => s.loaded);
+  const status = useBackupStore((s) => s.status);
+  const connectedEmail = useBackupStore((s) => s.connectedEmail);
+  const autoBackupEnabled = useBackupStore((s) => s.autoBackupEnabled);
+  const includePersonalFiles = useBackupStore((s) => s.includePersonalFiles);
+  const includeDiaryMedia = useBackupStore((s) => s.includeDiaryMedia);
+  const wifiOnlyBlobs = useBackupStore((s) => s.wifiOnlyBlobs);
+  const encryptionEnabled = useBackupStore((s) => s.encryptionEnabled);
+  const hasConfiguredPassphrase = useBackupStore((s) => s.hasConfiguredPassphrase);
+  const lastBackupAt = useBackupStore((s) => s.lastBackupAt);
+  const lastErrorKind = useBackupStore((s) => s.lastErrorKind);
+  const lastErrorMessage = useBackupStore((s) => s.lastErrorMessage);
+  const skippedBlobsForCellular = useBackupStore((s) => s.skippedBlobsForCellular);
+  const snapshots = useBackupStore((s) => s.snapshots);
+  const load = useBackupStore((s) => s.load);
+  const connectGoogleDrive = useBackupStore((s) => s.connectGoogleDrive);
+  const disconnectGoogleDrive = useBackupStore((s) => s.disconnectGoogleDrive);
+  const setAutoBackupEnabled = useBackupStore((s) => s.setAutoBackupEnabled);
+  const setIncludePersonalFiles = useBackupStore((s) => s.setIncludePersonalFiles);
+  const setIncludeDiaryMedia = useBackupStore((s) => s.setIncludeDiaryMedia);
+  const setWifiOnlyBlobs = useBackupStore((s) => s.setWifiOnlyBlobs);
+  const enableEncryption = useBackupStore((s) => s.enableEncryption);
+  const disableEncryption = useBackupStore((s) => s.disableEncryption);
+  const backupNow = useBackupStore((s) => s.backupNow);
+  const restoreFromDrive = useBackupStore((s) => s.restoreFromDrive);
+  const undoRestore = useBackupStore((s) => s.undoRestore);
 
-  const {
-    loaded: mirrorLoaded,
-    status: mirrorStatus,
-    localFolderUri: mirrorLocalUri,
-    localFolderLabel: mirrorLocalLabel,
-    localPermissionLost: mirrorLocalPermLost,
-    driveMirrorEnabled,
-    lastSyncedAt: mirrorLastSyncedAt,
-    lastError: mirrorLastError,
-    load: loadMirror,
-    connectLocalFolder: connectMirrorLocalFolder,
-    disconnectLocalFolder: disconnectMirrorLocalFolder,
-    setDriveMirrorEnabled,
-    syncNow: syncMirrorNow,
-  } = useMarkdownMirrorStore();
+  const mirrorLoaded = useMarkdownMirrorStore((s) => s.loaded);
+  const mirrorStatus = useMarkdownMirrorStore((s) => s.status);
+  const mirrorLocalUri = useMarkdownMirrorStore((s) => s.localFolderUri);
+  const mirrorLocalLabel = useMarkdownMirrorStore((s) => s.localFolderLabel);
+  const mirrorLocalPermLost = useMarkdownMirrorStore((s) => s.localPermissionLost);
+  const driveMirrorEnabled = useMarkdownMirrorStore((s) => s.driveMirrorEnabled);
+  const mirrorLastSyncedAt = useMarkdownMirrorStore((s) => s.lastSyncedAt);
+  const mirrorLastError = useMarkdownMirrorStore((s) => s.lastError);
+  const loadMirror = useMarkdownMirrorStore((s) => s.load);
+  const connectMirrorLocalFolder = useMarkdownMirrorStore((s) => s.connectLocalFolder);
+  const disconnectMirrorLocalFolder = useMarkdownMirrorStore((s) => s.disconnectLocalFolder);
+  const setDriveMirrorEnabled = useMarkdownMirrorStore((s) => s.setDriveMirrorEnabled);
+  const syncMirrorNow = useMarkdownMirrorStore((s) => s.syncNow);
 
   const localSegmentCount = useJournalStore((s) => s.segments.length);
 
@@ -1062,6 +1058,16 @@ export function BackupSettingsSection(): ReactNode {
       </Modal>
     </>
   );
+}
+
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
 }
 
 function createStyles(colors: ThemeColors) {

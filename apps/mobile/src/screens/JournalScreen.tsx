@@ -107,47 +107,45 @@ export function JournalScreen(): ReactNode {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
-  const { connection: db, status } = useDbStore();
-  const {
-    journals,
-    sections,
-    pages,
-    activeJournalId,
-    activePageId,
-    segments,
-    loading,
-    load,
-    setActiveJournal,
-    setActivePage,
-    createJournal,
-    renameJournal,
-    archiveJournal,
-    unarchiveJournal,
-    deleteJournal,
-    createSection,
-    renameSection,
-    deleteSection,
-    createPage,
-    renamePage,
-    movePageToSection,
-    deletePage,
-    movePageToJournal,
-    moveSegments,
-    restoreMoveUndo,
-    insertSegment,
-    deleteSegment,
-  } = useJournalStore();
-  const {
-    activeSegmentId,
-    focusNonce,
-    keyboardHeight,
-    focusSegment,
-    blur,
-    setCursorPosition,
-    handleChangeText,
-    handleBackspace,
-    initKeyboardListeners,
-  } = useFocusStore();
+  const db = useDbStore((s) => s.connection);
+  const status = useDbStore((s) => s.status);
+  const journals = useJournalStore((s) => s.journals);
+  const sections = useJournalStore((s) => s.sections);
+  const pages = useJournalStore((s) => s.pages);
+  const activeJournalId = useJournalStore((s) => s.activeJournalId);
+  const activePageId = useJournalStore((s) => s.activePageId);
+  const segments = useJournalStore((s) => s.segments);
+  const loading = useJournalStore((s) => s.loading);
+  const load = useJournalStore((s) => s.load);
+  const setActiveJournal = useJournalStore((s) => s.setActiveJournal);
+  const setActivePage = useJournalStore((s) => s.setActivePage);
+  const createJournal = useJournalStore((s) => s.createJournal);
+  const renameJournal = useJournalStore((s) => s.renameJournal);
+  const archiveJournal = useJournalStore((s) => s.archiveJournal);
+  const unarchiveJournal = useJournalStore((s) => s.unarchiveJournal);
+  const deleteJournal = useJournalStore((s) => s.deleteJournal);
+  const createSection = useJournalStore((s) => s.createSection);
+  const renameSection = useJournalStore((s) => s.renameSection);
+  const deleteSection = useJournalStore((s) => s.deleteSection);
+  const createPage = useJournalStore((s) => s.createPage);
+  const renamePage = useJournalStore((s) => s.renamePage);
+  const movePageToSection = useJournalStore((s) => s.movePageToSection);
+  const deletePage = useJournalStore((s) => s.deletePage);
+  const movePageToJournal = useJournalStore((s) => s.movePageToJournal);
+  const moveSegments = useJournalStore((s) => s.moveSegments);
+  const restoreMoveUndo = useJournalStore((s) => s.restoreMoveUndo);
+  const insertSegment = useJournalStore((s) => s.insertSegment);
+  const deleteSegment = useJournalStore((s) => s.deleteSegment);
+
+  const activeSegmentId = useFocusStore((s) => s.activeSegmentId);
+  const focusNonce = useFocusStore((s) => s.focusNonce);
+  const keyboardHeight = useFocusStore((s) => s.keyboardHeight);
+  const focusSegment = useFocusStore((s) => s.focusSegment);
+  const blur = useFocusStore((s) => s.blur);
+  const setCursorPosition = useFocusStore((s) => s.setCursorPosition);
+  const handleChangeText = useFocusStore((s) => s.handleChangeText);
+  const handleBackspace = useFocusStore((s) => s.handleBackspace);
+  const initKeyboardListeners = useFocusStore((s) => s.initKeyboardListeners);
 
   const hasOpenRouterKey = useOpenRouterStore((s) => s.hasKey);
   const routingMode = useOpenRouterStore((s) => s.routingMode);
@@ -629,14 +627,24 @@ export function JournalScreen(): ReactNode {
   //      foreground resume, or journal switch (pruning untouched blank stubs
   //      from earlier days so ghost date dividers never accumulate) and scroll
   //      directly to today's entry so a quick tap lands in the current day.
+  const activeBinderPageId = isBinderJournal ? (activePage?.id ?? null) : null;
   useEffect(() => {
     if (!hasLoadedFromDb || loading || isActiveJournalArchived) return;
 
+    const latestSegments = useJournalStore.getState().segments;
+    const latestJournalSegments = latestSegments.filter(
+      (s) => (s.journal_id ?? MAIN_JOURNAL_ID) === activeJournalId
+    );
+    const latestScopedSegments =
+      isBinderJournal && activeBinderPageId != null
+        ? latestJournalSegments.filter((s) => getSegmentPageId(s) === activeBinderPageId)
+        : latestJournalSegments;
+
     if (isBinderJournal) {
-      if (activePage != null && activeJournalSegments.length === 0) {
+      if (activeBinderPageId != null && latestScopedSegments.length === 0) {
         const seg = createSegment('text', '', 0, todayDate, {
           journal_id: activeJournalId,
-          page_id: activePage.id,
+          page_id: activeBinderPageId,
         });
         insertSegment(seg);
         setTimeout(() => focusSegment(seg.id, 0), 100);
@@ -645,7 +653,7 @@ export function JournalScreen(): ReactNode {
     }
 
     const { hasToday, staleEmptyStubIds } = resolveStreamTodayState(
-      activeJournalSegments,
+      latestScopedSegments,
       todayDate
     );
     const scrollKey = `${activeJournalId}:${todayDate}`;
@@ -656,7 +664,7 @@ export function JournalScreen(): ReactNode {
       }
       const remainingCount = Math.max(
         0,
-        allActiveJournalSegments.length - staleEmptyStubIds.length
+        latestJournalSegments.length - staleEmptyStubIds.length
       );
       const seg = createSegment('text', '', remainingCount, todayDate, {
         journal_id: activeJournalId,
@@ -677,10 +685,10 @@ export function JournalScreen(): ReactNode {
       lastAutoScrolledKeyRef.current !== scrollKey &&
       !searchVisible &&
       !filterPerson &&
-      activeJournalSegments.length > 0
+      latestScopedSegments.length > 0
     ) {
       lastAutoScrolledKeyRef.current = scrollKey;
-      const lastToday = [...activeJournalSegments]
+      const lastToday = [...latestScopedSegments]
         .reverse()
         .find((s) => s.parent_date === todayDate);
       if (lastToday) {
@@ -692,10 +700,8 @@ export function JournalScreen(): ReactNode {
     loading,
     isActiveJournalArchived,
     isBinderJournal,
-    activePage,
+    activeBinderPageId,
     activeJournalId,
-    activeJournalSegments,
-    allActiveJournalSegments.length,
     todayDate,
     searchVisible,
     filterPerson,
@@ -703,6 +709,42 @@ export function JournalScreen(): ReactNode {
     insertSegment,
     focusSegment,
   ]);
+
+  const showEmptyPrompt = useMemo(
+    () =>
+      !searchVisible &&
+      !filterPerson &&
+      (activeJournalSegments.length === 0 ||
+        (activeJournalSegments.length === 1 &&
+          isTextSegment(activeJournalSegments[0]) &&
+          (activeJournalSegments[0].text ?? '').length === 0)),
+    [searchVisible, filterPerson, activeJournalSegments]
+  );
+
+  const listExtraData = useMemo(
+    () => ({
+      activeSegmentId,
+      focusNonce,
+      mediaBySegmentId,
+      selectedIds,
+      selectionMode,
+      isCrossJournalSearch,
+      journalNameById,
+      showEmptyPrompt,
+      colors,
+    }),
+    [
+      activeSegmentId,
+      focusNonce,
+      mediaBySegmentId,
+      selectedIds,
+      selectionMode,
+      isCrossJournalSearch,
+      journalNameById,
+      showEmptyPrompt,
+      colors,
+    ]
+  );
 
   // ── Filter & Search segments (scoped per Req 7) ────────────────────────
   const visibleSegments = useMemo(() => {
@@ -1238,13 +1280,6 @@ export function JournalScreen(): ReactNode {
           ) : null}
 
       {(() => {
-        const showEmptyPrompt =
-          !searchVisible &&
-          !filterPerson &&
-          (activeJournalSegments.length === 0 ||
-            (activeJournalSegments.length === 1 &&
-              isTextSegment(activeJournalSegments[0]) &&
-              (activeJournalSegments[0].text ?? '').length === 0));
         // FlashList v2 sizes ListFooterComponent to its intrinsic height (flex: 1
         // does not stretch to the viewport), so we compute a deterministic height
         // from the measured container so the entire blank page — including around
@@ -1268,17 +1303,7 @@ export function JournalScreen(): ReactNode {
             <FlashList
               ref={listRef}
               data={items}
-              extraData={{
-                activeSegmentId,
-                focusNonce,
-                mediaBySegmentId,
-                selectedIds,
-                selectionMode,
-                isCrossJournalSearch,
-                journalNameById,
-                showEmptyPrompt,
-                colors,
-              }}
+              extraData={listExtraData}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               keyExtractor={(item, index) => {

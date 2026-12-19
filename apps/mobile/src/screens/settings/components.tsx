@@ -4,11 +4,13 @@
  * section shares the same cream / white / hairline vocabulary.
  *
  * Serif for section titles, sans for labels — quiet and reverent chrome.
+ * Uses a module-level WeakMap style cache so every primitive shares a single
+ * compiled StyleSheet per theme palette.
  *
  * (design spec §8.2 — Settings layout)
  */
 
-import { useMemo, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -25,6 +27,16 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
 // ── Section ───────────────────────────────────────────────────────────────
 
 interface SectionProps {
@@ -36,7 +48,7 @@ interface SectionProps {
 /** A surface card with a serif heading and an optional quiet description. */
 export function Section({ title, description, children }: SectionProps): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <View style={styles.section}>
@@ -66,7 +78,7 @@ export function ToggleRow({
   disabled,
 }: ToggleRowProps): ReactNode {
   const { colors, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   const knobColor = value
     ? isDark
@@ -126,7 +138,7 @@ export function SegmentedRow<T extends string>({
   stacked,
 }: SegmentedProps<T>): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   const totalOptionChars = options.reduce((sum, opt) => sum + opt.label.length, 0);
   const shouldStack = stacked ?? totalOptionChars > 14;
@@ -193,7 +205,7 @@ export function ChoiceRow({
   onSelect,
 }: ChoiceProps): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <Pressable
@@ -233,7 +245,7 @@ export function ActionRow({
   trailing,
 }: ActionRowProps): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <Pressable
@@ -277,7 +289,7 @@ export function InfoRow({
   ellipsizeMode = 'tail',
 }: InfoRowProps): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <View style={styles.row}>
@@ -297,7 +309,7 @@ export function InfoRow({
 
 export function RowDivider(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   return <View style={styles.rowDivider} />;
 }
 
@@ -305,7 +317,7 @@ export function RowDivider(): ReactNode {
 
 export function QuietNote({ children }: { children: ReactNode }): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   return <Text style={styles.quietNote}>{children}</Text>;
 }
 

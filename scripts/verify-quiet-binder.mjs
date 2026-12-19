@@ -10,7 +10,8 @@
  *    and hard-reject on formatVersion >= 4)
  *  - FocusManager page_id boundary isolation & Markdown Vault binder paths
  *  - BottomSheetModal Android keyboard handling, closed-sheet unmount guards,
- *    error reporting, and deferred startup sync catch-up
+ *    error reporting, optimistic store writes, persisted Binder page recency,
+ *    empty stub pruning, and staggered startup/foreground sync
  */
 
 import assert from 'node:assert/strict';
@@ -371,6 +372,110 @@ function main() {
       mirrorSrc.includes('InteractionManager.runAfterInteractions') &&
         mirrorSrc.includes('yieldToUi'),
       'markdownMirrorService must defer startup catch-up and yield during sync'
+    );
+
+    // 7. Pass 2+3 contract checks (App foreground stagger, optimistic store & page persistence, sheet/settings caching)
+    const appSrc = fs.readFileSync(path.join(ROOT, 'apps/mobile/App.tsx'), 'utf8');
+    assert.ok(
+      appSrc.includes('InteractionManager.runAfterInteractions') &&
+        appSrc.includes('clearForegroundTimers'),
+      'App.tsx must stagger foreground tasks and cancel pending timers on background/unmount'
+    );
+
+    const storeSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/journal/journalStore.ts'),
+      'utf8'
+    );
+    assert.ok(
+      storeSrc.includes('pendingPageTouches') &&
+        storeSrc.includes('UPDATE journal_pages SET updated_at = MAX(updated_at, ?)'),
+      'journalStore must persist journal_pages.updated_at in flushPending()'
+    );
+    assert.ok(
+      storeSrc.includes('pruneEmptyBinderPageStub'),
+      'journalStore must prune untouched empty Quiet Binder page stubs when navigating away'
+    );
+
+    const memoriesSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/MemoriesAndPeopleSheet.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      memoriesSrc.includes('if (!props.visible) return null;'),
+      'MemoriesAndPeopleSheet must unmount completely when closed'
+    );
+
+    const settingsCompSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/screens/settings/components.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      settingsCompSrc.includes('new WeakMap<ThemeColors'),
+      'settings/components.tsx must cache StyleSheets per theme via WeakMap'
+    );
+
+    // 8. Issue #181 contract checks (JournalScreen memoized extraData & rollover decoupling,
+    //    Settings WeakMap caching & granular selectors, Resonance media size guard, backup yields)
+    const journalScreenSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/screens/JournalScreen.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      journalScreenSrc.includes('extraData={listExtraData}') &&
+        journalScreenSrc.includes('const listExtraData = useMemo('),
+      'JournalScreen.tsx must memoize FlashList extraData with useMemo'
+    );
+    assert.ok(
+      !journalScreenSrc.includes('} = useJournalStore();') &&
+        !journalScreenSrc.includes('} = useFocusStore();'),
+      'JournalScreen.tsx must use granular Zustand selectors instead of broad destructuring'
+    );
+    assert.ok(
+      journalScreenSrc.includes('useJournalStore.getState().segments'),
+      'JournalScreen.tsx daily-rollover effect must read segments via getState() instead of depending on activeJournalSegments'
+    );
+
+    const settingsScreenSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      settingsScreenSrc.includes('new WeakMap<ThemeColors') &&
+        !settingsScreenSrc.includes('} = usePersonalLibraryStore();') &&
+        !settingsScreenSrc.includes('} = useOfflineEngineStore();'),
+      'SettingsScreen.tsx must use WeakMap style cache and granular store selectors'
+    );
+
+    const backupSectionSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/components/BackupSettingsSection.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      backupSectionSrc.includes('new WeakMap<ThemeColors') &&
+        !backupSectionSrc.includes('} = useBackupStore();') &&
+        !backupSectionSrc.includes('} = useMarkdownMirrorStore();'),
+      'BackupSettingsSection.tsx must use WeakMap style cache and granular store selectors'
+    );
+
+    const resonanceSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
+      'utf8'
+    );
+    assert.ok(
+      resonanceSrc.includes('MAX_DECISION2_IMAGE_BYTES') &&
+        resonanceSrc.includes('MAX_DECISION2_AUDIO_BYTES') &&
+        resonanceSrc.includes('readBase64WithinLimit'),
+      'resonanceService.ts must enforce a byte-size guard before Base64-encoding Decision 2 media'
+    );
+
+    const backupSerializerSrc = fs.readFileSync(
+      path.join(ROOT, 'apps/mobile/src/backup/backupSerializer.ts'),
+      'utf8'
+    );
+    assert.ok(
+      backupSerializerSrc.includes('function yieldToUi') &&
+        backupSerializerSrc.includes('await yieldToUi()'),
+      'backupSerializer.ts must yield cooperatively to the UI thread in heavy loops'
     );
 
     console.log('✓ All Quiet Binder & Responsiveness contract checks passed.');

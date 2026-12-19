@@ -109,7 +109,7 @@ const CATEGORY_TITLES: Record<Exclude<SettingsCategory, null>, string> = {
 
 export function SettingsScreen(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
 
@@ -331,7 +331,7 @@ function CategoryRow({
   onPress: () => void;
 }): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <Pressable
@@ -362,29 +362,27 @@ function CategoryRow({
 
 function OfflineEngineSection(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
-  const {
-    phase,
-    rerankerPhase,
-    rerankerError,
-    wifiOnly,
-    downloadedBytes,
-    totalBytes,
-    groups,
-    corpusManifest,
-    installedWorkIds,
-    setSheetVisible,
-    setWifiOnly,
-    startDownload,
-    pauseDownload,
-    downloadReranker,
-    pauseRerankerDownload,
-    removeReranker,
-    syncCorpusManifest,
-    removeOfflineEngine,
-    refreshStatus,
-  } = useOfflineEngineStore();
+  const phase = useOfflineEngineStore((s) => s.phase);
+  const rerankerPhase = useOfflineEngineStore((s) => s.rerankerPhase);
+  const rerankerError = useOfflineEngineStore((s) => s.rerankerError);
+  const wifiOnly = useOfflineEngineStore((s) => s.wifiOnly);
+  const downloadedBytes = useOfflineEngineStore((s) => s.downloadedBytes);
+  const totalBytes = useOfflineEngineStore((s) => s.totalBytes);
+  const groups = useOfflineEngineStore((s) => s.groups);
+  const corpusManifest = useOfflineEngineStore((s) => s.corpusManifest);
+  const installedWorkIds = useOfflineEngineStore((s) => s.installedWorkIds);
+  const setSheetVisible = useOfflineEngineStore((s) => s.setSheetVisible);
+  const setWifiOnly = useOfflineEngineStore((s) => s.setWifiOnly);
+  const startDownload = useOfflineEngineStore((s) => s.startDownload);
+  const pauseDownload = useOfflineEngineStore((s) => s.pauseDownload);
+  const downloadReranker = useOfflineEngineStore((s) => s.downloadReranker);
+  const pauseRerankerDownload = useOfflineEngineStore((s) => s.pauseRerankerDownload);
+  const removeReranker = useOfflineEngineStore((s) => s.removeReranker);
+  const syncCorpusManifest = useOfflineEngineStore((s) => s.syncCorpusManifest);
+  const removeOfflineEngine = useOfflineEngineStore((s) => s.removeOfflineEngine);
+  const refreshStatus = useOfflineEngineStore((s) => s.refreshStatus);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
@@ -713,31 +711,29 @@ function formatFolderRelativeTime(ts: number | null): string {
 
 function PersonalLibrarySection(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
-  const {
-    connectedFolderUri,
-    connectedFolderLabel,
-    folderPermissionLost,
-    autoScanFrequency,
-    autoImportEnabled,
-    lastAutoScanAt,
-    lastScannedAt,
-    scanProgress,
-    scanNotice,
-    scanError,
-    works,
-    scanning,
-    batchImporting,
-    batchProgress,
-    embeddingActiveBookId,
-    initialize,
-    setAutoScanFrequency,
-    setAutoImportEnabled,
-    scanFolders,
-    processEmbeddingQueue,
-    pauseEmbeddingQueue,
-  } = usePersonalLibraryStore();
+  const connectedFolderUri = usePersonalLibraryStore((s) => s.connectedFolderUri);
+  const connectedFolderLabel = usePersonalLibraryStore((s) => s.connectedFolderLabel);
+  const folderPermissionLost = usePersonalLibraryStore((s) => s.folderPermissionLost);
+  const autoScanFrequency = usePersonalLibraryStore((s) => s.autoScanFrequency);
+  const autoImportEnabled = usePersonalLibraryStore((s) => s.autoImportEnabled);
+  const lastAutoScanAt = usePersonalLibraryStore((s) => s.lastAutoScanAt);
+  const lastScannedAt = usePersonalLibraryStore((s) => s.lastScannedAt);
+  const scanProgress = usePersonalLibraryStore((s) => s.scanProgress);
+  const scanNotice = usePersonalLibraryStore((s) => s.scanNotice);
+  const scanError = usePersonalLibraryStore((s) => s.scanError);
+  const works = usePersonalLibraryStore((s) => s.works);
+  const scanning = usePersonalLibraryStore((s) => s.scanning);
+  const batchImporting = usePersonalLibraryStore((s) => s.batchImporting);
+  const batchProgress = usePersonalLibraryStore((s) => s.batchProgress);
+  const embeddingActiveBookId = usePersonalLibraryStore((s) => s.embeddingActiveBookId);
+  const initialize = usePersonalLibraryStore((s) => s.initialize);
+  const setAutoScanFrequency = usePersonalLibraryStore((s) => s.setAutoScanFrequency);
+  const setAutoImportEnabled = usePersonalLibraryStore((s) => s.setAutoImportEnabled);
+  const scanFolders = usePersonalLibraryStore((s) => s.scanFolders);
+  const processEmbeddingQueue = usePersonalLibraryStore((s) => s.processEmbeddingQueue);
+  const pauseEmbeddingQueue = usePersonalLibraryStore((s) => s.pauseEmbeddingQueue);
 
   const autoEmbedPersonalFiles = useSettingsStore((s) => s.autoEmbedPersonalFiles);
   const setAutoEmbedPersonalFiles = useSettingsStore((s) => s.setAutoEmbedPersonalFiles);
@@ -984,7 +980,7 @@ const TEXT_SCALE_OPTIONS = [
 
 function ReadingPreferencesSection(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   const readingFontSize = useSettingsStore((s) => s.readingFontSize);
   const readingTranslation = useSettingsStore((s) => s.readingTranslation);
@@ -1290,7 +1286,7 @@ function PrivacyDataSection(): ReactNode {
 
 function StorageSection(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   const [info, setInfo] = useState<StorageInfo | null>(null);
 
@@ -1409,7 +1405,7 @@ function DeveloperOptionsSection({
 
 function LicensesSection(): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <Section
@@ -1457,7 +1453,7 @@ function ConfirmModal({
   onCancel,
 }: ConfirmModalProps): ReactNode {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   return (
     <Modal
@@ -1509,6 +1505,16 @@ function ConfirmModal({
 }
 
 // ── Styles ─────────────────────────────────────────────────────────────────
+
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({

@@ -6,7 +6,14 @@
  */
 
 import { useEffect, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, Text, View, StyleSheet } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  InteractionManager,
+  Text,
+  View,
+  StyleSheet,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
@@ -62,7 +69,10 @@ function AppContent(): ReactNode {
     Inter_600SemiBold,
   });
 
-  const { status, setLoading, setReady, setError } = useDbStore();
+  const status = useDbStore((s) => s.status);
+  const setLoading = useDbStore((s) => s.setLoading);
+  const setReady = useDbStore((s) => s.setReady);
+  const setError = useDbStore((s) => s.setError);
   const settingsLoaded = useSettingsStore((s) => s.loaded);
 
   useEffect(() => {
@@ -72,9 +82,13 @@ function AppContent(): ReactNode {
   useEffect(() => {
     if (!fontsLoaded) return;
 
+    let cancelled = false;
+    let bootDeferTimer: ReturnType<typeof setTimeout> | null = null;
+
     setLoading();
     openDatabase()
       .then((db) => {
+        if (cancelled) return db;
         setReady(db);
         // Load persisted user preferences & encrypted OpenRouter key before background work
         // so routing mode, auto-embed, theme, and App Lock take effect from first paint.
@@ -85,12 +99,21 @@ function AppContent(): ReactNode {
           useBackupStore.getState().load(),
           useMarkdownMirrorStore.getState().load(),
         ]).finally(() => {
+          if (cancelled) return;
           void useOfflineEngineStore.getState().initialize();
           void usePersonalLibraryStore.getState().initialize();
-          void useReembedStore.getState().resumePendingReembed();
-          void useDiaryMediaStore.getState().processPendingMediaQueue();
-          void replayUnfinishedPurchasesOnLaunch();
-          void syncCreditBalanceIfNeeded();
+          // Defer non-critical background queues until first-paint interactions settle
+          // so cold boot never contends with SQLite or stalls journal taps.
+          InteractionManager.runAfterInteractions(() => {
+            if (cancelled) return;
+            bootDeferTimer = setTimeout(() => {
+              if (cancelled) return;
+              void useReembedStore.getState().resumePendingReembed();
+              void useDiaryMediaStore.getState().processPendingMediaQueue();
+              void replayUnfinishedPurchasesOnLaunch();
+              void syncCreditBalanceIfNeeded();
+            }, 1500);
+          });
         });
         return db;
       })
@@ -100,13 +123,27 @@ function AppContent(): ReactNode {
           'Could not open the journal database. Please restart the app.'
         );
       });
+
+    return () => {
+      cancelled = true;
+      if (bootDeferTimer) clearTimeout(bootDeferTimer);
+    };
   }, [fontsLoaded, setLoading, setReady, setError]);
 
   // Keep downloads, catalog syncs, personal batch imports, embeddings, queued
   // diary media, auto-backup, and live Markdown folder mirror resilient across
-  // edits, backgrounding, and foregrounding.
+  // edits, backgrounding, and foregrounding — staggering foreground work so
+  // returning to the app stays immediately responsive.
   useEffect(() => {
     if (status !== 'ready') return;
+    const foregroundTimers: Array<ReturnType<typeof setTimeout>> = [];
+    const clearForegroundTimers = () => {
+      while (foregroundTimers.length > 0) {
+        const t = foregroundTimers.pop();
+        if (t) clearTimeout(t);
+      }
+    };
+
     const unsubReady = useOfflineEngineStore.getState().registerOnReady(() => {
       void backfillUnembeddedHighlights();
     });
@@ -120,6 +157,7 @@ function AppContent(): ReactNode {
     const sub = AppState.addEventListener('change', (nextState) => {
       useOfflineEngineStore.getState().handleAppStateChange(nextState);
       if (nextState === 'background' || nextState === 'inactive') {
+        clearForegroundTimers();
         // Always flush pending debounced keystrokes immediately before backgrounding!
         void useJournalStore
           .getState()
@@ -130,17 +168,33 @@ function AppContent(): ReactNode {
             void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
           });
       } else if (nextState === 'active') {
-        void usePersonalLibraryStore.getState().resumeBackgroundWork();
-        void usePersonalLibraryStore.getState().runAutoScanIfDue({ trigger: 'foreground' });
-        void useReembedStore.getState().resumePendingReembed();
-        void useDiaryMediaStore.getState().processPendingMediaQueue();
-        void backfillUnembeddedHighlights();
-        void syncCreditBalanceIfNeeded();
-        void useBackupStore.getState().runAutoBackupIfDue();
-        void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+        clearForegroundTimers();
+        InteractionManager.runAfterInteractions(() => {
+          foregroundTimers.push(
+            setTimeout(() => {
+              void usePersonalLibraryStore.getState().resumeBackgroundWork();
+              void useReembedStore.getState().resumePendingReembed();
+            }, 250),
+            setTimeout(() => {
+              void useDiaryMediaStore.getState().processPendingMediaQueue();
+              void syncCreditBalanceIfNeeded();
+            }, 750),
+            setTimeout(() => {
+              void usePersonalLibraryStore
+                .getState()
+                .runAutoScanIfDue({ trigger: 'foreground' });
+              void backfillUnembeddedHighlights();
+            }, 1300),
+            setTimeout(() => {
+              void useBackupStore.getState().runAutoBackupIfDue();
+              void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+            }, 2000)
+          );
+        });
       }
     });
     return () => {
+      clearForegroundTimers();
       unsubReady();
       unsubDurable();
       sub.remove();
