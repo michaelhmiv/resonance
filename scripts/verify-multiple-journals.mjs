@@ -293,6 +293,40 @@ try {
     'JournalScreen must compute a dynamic footerMinHeight so the tap-to-write area fills the viewport'
   );
 
+  // ── 7. Daily Stream automatic today date-check & quick-tap rollover ────────
+  const tuesdaySeg = segModel.createSegment('text', 'Tuesday reflection', 0, '2026-12-15', {
+    id: 'seg_tue',
+    journal_id: 'main',
+  });
+  const fridayCheck = segModel.resolveStreamTodayState([tuesdaySeg], '2026-12-18');
+  assert.equal(fridayCheck.hasToday, false, 'Tuesday-only journal must trigger new Friday section');
+  assert.equal(fridayCheck.todayTailTextSegmentId, null, 'Quick-tap must not focus Tuesday segment on Friday');
+  assert.deepEqual(fridayCheck.staleEmptyStubIds, [], 'Non-empty Tuesday entry must never be pruned');
+
+  const untouchedFriStub = segModel.createSegment('text', '', 1, '2026-12-18', {
+    id: 'seg_fri_empty',
+    journal_id: 'main',
+  });
+  const satCheck = segModel.resolveStreamTodayState([tuesdaySeg, untouchedFriStub], '2026-12-19');
+  assert.equal(satCheck.hasToday, false);
+  assert.deepEqual(satCheck.staleEmptyStubIds, ['seg_fri_empty'], 'Untouched blank Friday stub should be pruned on Saturday');
+
+  const activeFriEntry = segModel.createSegment('text', 'Friday morning prayer', 1, '2026-12-18', {
+    id: 'seg_fri_written',
+    journal_id: 'main',
+  });
+  const sameDayCheck = segModel.resolveStreamTodayState([tuesdaySeg, activeFriEntry], '2026-12-18');
+  assert.equal(sameDayCheck.hasToday, true);
+  assert.equal(sameDayCheck.todayTailTextSegmentId, 'seg_fri_written', 'Same-day quick-tap focuses today text tail');
+
+  const friPhoto = segModel.createSegment('photo', null, 2, '2026-12-18', {
+    id: 'seg_fri_photo',
+    journal_id: 'main',
+  });
+  const photoTailCheck = segModel.resolveStreamTodayState([tuesdaySeg, activeFriEntry, friPhoto], '2026-12-18');
+  assert.equal(photoTailCheck.hasToday, true);
+  assert.equal(photoTailCheck.todayTailTextSegmentId, null, 'Quick-tap after today photo appends a new today text segment');
+
   console.log('✓ All Resonance Multiple Journals contract checks passed (§8.1).');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

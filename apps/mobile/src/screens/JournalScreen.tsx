@@ -23,6 +23,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -59,6 +60,7 @@ import {
   getJournalLayoutMode,
   getSegmentJournalId,
   getSegmentPageId,
+  resolveStreamTodayState,
   toParentDate,
   formatDateLong,
   isTextSegment,
@@ -198,6 +200,24 @@ export function JournalScreen(): ReactNode {
   const [echoResult, setEchoResult] = useState<ResonanceResult | null>(null);
 
   const [hasLoadedFromDb, setHasLoadedFromDb] = useState(false);
+  const [todayDate, setTodayDate] = useState(() => toParentDate());
+  const lastAutoScrolledKeyRef = useRef<string | null>(null);
+
+  // ── Keep todayDate fresh on foreground resume & tab focus ──────────────
+  useEffect(() => {
+    const syncToday = () => {
+      const nowDate = toParentDate();
+      setTodayDate((prev) => (prev === nowDate ? prev : nowDate));
+    };
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') syncToday();
+    });
+    const navUnsub = navigation.addListener('focus', syncToday);
+    return () => {
+      appSub.remove();
+      navUnsub();
+    };
+  }, [navigation]);
 
   // ── Load journal on mount ──────────────────────────────────────────────
   useEffect(() => {
@@ -603,23 +623,69 @@ export function JournalScreen(): ReactNode {
     return allActiveJournalSegments;
   }, [isBinderJournal, activePage, allActiveJournalSegments]);
 
-  // ── Initialize: create first text segment if active non-archived stream journal
-  //    or open Quiet Binder page is empty ─
+  // ── Initialize & Daily Date Check ──────────────────────────────────────
+  //    • Quiet Binder open page: seed first text segment when empty.
+  //    • Daily Stream journal: ensure a section for `todayDate` exists on open,
+  //      foreground resume, or journal switch (pruning untouched blank stubs
+  //      from earlier days so ghost date dividers never accumulate) and scroll
+  //      directly to today's entry so a quick tap lands in the current day.
   useEffect(() => {
-    if (
-      hasLoadedFromDb &&
-      !loading &&
-      !isActiveJournalArchived &&
-      (!isBinderJournal || activePage != null) &&
-      activeJournalSegments.length === 0
-    ) {
-      const parentDate = toParentDate();
-      const seg = createSegment('text', '', 0, parentDate, {
+    if (!hasLoadedFromDb || loading || isActiveJournalArchived) return;
+
+    if (isBinderJournal) {
+      if (activePage != null && activeJournalSegments.length === 0) {
+        const seg = createSegment('text', '', 0, todayDate, {
+          journal_id: activeJournalId,
+          page_id: activePage.id,
+        });
+        insertSegment(seg);
+        setTimeout(() => focusSegment(seg.id, 0), 100);
+      }
+      return;
+    }
+
+    const { hasToday, staleEmptyStubIds } = resolveStreamTodayState(
+      activeJournalSegments,
+      todayDate
+    );
+    const scrollKey = `${activeJournalId}:${todayDate}`;
+
+    if (!hasToday) {
+      for (const staleId of staleEmptyStubIds) {
+        deleteSegment(staleId);
+      }
+      const remainingCount = Math.max(
+        0,
+        allActiveJournalSegments.length - staleEmptyStubIds.length
+      );
+      const seg = createSegment('text', '', remainingCount, todayDate, {
         journal_id: activeJournalId,
-        page_id: activePage?.id ?? null,
+        page_id: null,
       });
       insertSegment(seg);
-      setTimeout(() => focusSegment(seg.id, 0), 100);
+      lastAutoScrolledKeyRef.current = scrollKey;
+      if (remainingCount === 0) {
+        setTimeout(() => focusSegment(seg.id, 0), 100);
+      } else if (!searchVisible && !filterPerson) {
+        setPendingScrollSegmentId(seg.id);
+      }
+      return;
+    }
+
+    // Already has today's section: scroll to today's tail once per (journal, day)
+    if (
+      lastAutoScrolledKeyRef.current !== scrollKey &&
+      !searchVisible &&
+      !filterPerson &&
+      activeJournalSegments.length > 0
+    ) {
+      lastAutoScrolledKeyRef.current = scrollKey;
+      const lastToday = [...activeJournalSegments]
+        .reverse()
+        .find((s) => s.parent_date === todayDate);
+      if (lastToday) {
+        setPendingScrollSegmentId(lastToday.id);
+      }
     }
   }, [
     hasLoadedFromDb,
@@ -628,7 +694,12 @@ export function JournalScreen(): ReactNode {
     isBinderJournal,
     activePage,
     activeJournalId,
-    activeJournalSegments.length,
+    activeJournalSegments,
+    allActiveJournalSegments.length,
+    todayDate,
+    searchVisible,
+    filterPerson,
+    deleteSegment,
     insertSegment,
     focusSegment,
   ]);
@@ -831,13 +902,30 @@ export function JournalScreen(): ReactNode {
     [activeJournal, isActiveJournalArchived, createPage, setActivePage]
   );
 
-  // Tapping the empty page area below the last entry starts writing there:
-  // focus the journal's last text segment at its end, or fall back to
-  // continue-writing (creates a fresh segment) when the last entry isn't text.
+  // Tapping the empty page area below the last entry starts writing in today's
+  // section (for Daily Stream journals) or at the end of the page (for Quiet
+  // Binder). If the last entry was on an earlier day or isn't text, creates a
+  // fresh segment stamped with today's date so quick-tap always lands on today.
   const handleEmptyAreaPress = useCallback(() => {
     if (selectionMode || isCrossJournalSearch || isActiveJournalArchived) return;
+    const nowDate = toParentDate();
+    if (nowDate !== todayDate) {
+      setTodayDate(nowDate);
+    }
     const last = activeJournalSegments[activeJournalSegments.length - 1];
-    if (last && isTextSegment(last)) {
+    if (isBinderJournal) {
+      if (last && isTextSegment(last)) {
+        focusSegment(last.id, (last.text ?? '').length);
+      } else {
+        handleContinueWriting();
+      }
+      return;
+    }
+    const { todayTailTextSegmentId } = resolveStreamTodayState(
+      activeJournalSegments,
+      nowDate
+    );
+    if (todayTailTextSegmentId && last && last.id === todayTailTextSegmentId) {
       focusSegment(last.id, (last.text ?? '').length);
     } else {
       handleContinueWriting();
@@ -846,6 +934,8 @@ export function JournalScreen(): ReactNode {
     selectionMode,
     isCrossJournalSearch,
     isActiveJournalArchived,
+    todayDate,
+    isBinderJournal,
     activeJournalSegments,
     focusSegment,
     handleContinueWriting,

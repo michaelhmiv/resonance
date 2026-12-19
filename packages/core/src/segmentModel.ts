@@ -330,3 +330,47 @@ export function isNewDay(
   if (!prevParentDate) return true;
   return parentDateFromTimestamp(ts) !== prevParentDate;
 }
+
+// ── Daily Stream Today-Rollover Helper ───────────────────────────────────────
+
+export interface StreamTodayState {
+  /** True if the journal already has at least one segment dated `todayDate`. */
+  hasToday: boolean;
+  /** The trailing segment ID if it is a text segment dated `todayDate` (safe to focus on quick-tap). */
+  todayTailTextSegmentId: string | null;
+  /** Trailing untouched empty text segment IDs from earlier dates to prune before rolling over. */
+  staleEmptyStubIds: string[];
+}
+
+/**
+ * Inspects a single Daily Stream journal's ordered segments for `todayDate`
+ * (`YYYY-MM-DD`). Used on app open, foreground resume, journal switch, and
+ * empty-area quick-tap so writing always lands in today's section without
+ * accumulating ghost blank date dividers from untouched past days.
+ */
+export function resolveStreamTodayState(
+  journalSegments: JournalSegment[],
+  todayDate: string
+): StreamTodayState {
+  const hasToday = journalSegments.some((s) => s.parent_date === todayDate);
+
+  const staleEmptyStubIds: string[] = [];
+  for (let i = journalSegments.length - 1; i >= 0; i--) {
+    const s = journalSegments[i];
+    if (
+      isTextSegment(s) &&
+      (s.text ?? '').trim().length === 0 &&
+      s.parent_date !== todayDate
+    ) {
+      staleEmptyStubIds.push(s.id);
+    } else {
+      break;
+    }
+  }
+
+  const last = journalSegments[journalSegments.length - 1];
+  const todayTailTextSegmentId =
+    last && isTextSegment(last) && last.parent_date === todayDate ? last.id : null;
+
+  return { hasToday, todayTailTextSegmentId, staleEmptyStubIds };
+}
