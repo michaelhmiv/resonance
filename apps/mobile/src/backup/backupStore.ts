@@ -11,6 +11,7 @@
  *    `shouldShowErrorBadge` only after 48 hours (`BACKUP_ERROR_BADGE_THRESHOLD_MS`).
  */
 
+import { InteractionManager } from 'react-native';
 import { create } from 'zustand';
 import {
   BACKUP_ERROR_BADGE_THRESHOLD_MS,
@@ -53,6 +54,7 @@ const KEYS = {
 /** Minimum gap between automatic debounced backups (5 minutes; Q17). */
 const AUTO_BACKUP_THROTTLE_MS = 5 * 60 * 1000;
 const AUTO_BACKUP_DEBOUNCE_MS = 8_000;
+const STARTUP_CATCHUP_DELAY_MS = 4_000;
 
 export type BackupStatus = 'idle' | 'backing_up' | 'restoring' | 'error';
 
@@ -196,9 +198,14 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
       snapshots,
     });
 
-    // If edits were queued before the last app restart/kill, quietly catch up now
+    // If edits were queued before the last app restart/kill, defer catch-up until
+    // first-paint interactions settle so cold boot never contends with SQLite.
     if (loadedDirty && loadedAuto && loadedEmail) {
-      void get().runAutoBackupIfDue();
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(() => {
+          void get().runAutoBackupIfDue();
+        }, STARTUP_CATCHUP_DELAY_MS);
+      });
     }
   },
 

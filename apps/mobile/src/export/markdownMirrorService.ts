@@ -15,6 +15,7 @@
  * exact `.md` file(s) that actually changed (typically 1 small file per edit).
  */
 
+import { InteractionManager } from 'react-native';
 import { create } from 'zustand';
 import { Directory as ExpoDirectory } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -56,8 +57,13 @@ const KEYS = {
 
 const MIRROR_DEBOUNCE_MS = 10_000;
 const MIRROR_THROTTLE_MS = 2 * 60 * 1000;
+const STARTUP_MIRROR_DELAY_MS = 3_000;
 
 const utf8Encoder = new TextEncoder();
+
+function yieldToUi(ms = 16): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export type MarkdownMirrorStatus = 'idle' | 'syncing' | 'error';
 
@@ -184,7 +190,11 @@ async function syncChangedFilesToLocalFolder(
   const base = folderUri.endsWith('/') ? folderUri : `${folderUri}/`;
   let written = 0;
   const nextHashes = { ...prevHashes };
-  for (const f of changed) {
+  for (let i = 0; i < changed.length; i++) {
+    if (i > 0 && i % 4 === 0) {
+      await yieldToUi(16);
+    }
+    const f = changed[i];
     const dest = `${base}${f.relativePath}`;
     const parentDir = dest.slice(0, dest.lastIndexOf('/') + 1);
     if (parentDir) {
@@ -453,7 +463,11 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
     });
 
     if (dirty && (localFolderUri || driveMirrorEnabled)) {
-      void get().runAutoMirrorIfDue();
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(() => {
+          void get().runAutoMirrorIfDue();
+        }, STARTUP_MIRROR_DELAY_MS);
+      });
     }
   },
 
@@ -557,10 +571,14 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
         loadBookTitleLookup(),
       ]);
 
+      await yieldToUi(16);
+
       const vault = buildMarkdownVaultFiles(collected.state, {
         includeMediaLinks: false,
         bookLookup,
       });
+
+      await yieldToUi(16);
 
       let writtenLocal = 0;
       let writtenDrive = 0;
