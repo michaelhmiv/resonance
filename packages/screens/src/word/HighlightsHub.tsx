@@ -12,19 +12,18 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  ActivityIndicator,
   BackHandler,
   FlatList,
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   highlightColorMeta,
   layout,
@@ -41,7 +40,17 @@ import {
   type Highlight,
 } from '@resonance/core';
 import { useDataLayer } from '@resonance/core/data-layer-context';
-import { ChevronLeftIcon, CopyIcon, SparklesIcon, XIcon } from '@resonance/ui';
+import {
+  ChevronLeftIcon,
+  CopyIcon,
+  EchoCardsSkeleton,
+  EmptyState,
+  SparklesIcon,
+  XIcon,
+  copyTextToClipboard,
+  shareTextNative,
+  showToast,
+} from '@resonance/ui';
 
 export interface HighlightsHubProps {
   onBack: () => void;
@@ -62,6 +71,8 @@ export function HighlightsHub({
   const [query, setQuery] = useState('');
   const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [bookFilter, setBookFilter] = useState<string | null>(null);
+  const [hasNoteOnly, setHasNoteOnly] = useState(false);
   const [exportedFeedback, setExportedFeedback] = useState(false);
 
   const renderSep = useCallback(() => <View style={styles.sep} />, [styles]);
@@ -112,18 +123,47 @@ export function HighlightsHub({
       .map(([tag]) => tag);
   }, [highlights]);
 
+  const bookOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const h of highlights) {
+      const b = h.book_id?.trim();
+      if (b) counts.set(b, (counts.get(b) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([bookId, count]) => ({
+        bookId,
+        label: resolveBibleBookName(bookId) ?? bookId.replace(/[-_]/g, ' '),
+        count,
+      }));
+  }, [highlights]);
+
+  const hasActiveFilters = Boolean(
+    query.trim() || colorFilter || tagFilter || bookFilter || hasNoteOnly
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return highlights.filter((h) => {
       if (colorFilter && h.color !== colorFilter) return false;
       if (tagFilter && !(h.tags ?? []).includes(tagFilter)) return false;
+      if (bookFilter && h.book_id !== bookFilter) return false;
+      if (hasNoteOnly && !(h.note_text && h.note_text.trim().length > 0)) return false;
       if (q.length > 0) {
         const hay = `${h.selected_text ?? ''} ${h.note_text ?? ''} ${h.verse_ref} ${(h.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [highlights, colorFilter, tagFilter, query]);
+  }, [highlights, colorFilter, tagFilter, bookFilter, hasNoteOnly, query]);
+
+  const clearAllFilters = useCallback(() => {
+    setQuery('');
+    setColorFilter(null);
+    setTagFilter(null);
+    setBookFilter(null);
+    setHasNoteOnly(false);
+  }, []);
 
   const handleOpenHighlight = useCallback(
     (hl: Highlight) => {
@@ -150,22 +190,22 @@ export function HighlightsHub({
   const handleExportMarkdown = useCallback(async () => {
     const md = formatHighlightsMarkdown(filtered);
     if (!md) return;
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(md);
+    if (Platform.OS === 'web') {
+      const copied = await copyTextToClipboard(md);
+      if (copied) {
         setExportedFeedback(true);
+        showToast({ message: `Copied ${filtered.length} marks as Markdown`, tone: 'success' });
         setTimeout(() => setExportedFeedback(false), 2000);
         return;
-      } catch {
-        // fall through
       }
     }
-    try {
-      await Share.share({ message: md, title: 'Resonance Commonplace Book' });
+    const shared = await shareTextNative(md, 'Resonance Commonplace Book');
+    if (shared) {
       setExportedFeedback(true);
       setTimeout(() => setExportedFeedback(false), 2000);
-    } catch {
-      // dismissed
+    } else {
+      await copyTextToClipboard(md);
+      showToast({ message: 'Copied Markdown to clipboard', tone: 'success' });
     }
   }, [filtered]);
 
@@ -181,10 +221,18 @@ export function HighlightsHub({
           accessibilityLabel="Back to Word"
         >
           <ChevronLeftIcon size={18} color={colors.accent} />
-          <Text style={styles.backText}>Word</Text>
+          <Text style={styles.backText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+            Word
+          </Text>
         </Pressable>
 
-        <Text style={styles.headerTitle} numberOfLines={1}>Commonplace Book</Text>
+        <Text
+          style={styles.headerTitle}
+          numberOfLines={1}
+          maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+        >
+          Commonplace Book
+        </Text>
 
         <Pressable
           onPress={() => void handleExportMarkdown()}
@@ -199,7 +247,7 @@ export function HighlightsHub({
           accessibilityLabel="Export highlights as Markdown"
         >
           <CopyIcon size={15} color={colors.accent} />
-          <Text style={styles.exportText}>
+          <Text style={styles.exportText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
             {exportedFeedback ? 'Exported' : 'Export'}
           </Text>
         </Pressable>
@@ -244,8 +292,30 @@ export function HighlightsHub({
             accessibilityRole="button"
             accessibilityState={{ selected: !colorFilter }}
           >
-            <Text style={[styles.chipText, !colorFilter && styles.chipTextActive]} numberOfLines={1}>
+            <Text
+              style={[styles.chipText, !colorFilter && styles.chipTextActive]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
               All ({highlights.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setHasNoteOnly((v) => !v)}
+            style={({ pressed }) => [
+              styles.chip,
+              hasNoteOnly && styles.chipActive,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: hasNoteOnly }}
+          >
+            <Text
+              style={[styles.chipText, hasNoteOnly && styles.chipTextActive]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              Has note
             </Text>
           </Pressable>
           {highlightColorMeta.map((c) => {
@@ -266,11 +336,51 @@ export function HighlightsHub({
                 accessibilityState={{ selected: active }}
               >
                 <View style={[styles.dot, { backgroundColor: c.color }]} />
-                <Text style={styles.chipText} numberOfLines={1}>{c.meaning}</Text>
+                <Text
+                  style={styles.chipText}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  {c.meaning}
+                </Text>
               </Pressable>
             );
           })}
         </ScrollView>
+
+        {bookOptions.length > 1 ? (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {bookOptions.map((b) => {
+              const active = bookFilter === b.bookId;
+              return (
+                <Pressable
+                  key={b.bookId}
+                  onPress={() => setBookFilter(active ? null : b.bookId)}
+                  style={({ pressed }) => [
+                    styles.tagChip,
+                    active && styles.chipActive,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text
+                    style={[styles.chipText, active && styles.chipTextActive]}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    {b.label} ({b.count})
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
 
         {allTags.length > 0 ? (
           <ScrollView
@@ -293,7 +403,11 @@ export function HighlightsHub({
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
+                  <Text
+                    style={[styles.chipText, active && styles.chipTextActive]}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
                     #{t}
                   </Text>
                 </Pressable>
@@ -305,19 +419,26 @@ export function HighlightsHub({
 
       {/* List */}
       {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accentMuted} />
+        <View style={styles.skeletonWrap}>
+          <EchoCardsSkeleton count={4} />
         </View>
       ) : filtered.length === 0 ? (
         <View style={styles.center}>
-          <Text style={styles.emptyTitle}>
-            {highlights.length === 0 ? 'Your commonplace book is quiet.' : 'No matching marks.'}
-          </Text>
-          <Text style={styles.emptyBody}>
-            {highlights.length === 0
-              ? 'Tap any verse or paragraph while reading to highlight phrases, write margin notes, and feed them into Resonance.'
-              : 'Try clearing a filter or search term.'}
-          </Text>
+          <EmptyState
+            icon={<SparklesIcon size={24} color={colors.accent} />}
+            title={
+              highlights.length === 0
+                ? 'Your commonplace book is quiet.'
+                : 'No matching marks.'
+            }
+            subtitle={
+              highlights.length === 0
+                ? 'Tap any verse or paragraph while reading to highlight phrases, write margin notes, and feed them into Resonance.'
+                : 'Try clearing a filter or search term.'
+            }
+            primaryActionLabel={hasActiveFilters ? 'Clear filters' : undefined}
+            onPrimaryAction={hasActiveFilters ? clearAllFilters : undefined}
+          />
         </View>
       ) : (
         <FlatList
@@ -338,31 +459,48 @@ export function HighlightsHub({
               accessibilityRole="button"
             >
               <View style={styles.cardHeader}>
-                <Text style={styles.cardRef} numberOfLines={1}>
+                <Text
+                  style={styles.cardRef}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
                   {hl.verse_ref}
                 </Text>
                 {hl.embedded_at ? (
                   <View style={styles.embeddedBadge}>
                     <SparklesIcon size={11} color={colors.accent} />
-                    <Text style={styles.embeddedText}>In Resonance</Text>
+                    <Text
+                      style={styles.embeddedText}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                    >
+                      In Resonance
+                    </Text>
                   </View>
                 ) : null}
               </View>
 
               {hl.selected_text ? (
-                <Text style={styles.cardQuote}>“{hl.selected_text}”</Text>
+                <Text style={styles.cardQuote} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>
+                  “{hl.selected_text}”
+                </Text>
               ) : null}
 
               {hl.note_text ? (
                 <View style={styles.noteBox}>
-                  <Text style={styles.cardNote}>{hl.note_text}</Text>
+                  <Text style={styles.cardNote} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>
+                    {hl.note_text}
+                  </Text>
                 </View>
               ) : null}
 
               {hl.tags && hl.tags.length > 0 ? (
                 <View style={styles.cardTags}>
                   {hl.tags.map((t) => (
-                    <Text key={t} style={styles.cardTagText}>
+                    <Text
+                      key={t}
+                      style={styles.cardTagText}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                    >
                       #{t}
                     </Text>
                   ))}
@@ -519,6 +657,11 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       paddingHorizontal: spacing.xl,
       gap: spacing.sm,
+    },
+    skeletonWrap: {
+      flex: 1,
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.md,
     },
     emptyTitle: {
       fontFamily: fontFamilies.serifSemibold,

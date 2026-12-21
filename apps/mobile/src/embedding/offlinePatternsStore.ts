@@ -562,6 +562,15 @@ export async function recordOfflinePatternFeedback(
         [nextState, ts, input.edgeId],
       );
     }
+    if (
+      input.surface === 'echo' &&
+      (input.action === 'dismissed' ||
+        input.action === 'not_useful' ||
+        input.action === 'show_less')
+    ) {
+      const { invalidateDismissedEchoPenalties } = await import('./resonanceService');
+      invalidateDismissedEchoPenalties();
+    }
     return { ok: true };
   } catch {
     return { ok: false };

@@ -28,6 +28,7 @@ import {
   diversityWorkKey,
   dotProductFloat32Int8,
   extractBibleBookKey,
+  extractEchoWhyExplanation,
   getVectorSpaceId,
   isVoyage4SharedSpace,
   mergeAndApplyHubCooldown,
@@ -48,6 +49,7 @@ import {
   type ResonanceResult,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
+import { useNetworkStore } from '../utils/networkStore';
 import {
   embedQueriesBatchLocalOnly,
   embedQueriesBatchWithSpace,
@@ -1180,6 +1182,149 @@ export interface FindResonanceOptions {
   segmentId?: string;
   segmentType?: JournalSegmentKind;
   attachments?: MultimodalAttachment[];
+  signal?: AbortSignal;
+}
+
+interface DismissedEchoPenalties {
+  passageIds: Set<string>;
+  sources: Set<string>;
+  bookCounts: Map<string, number>;
+}
+
+let dismissedPenaltiesCache: DismissedEchoPenalties | null = null;
+
+/** Clears cached echo dismissal penalties after user feedback writes. */
+export function invalidateDismissedEchoPenalties(): void {
+  dismissedPenaltiesCache = null;
+}
+
+async function loadDismissedEchoPenalties(): Promise<DismissedEchoPenalties> {
+  if (dismissedPenaltiesCache) return dismissedPenaltiesCache;
+  const penalties: DismissedEchoPenalties = {
+    passageIds: new Set(),
+    sources: new Set(),
+    bookCounts: new Map(),
+  };
+  const db = getDatabase();
+  if (!db) return penalties;
+  try {
+    const rows = await db.getAllAsync<{
+      source_id: string | null;
+      payload: string | null;
+    }>(
+      `SELECT source_id, payload
+       FROM resonance_events
+       WHERE event_type IN ('patterns.echo.dismissed', 'patterns.echo.not_useful', 'patterns.echo.show_less')
+       ORDER BY created_at DESC
+       LIMIT 300;`
+    );
+    const bumpBook = (raw: string | null | undefined) => {
+      if (!raw) return;
+      const key = raw.trim().toLowerCase();
+      if (!key) return;
+      penalties.bookCounts.set(key, (penalties.bookCounts.get(key) ?? 0) + 1);
+    };
+    for (const row of rows) {
+      const sid = row.source_id?.trim() ?? '';
+      if (sid) {
+        penalties.sources.add(sid.toLowerCase());
+        const colonIdx = sid.indexOf(':');
+        if (colonIdx > 0) {
+          const tail = sid.slice(colonIdx + 1).trim();
+          if (/^\d+$/.test(tail)) penalties.passageIds.add(tail);
+        } else if (/^\d+$/.test(sid)) {
+          penalties.passageIds.add(sid);
+        }
+      }
+      if (!row.payload) continue;
+      try {
+        const parsed = JSON.parse(row.payload) as Record<string, unknown>;
+        if (typeof parsed.passageId === 'number' || typeof parsed.passageId === 'string') {
+          const pid = String(parsed.passageId).trim();
+          if (pid && pid !== '0') penalties.passageIds.add(pid);
+        }
+        const refStr =
+          typeof parsed.ref === 'string'
+            ? parsed.ref
+            : typeof parsed.source === 'string'
+              ? parsed.source
+              : null;
+        if (refStr) {
+          const cleaned = refStr.replace(/\s*\([A-Z]+\)\s*$/, '').trim();
+          if (cleaned) {
+            penalties.sources.add(cleaned.toLowerCase());
+            penalties.sources.add(normAnchor(cleaned));
+            bumpBook(extractBibleBookKey(cleaned));
+          }
+        }
+        if (typeof parsed.bookId === 'string' && parsed.bookId.trim()) {
+          bumpBook(parsed.bookId);
+        }
+        if (typeof parsed.bookName === 'string' && parsed.bookName.trim()) {
+          bumpBook(parsed.bookName);
+        }
+      } catch {
+        // Ignore malformed payload JSON
+      }
+    }
+  } catch {
+    // Non-fatal: table may be empty or pre-init
+  }
+  dismissedPenaltiesCache = penalties;
+  return penalties;
+}
+
+function isCandidateDismissed(
+  penalties: DismissedEchoPenalties | undefined,
+  passageId: number,
+  sourceLabel: string
+): boolean {
+  if (!penalties) return false;
+  if (passageId > 0 && penalties.passageIds.has(String(passageId))) return true;
+  const sourceBase = sourceLabel.replace(/\s*\([A-Z]+\)\s*$/, '').trim();
+  if (penalties.sources.has(sourceLabel.trim().toLowerCase())) return true;
+  if (penalties.sources.has(sourceBase.toLowerCase())) return true;
+  if (penalties.sources.has(normAnchor(sourceBase))) return true;
+  return false;
+}
+
+function getDismissedBookPenalty(
+  penalties: DismissedEchoPenalties | undefined,
+  bookId: string,
+  sourceLabel: string
+): number {
+  if (!penalties || penalties.bookCounts.size === 0) return 0;
+  const bookKey = bookId.toLowerCase();
+  const bibleKey = extractBibleBookKey(sourceLabel)?.toLowerCase() ?? '';
+  const canonicalBook = bookId.replace(/^[A-Za-z]+_/, '').replace(/_/g, ' ').toLowerCase();
+  const count =
+    penalties.bookCounts.get(bookKey) ??
+    (bibleKey ? penalties.bookCounts.get(bibleKey) : undefined) ??
+    penalties.bookCounts.get(canonicalBook) ??
+    0;
+  return count > 0 ? Math.min(0.12, count * 0.04) : 0;
+}
+
+function annotateEchoResultWhy(
+  queryText: string,
+  res: ResonanceResult | null
+): ResonanceResult | null {
+  if (!res) return null;
+  const annotate = (card: ResonanceCard): ResonanceCard => {
+    if (card.why) return card;
+    const exp = extractEchoWhyExplanation(queryText, card.text, card.provenance);
+    return {
+      ...card,
+      why: exp.summary || null,
+      sharedTerms: exp.sharedTerms.length > 0 ? exp.sharedTerms : undefined,
+    };
+  };
+  return {
+    scripture: res.scripture.map(annotate),
+    voices: res.voices.map(annotate),
+    pastEntries: res.pastEntries.map(annotate),
+    highlights: res.highlights?.map(annotate),
+  };
 }
 
 interface EnrichedEchoCandidate extends EchoCandidate {
@@ -1379,7 +1524,7 @@ function scoreLocalMatricesToCandidates(
   subFacetVecs: Float32Array[],
   highlightedRefs: Set<string>,
   recentBooks: Map<string, number>,
-  options: { maxScripture: number; maxWitness: number }
+  options: { maxScripture: number; maxWitness: number; dismissed?: DismissedEchoPenalties }
 ): {
   topScripture: EnrichedEchoCandidate[];
   topWitness: EnrichedEchoCandidate[];
@@ -1394,6 +1539,8 @@ function scoreLocalMatricesToCandidates(
   for (const mat of matrices) {
     if (mat.dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
+      const m = mat.meta[i];
+      if (isCandidateDismissed(options.dismissed, m.passageId, m.source)) continue;
       const offset = i * mat.dim;
       const scale = mat.scales[i];
       const fullSim = dotProductFloat32Int8(queryVec, mat.vectors, offset, scale, mat.dim);
@@ -1408,7 +1555,6 @@ function scoreLocalMatricesToCandidates(
       }
       if (sim < MIN_SIMILARITY) continue;
 
-      const m = mat.meta[i];
       let provenance: string | null = null;
       let boost = 0;
 
@@ -1435,6 +1581,8 @@ function scoreLocalMatricesToCandidates(
         provenance = 'From your personal library';
       }
 
+      const penalty = getDismissedBookPenalty(options.dismissed, m.bookId, m.source);
+
       const cand: EnrichedEchoCandidate = {
         id: String(m.passageId),
         source: mat.library === 'scripture' ? 'bible' : mat.library,
@@ -1442,7 +1590,7 @@ function scoreLocalMatricesToCandidates(
         ref: mat.library === 'scripture' ? m.source.replace(/\s*\([A-Z]+\)\s*$/, '') : null,
         bibleBook: mat.library === 'scripture' ? extractBibleBookKey(m.source) : null,
         text: m.text,
-        localScore: sim + boost,
+        localScore: sim + boost - penalty,
         passageId: m.passageId,
         bookId: m.bookId,
         sourceLabel: m.source,
@@ -1507,6 +1655,8 @@ export async function findResonance(
   const opts: FindResonanceOptions =
     typeof options === 'string' ? { segmentId: options } : (options ?? {});
   const segmentId = opts.segmentId ?? null;
+  const signal = opts.signal;
+  if (signal?.aborted) return null;
 
   let segmentType: JournalSegmentKind = opts.segmentType ?? 'text';
   let attachments: MultimodalAttachment[] = opts.attachments ?? [];
@@ -1524,11 +1674,15 @@ export async function findResonance(
   }
 
   const trimmed = effectiveText.trim();
+  if (signal?.aborted) return null;
   if (trimmed.length < MIN_TEXT_LENGTH && attachments.length === 0) return null;
 
+  const isOffline = useNetworkStore.getState().isOffline;
   const route = selectOnlineEchoRoute(segmentType);
-  const canonicalRecallEnabled = isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
+  const canonicalRecallEnabled =
+    !isOffline && isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
   const multimodalOnlineEnabled =
+    !isOffline &&
     route === 'decision2-multimodal' &&
     (canonicalRecallEnabled ||
       isOpenRouterEnabledForFeature(
@@ -1536,8 +1690,10 @@ export async function findResonance(
         'journal'
       ));
   const embeddingReady = await ensureEmbeddingReady('journal');
+  if (signal?.aborted) return null;
   if (!embeddingReady && !canonicalRecallEnabled && !multimodalOnlineEnabled) return null;
 
+  const dismissedPenalties = await loadDismissedEchoPenalties();
   const localFacets = trimmed.length > 0 ? splitJournalQueryFacets(trimmed, 4) : [];
 
   // ── Online Echo Architecture v2: Route by Segment Type ───────────────────
@@ -1559,6 +1715,7 @@ export async function findResonance(
           loadRecentShownPassageCounts(),
           loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL),
         ]);
+      if (signal?.aborted) return null;
 
       const libQueryVec = localVecs[0] ?? null;
       const libSubFacetVecs = localVecs
@@ -1571,7 +1728,7 @@ export async function findResonance(
         libSubFacetVecs,
         hlBundle.highlightedRefs,
         recentBooks,
-        { maxScripture: 0, maxWitness: 30 }
+        { maxScripture: 0, maxWitness: 30, dismissed: dismissedPenalties }
       );
 
       const installedWorkIds = getInstalledCanonicalWorks(localMatrices).map((w) => w.workId);
@@ -1579,7 +1736,7 @@ export async function findResonance(
       // Run DeepSeek F3 Track A (canonical Bible) + Track B (Top-30 witnesses) in parallel
       // alongside past-journal echoes.
       const [f3Res, pastEntries] = await Promise.all([
-        runDeepSeekF3Parallel(trimmed, topWitness, installedWorkIds),
+        runDeepSeekF3Parallel(trimmed, topWitness, installedWorkIds, { signal }),
         libQueryVec
           ? findResonantPastEntries(
               libQueryVec,
@@ -1589,6 +1746,7 @@ export async function findResonance(
             )
           : Promise.resolve([]),
       ]);
+      if (signal?.aborted) return null;
 
       const highlightEchoes = libQueryVec
         ? searchHighlightMatrix(libQueryVec, hlBundle.matrix, null, 2, libSubFacetVecs)
@@ -1599,7 +1757,12 @@ export async function findResonance(
       const trackBSilent =
         topWitness.length === 0 || (f3Res.trackB.validJson && f3Res.trackB.silent);
       if (trackASilent && trackBSilent) {
-        return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
+        return annotateEchoResultWhy(trimmed, {
+          scripture: [],
+          voices: [],
+          pastEntries,
+          highlights: highlightEchoes,
+        });
       }
 
       if (f3Res.trackA.validJson || f3Res.trackB.validJson) {
@@ -1613,26 +1776,33 @@ export async function findResonance(
               })
             : [];
 
-        const canonBibleCandidates: EnrichedEchoCandidate[] = resolvedBibleCards.map((card) => ({
-          id: String(card.passageId),
-          source: 'bible',
-          workId: 'web',
-          ref: card.source.replace(/\s*\([A-Z]+\)\s*$/, ''),
-          bibleBook: extractBibleBookKey(card.source),
-          text: card.text,
-          localScore: card.similarity,
-          passageId: card.passageId,
-          bookId: card.bookId,
-          sourceLabel: card.source,
-          translation: card.translation,
-          provenance: card.provenance ?? null,
-        }));
+        const canonBibleCandidates: EnrichedEchoCandidate[] = resolvedBibleCards
+          .filter((card) => !isCandidateDismissed(dismissedPenalties, card.passageId, card.source))
+          .map((card) => ({
+            id: String(card.passageId),
+            source: 'bible',
+            workId: 'web',
+            ref: card.source.replace(/\s*\([A-Z]+\)\s*$/, ''),
+            bibleBook: extractBibleBookKey(card.source),
+            text: card.text,
+            localScore: card.similarity,
+            passageId: card.passageId,
+            bookId: card.bookId,
+            sourceLabel: card.source,
+            translation: card.translation,
+            provenance: card.provenance ?? null,
+          }));
 
         const witnessOrdered: EnrichedEchoCandidate[] =
           !trackBSilent && f3Res.trackB.ordered.length > 0 ? f3Res.trackB.ordered : [];
 
         if (canonBibleCandidates.length === 0 && witnessOrdered.length === 0) {
-          return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
+          return annotateEchoResultWhy(trimmed, {
+            scripture: [],
+            voices: [],
+            pastEntries,
+            highlights: highlightEchoes,
+          });
         }
 
         const merged = mergeAndApplyHubCooldown(
@@ -1644,9 +1814,15 @@ export async function findResonance(
 
         const { scripture, voices } = enrichedCandidatesToCards(merged, MAX_PER_CATEGORY);
         void recordShownPassages(segmentId, [...scripture, ...voices]);
-        return { scripture, voices, pastEntries, highlights: highlightEchoes };
+        return annotateEchoResultWhy(trimmed, {
+          scripture,
+          voices,
+          pastEntries,
+          highlights: highlightEchoes,
+        });
       }
     } catch (err) {
+      if (signal?.aborted) return null;
       console.warn('[resonanceService] DeepSeek F3 fallback to local Voyage-4-Nano pipeline:', err);
     }
   } else if (route === 'decision2-multimodal' && multimodalOnlineEnabled) {
@@ -1664,6 +1840,7 @@ export async function findResonance(
           loadRecentShownPassageCounts(),
           loadHighlightVectors(DEFAULT_LOCAL_EMBEDDING_MODEL),
         ]);
+      if (signal?.aborted) return null;
 
       const libQueryVec = localVecs[0] ?? null;
       const libSubFacetVecs = localVecs
@@ -1676,7 +1853,7 @@ export async function findResonance(
         libSubFacetVecs,
         hlBundle.highlightedRefs,
         recentBooks,
-        { maxScripture: 15, maxWitness: 15 }
+        { maxScripture: 15, maxWitness: 15, dismissed: dismissedPenalties }
       );
 
       const top30Candidates: EnrichedEchoCandidate[] = [...topScripture, ...topWitness].slice(0, 30);
@@ -1690,7 +1867,7 @@ export async function findResonance(
         const apiKey = useOpenRouterStore.getState().apiKey;
 
         const [decisionJson, pastEntries] = await Promise.all([
-          callOpenRouterDecisions(apiKey, decisionPayload),
+          callOpenRouterDecisions(apiKey, decisionPayload, { signal }),
           libQueryVec
             ? findResonantPastEntries(
                 libQueryVec,
@@ -1700,6 +1877,7 @@ export async function findResonance(
               )
             : Promise.resolve([]),
         ]);
+        if (signal?.aborted) return null;
 
         const highlightEchoes = libQueryVec
           ? searchHighlightMatrix(libQueryVec, hlBundle.matrix, null, 2, libSubFacetVecs)
@@ -1711,7 +1889,12 @@ export async function findResonance(
 
         // Silence gate: stay silent when topScore < 1.5
         if (parsed.silent) {
-          return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
+          return annotateEchoResultWhy(trimmed, {
+            scripture: [],
+            voices: [],
+            pastEntries,
+            highlights: highlightEchoes,
+          });
         }
 
         const scoreById = new Map<string, number>();
@@ -1740,23 +1923,31 @@ export async function findResonance(
           scoreById
         );
         void recordShownPassages(segmentId, [...scripture, ...voices]);
-        return { scripture, voices, pastEntries, highlights: highlightEchoes };
+        return annotateEchoResultWhy(trimmed, {
+          scripture,
+          voices,
+          pastEntries,
+          highlights: highlightEchoes,
+        });
       }
     } catch (err) {
+      if (signal?.aborted) return null;
       console.warn('[resonanceService] Decision 2 multimodal fallback to local pipeline:', err);
     }
   }
 
+  if (signal?.aborted) return null;
   if (!embeddingReady || trimmed.length < MIN_TEXT_LENGTH) return null;
 
   // Stage 0 (Fallback / Offline): Prepare local multi-facet queries + optional hidden Cloud Essence lenses
-  const essenceEnabled = isOpenRouterEnabledForFeature('essenceSearch', 'journal');
+  const essenceEnabled = !isOffline && isOpenRouterEnabledForFeature('essenceSearch', 'journal');
   let essenceText: string | null = null;
   let hydeText: string | null = null;
 
   if (essenceEnabled) {
     try {
-      const distilled = await distillQueryEssenceViaOpenRouter(trimmed);
+      const distilled = await distillQueryEssenceViaOpenRouter(trimmed, { signal });
+      if (signal?.aborted) return null;
       if (distilled) {
         const combinedEss = [distilled.essence, distilled.themes ? `Themes: ${distilled.themes}` : '']
           .filter(Boolean)
@@ -1768,6 +1959,7 @@ export async function findResonance(
         }
       }
     } catch (err) {
+      if (signal?.aborted) return null;
       console.warn('[resonanceService] Essence distillation fallback to multi-facet:', err);
     }
   }
@@ -1778,6 +1970,7 @@ export async function findResonance(
   const hydeIdx = hydeText ? batchInputs.push(hydeText) - 1 : -1;
 
   const dual = await resolveDualSpaceBatch(batchInputs, 'journal');
+  if (signal?.aborted) return null;
   const matrices = dual.libraryMatrices;
   const libQueryVec = dual.libraryVectors[0];
   const personalQueryVec = dual.primaryVectors[0];
@@ -1828,6 +2021,8 @@ export async function findResonance(
     const dim = mat.dim;
     if (dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
+      const m = mat.meta[i];
+      if (isCandidateDismissed(dismissedPenalties, m.passageId, m.source)) continue;
       const offset = i * dim;
       const scale = mat.scales[i];
       const fullSim = dotProductFloat32Int8(queryVec, mat.vectors, offset, scale, dim);
@@ -1857,7 +2052,6 @@ export async function findResonance(
 
       if (multiFacetSim < MIN_SIMILARITY && essenceSim < MIN_SIMILARITY) continue;
 
-      const m = mat.meta[i];
       let affinityBoost = 0;
       let provenance: string | null = null;
       const anchorSim = Math.max(multiFacetSim, essenceSim);
@@ -1885,6 +2079,8 @@ export async function findResonance(
         }
       }
 
+      const dismissedPenalty = getDismissedBookPenalty(dismissedPenalties, m.bookId, m.source);
+
       if (multiFacetSim >= MIN_SIMILARITY) {
         const hit: RawHit = {
           library: mat.library,
@@ -1894,7 +2090,7 @@ export async function findResonance(
           source: m.source,
           text: m.text,
           translation: m.translation,
-          denseScore: multiFacetSim + affinityBoost,
+          denseScore: multiFacetSim + affinityBoost - dismissedPenalty,
           provenance,
         };
         if (mat.library === 'scripture') scriptureHits.push(hit);
@@ -1910,7 +2106,7 @@ export async function findResonance(
           source: m.source,
           text: m.text,
           translation: m.translation,
-          denseScore: Math.max(multiFacetSim, essenceSim) + affinityBoost,
+          denseScore: Math.max(multiFacetSim, essenceSim) + affinityBoost - dismissedPenalty,
           provenance,
         };
         if (mat.library === 'scripture') scriptureEssenceHits.push(eHit);
@@ -1986,7 +2182,12 @@ export async function findResonance(
   }
 
   // Stage 2A (Optional BYOK): ID-Only Librarian Selection (returns IDs only, zero prose)
-  if (pool.length > 0 && isOpenRouterEnabledForFeature('librarianSelection', 'journal')) {
+  if (
+    pool.length > 0 &&
+    !isOffline &&
+    !signal?.aborted &&
+    isOpenRouterEnabledForFeature('librarianSelection', 'journal')
+  ) {
     try {
       const librarianSlice = [
         ...topScripturePool.slice(0, 18),
@@ -2000,25 +2201,39 @@ export async function findResonance(
           source: h.source,
           text: h.text,
         })),
-        { maxSelect: 6, contextKind: 'journal' }
+        { maxSelect: 6, contextKind: 'journal', signal }
       );
+      if (signal?.aborted) return null;
 
       if (selectedIds !== null) {
         const pastEntries = await pastEntriesPromise;
         if (selectedIds.length === 0) {
-          return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
+          return annotateEchoResultWhy(trimmed, {
+            scripture: [],
+            voices: [],
+            pastEntries,
+            highlights: highlightEchoes,
+          });
         }
         const { scripture, voices } = buildCardsFromLibrarianSelection(
           selectedIds,
           hitById,
           MAX_PER_CATEGORY
         );
-        return { scripture, voices, pastEntries, highlights: highlightEchoes };
+        return annotateEchoResultWhy(trimmed, {
+          scripture,
+          voices,
+          pastEntries,
+          highlights: highlightEchoes,
+        });
       }
     } catch (err) {
+      if (signal?.aborted) return null;
       console.warn('[resonanceService] ID-Only Librarian fallback to reranker:', err);
     }
   }
+
+  if (signal?.aborted) return null;
 
   // Stage 2B: Neural reranking — OpenRouter cloud (Qwen3-Reranker-8B) OR local Qwen3-0.6B
   const localRerankerInstalled = useOfflineEngineStore.getState().groups.reranker.ready;
@@ -2031,8 +2246,10 @@ export async function findResonance(
   const rerankScores = await rerankCandidatePool(
     trimmed,
     poolInputs,
-    localRerankerInstalled
+    localRerankerInstalled,
+    { signal }
   );
+  if (signal?.aborted) return null;
 
   let usedCloudReranker = false;
   const candidates: FusionCandidate[] = pool.map((hit) => {
@@ -2062,7 +2279,12 @@ export async function findResonance(
   const pastEntries = await pastEntriesPromise;
 
   if (fused.silent) {
-    return { scripture: [], voices: [], pastEntries, highlights: highlightEchoes };
+    return annotateEchoResultWhy(trimmed, {
+      scripture: [],
+      voices: [],
+      pastEntries,
+      highlights: highlightEchoes,
+    });
   }
 
   const scripture: ResonanceCard[] = [];
@@ -2088,7 +2310,12 @@ export async function findResonance(
     }
   }
 
-  return { scripture, voices, pastEntries, highlights: highlightEchoes };
+  return annotateEchoResultWhy(trimmed, {
+    scripture,
+    voices,
+    pastEntries,
+    highlights: highlightEchoes,
+  });
 }
 
 // ── Reader-Side Bidirectional Echoes ("Echoes While Reading") ───────────────
@@ -2101,15 +2328,21 @@ export async function findResonance(
 export async function findPassageEchoes(
   passageText: string,
   sourceRef: string,
-  options?: { bookId?: string; excludePassageId?: number | null }
+  options?: { bookId?: string; excludePassageId?: number | null; signal?: AbortSignal }
 ): Promise<ResonanceResult | null> {
+  const signal = options?.signal;
+  if (signal?.aborted) return null;
   const cleaned = passageText.trim();
   if (cleaned.length < MIN_TEXT_LENGTH) return null;
 
-  const canonicalRecallEnabled = isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
+  const isOffline = useNetworkStore.getState().isOffline;
+  const canonicalRecallEnabled =
+    !isOffline && isOpenRouterEnabledForFeature('canonicalRecall', 'journal');
   const embeddingReady = await ensureEmbeddingReady('journal');
+  if (signal?.aborted) return null;
   if (!embeddingReady && !canonicalRecallEnabled) return null;
 
+  const dismissedPenalties = await loadDismissedEchoPenalties();
   const facets = splitJournalQueryFacets(cleaned.slice(0, 1400), 4);
 
   if (canonicalRecallEnabled) {
@@ -2120,14 +2353,18 @@ export async function findPassageEchoes(
         recallCanonicalEchoesViaOpenRouter(cleaned.slice(0, 1400), installedWorks, {
           contextKind: 'passage',
           excludeSource: sourceRef,
+          signal,
         }).catch((err) => {
-          console.warn('[resonanceService] Reader Canonical Recall fallback:', err);
+          if (!signal?.aborted) {
+            console.warn('[resonanceService] Reader Canonical Recall fallback:', err);
+          }
           return null;
         }),
         embeddingReady
           ? resolveDualSpaceBatch(facets, 'journal').catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (signal?.aborted) return null;
 
       const matrices = dualBatch?.libraryMatrices ?? preLib.matrices;
       const libQueryVec = dualBatch?.libraryVectors[0] ?? null;
@@ -2144,7 +2381,7 @@ export async function findPassageEchoes(
       const hlBundle = await loadHighlightVectors(personalModelId);
 
       if (recallRes && (recallRes.bibleRefs.length > 0 || recallRes.witnessTargets.length > 0)) {
-        const [scripture, voices, primaryPastEntries] = await Promise.all([
+        const [rawScripture, rawVoices, primaryPastEntries] = await Promise.all([
           resolveCanonicalBibleRefs(recallRes.bibleRefs, matrices, libQueryVec, {
             maxCards: 4,
             excludePassageId: options?.excludePassageId ?? null,
@@ -2163,6 +2400,14 @@ export async function findPassageEchoes(
               )
             : Promise.resolve([]),
         ]);
+        if (signal?.aborted) return null;
+
+        const scripture = rawScripture.filter(
+          (c) => !isCandidateDismissed(dismissedPenalties, c.passageId, c.source)
+        );
+        const voices = rawVoices.filter(
+          (c) => !isCandidateDismissed(dismissedPenalties, c.passageId, c.source)
+        );
 
         let pastEntries = primaryPastEntries;
         let highlights = personalQueryVec
@@ -2199,17 +2444,19 @@ export async function findPassageEchoes(
         }
 
         if (scripture.length > 0 || voices.length > 0) {
-          return { scripture, voices, pastEntries, highlights };
+          return annotateEchoResultWhy(cleaned, { scripture, voices, pastEntries, highlights });
         }
       }
     } catch (err) {
+      if (signal?.aborted) return null;
       console.warn('[resonanceService] Reader Canonical Recall error, falling back:', err);
     }
   }
 
-  if (!embeddingReady) return null;
+  if (signal?.aborted || !embeddingReady) return null;
 
   const dual = await resolveDualSpaceBatch(facets, 'journal');
+  if (signal?.aborted) return null;
   const matrices = dual.libraryMatrices;
   const libQueryVec = dual.libraryVectors[0];
   const personalQueryVec = dual.primaryVectors[0];
@@ -2245,6 +2492,7 @@ export async function findPassageEchoes(
       if (options?.excludePassageId != null && m.passageId === options.excludePassageId) {
         continue;
       }
+      if (isCandidateDismissed(dismissedPenalties, m.passageId, m.source)) continue;
       const offset = i * dim;
       const scale = mat.scales[i];
       const fullSim = dotProductFloat32Int8(queryVec, mat.vectors, offset, scale, dim);
@@ -2263,6 +2511,7 @@ export async function findPassageEchoes(
       const sameBook = options?.bookId && m.bookId === options.bookId;
       if (sameBook && sim > 0.96) continue;
 
+      const penalty = getDismissedBookPenalty(dismissedPenalties, m.bookId, m.source);
       const hit: RawHit = {
         library: mat.library,
         passageId: m.passageId,
@@ -2271,7 +2520,7 @@ export async function findPassageEchoes(
         source: m.source,
         text: m.text,
         translation: m.translation,
-        denseScore: sameBook ? sim - 0.04 : sim,
+        denseScore: (sameBook ? sim - 0.04 : sim) - penalty,
       };
       if (mat.library === 'scripture') scriptureHits.push(hit);
       else voiceHits.push(hit);
@@ -2334,7 +2583,12 @@ export async function findPassageEchoes(
   }
 
   // Stage 2A (Optional BYOK): ID-Only Librarian selection for Reader Echoes
-  if (candidatePool.length > 0 && isOpenRouterEnabledForFeature('librarianSelection', 'journal')) {
+  if (
+    candidatePool.length > 0 &&
+    !isOffline &&
+    !signal?.aborted &&
+    isOpenRouterEnabledForFeature('librarianSelection', 'journal')
+  ) {
     try {
       const selectedIds = await selectEchoesViaOpenRouterLibrarian(
         cleaned.slice(0, 1400),
@@ -2344,8 +2598,9 @@ export async function findPassageEchoes(
           source: h.source,
           text: h.text,
         })),
-        { maxSelect: 8, contextKind: 'passage' }
+        { maxSelect: 8, contextKind: 'passage', signal }
       );
+      if (signal?.aborted) return null;
       if (selectedIds && selectedIds.length > 0) {
         const { scripture, voices } = buildCardsFromLibrarianSelection(
           selectedIds,
@@ -2353,12 +2608,15 @@ export async function findPassageEchoes(
           4
         );
         const pastEntries = await pastEntriesPromise;
-        return { scripture, voices, pastEntries, highlights };
+        return annotateEchoResultWhy(cleaned, { scripture, voices, pastEntries, highlights });
       }
     } catch (err) {
+      if (signal?.aborted) return null;
       console.warn('[resonanceService] Reader Librarian fallback to reranker:', err);
     }
   }
+
+  if (signal?.aborted) return null;
 
   // Stage 2B (Offline local Qwen3-0.6B OR Cloud Qwen3-8B): neural reranking + fixed fusion
   const localRerankerInstalled = useOfflineEngineStore.getState().groups.reranker.ready;
@@ -2370,8 +2628,10 @@ export async function findPassageEchoes(
         text: h.text,
         source: h.source,
       })),
-      localRerankerInstalled
+      localRerankerInstalled,
+      { signal }
     );
+    if (signal?.aborted) return null;
 
     if (rerankScores.size > 0) {
       let usedCloud = false;
@@ -2414,7 +2674,7 @@ export async function findPassageEchoes(
           else if (card.kind === 'voice' && voices.length < 4) voices.push(card);
         }
         const pastEntries = await pastEntriesPromise;
-        return { scripture, voices, pastEntries, highlights };
+        return annotateEchoResultWhy(cleaned, { scripture, voices, pastEntries, highlights });
       }
     }
   }
@@ -2460,7 +2720,7 @@ export async function findPassageEchoes(
   }
 
   const pastEntries = await pastEntriesPromise;
-  return { scripture, voices, pastEntries, highlights };
+  return annotateEchoResultWhy(cleaned, { scripture, voices, pastEntries, highlights });
 }
 
 // ── Semantic In-Book Search & Global Semantic Search ────────────────────────
@@ -2482,11 +2742,14 @@ export interface SemanticPassageMatch {
 export async function searchInBookSemantic(
   bookId: string,
   query: string,
-  limit = 30
+  limit = 30,
+  signal?: AbortSignal
 ): Promise<SemanticPassageMatch[]> {
-  if (query.trim().length < 2 || !(await ensureEmbeddingReady())) return [];
+  if (signal?.aborted || query.trim().length < 2 || !(await ensureEmbeddingReady())) return [];
   const embedRes = await embedQueryWithSpace(query.trim(), 'general');
+  if (signal?.aborted) return [];
   const libRes = await loadEffectiveLibraryMatrices(embedRes.modelId);
+  if (signal?.aborted) return [];
 
   let queryVec = embedRes.vector;
   if (libRes.fellBackToLocalLibrary && !embedRes.usedLocalFallback) {
@@ -2494,13 +2757,14 @@ export async function searchInBookSemantic(
       ? await embedTextLocalOnly(query.trim(), 'query')
       : null;
   }
-  if (!queryVec) return [];
+  if (!queryVec || signal?.aborted) return [];
 
   const matrices = libRes.matrices;
   const targetNorm = bookId.toLowerCase();
   const hits: SemanticPassageMatch[] = [];
 
   for (const mat of matrices) {
+    if (signal?.aborted) return [];
     const dim = mat.dim;
     if (dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
@@ -2539,12 +2803,13 @@ export async function searchInBookSemantic(
 export async function searchLibrarySemantic(
   query: string,
   scope: 'scripture' | 'library' | 'all' | 'highlights',
-  limit = 40
+  limit = 40,
+  signal?: AbortSignal
 ): Promise<SemanticPassageMatch[]> {
-  if (query.trim().length < 2 || !(await ensureEmbeddingReady())) return [];
+  if (signal?.aborted || query.trim().length < 2 || !(await ensureEmbeddingReady())) return [];
   const cleaned = query.trim();
   const embedRes = await embedQueryWithSpace(cleaned, 'general');
-  if (!embedRes.vector) return [];
+  if (signal?.aborted || !embedRes.vector) return [];
 
   const hits: SemanticPassageMatch[] = [];
   let cachedLocalVec: Float32Array | null | undefined;
@@ -2562,6 +2827,7 @@ export async function searchLibrarySemantic(
 
   if (scope === 'highlights' || scope === 'all') {
     let { matrix: hlMatrix } = await loadHighlightVectors(embedRes.modelId);
+    if (signal?.aborted) return [];
     let hlQueryVec: Float32Array | null = embedRes.vector;
     if (hlMatrix.count === 0 && !isVoyage4SharedSpace(embedRes.modelId)) {
       const localQ = await getLocalVec();
@@ -2600,13 +2866,15 @@ export async function searchLibrarySemantic(
     }
   }
 
-  if (scope !== 'highlights') {
+  if (scope !== 'highlights' && !signal?.aborted) {
     const libRes = await loadEffectiveLibraryMatrices(embedRes.modelId);
+    if (signal?.aborted) return [];
     const libQueryVec = libRes.fellBackToLocalLibrary
       ? await getLocalVec()
       : embedRes.vector;
-    if (libQueryVec) {
+    if (libQueryVec && !signal?.aborted) {
       for (const mat of libRes.matrices) {
+        if (signal?.aborted) return [];
         if (scope === 'scripture' && mat.library !== 'scripture') continue;
         if (scope === 'library' && mat.library === 'scripture') continue;
         const dim = mat.dim;

@@ -89,6 +89,7 @@ import {
 export const PERSONAL_LIBRARY_ROOT = `${FileSystem.documentDirectory ?? ''}personal_library/`;
 export const PERSONAL_INBOX_DIR = `${PERSONAL_LIBRARY_ROOT}inbox/`;
 export const PERSONAL_FILES_DIR = `${PERSONAL_LIBRARY_ROOT}files/`;
+export const PERSONAL_COVERS_DIR = `${PERSONAL_LIBRARY_ROOT}covers/`;
 const PERSONAL_STAGING_DIR = `${PERSONAL_LIBRARY_ROOT}staging/`;
 
 const KEY_FOLDER_URI = 'personal_library_folder_uri';
@@ -178,6 +179,8 @@ export interface PersonalImportMetadataForm {
   tags: string[];
   notes: string;
   includeInResonance: boolean;
+  coverUri?: string | null;
+  coverColor?: string | null;
 }
 
 export interface LastImportedNotice {
@@ -315,6 +318,7 @@ async function ensurePersonalDirs(): Promise<void> {
     PERSONAL_LIBRARY_ROOT,
     PERSONAL_INBOX_DIR,
     PERSONAL_FILES_DIR,
+    PERSONAL_COVERS_DIR,
     PERSONAL_STAGING_DIR,
   ]) {
     try {
@@ -325,6 +329,43 @@ async function ensurePersonalDirs(): Promise<void> {
     } catch {
       // ignore
     }
+  }
+}
+
+async function persistExtractedCover(
+  bookId: string,
+  coverImage?: { base64: string; ext: 'jpg' | 'png' | 'webp' } | null
+): Promise<string | null> {
+  if (!coverImage?.base64) return null;
+  await ensurePersonalDirs();
+  const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dest = `${PERSONAL_COVERS_DIR}${safeId}.${coverImage.ext || 'jpg'}`;
+  try {
+    await FileSystem.writeAsStringAsync(dest, coverImage.base64, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return dest;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePickedCoverImage(
+  bookId: string,
+  sourceUri: string
+): Promise<string | null> {
+  if (!sourceUri) return null;
+  await ensurePersonalDirs();
+  const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const extMatch = /\.([a-zA-Z0-9]{2,5})(?:\?|$)/.exec(sourceUri);
+  const ext = (extMatch?.[1] ?? 'jpg').toLowerCase();
+  const safeExt = ext === 'png' || ext === 'webp' ? ext : 'jpg';
+  const dest = `${PERSONAL_COVERS_DIR}${safeId}_${Date.now().toString(36)}.${safeExt}`;
+  try {
+    await FileSystem.copyAsync({ from: sourceUri, to: dest });
+    return dest;
+  } catch {
+    return null;
   }
 }
 
@@ -1696,6 +1737,11 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       await yieldToUi(16);
     }
 
+    const coverUri =
+      meta.coverUri !== undefined
+        ? meta.coverUri
+        : await persistExtractedCover(bookId, inspected.processed.coverImage);
+
     const saved = await savePersonalWork({
       bookId,
       title: meta.title.trim() || inspected.processed.suggestedTitle,
@@ -1719,6 +1765,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       warnings: inspected.processed.warnings,
       chunks: inspected.processed.chunks,
       importedAt: stub?.importedAt,
+      coverUri: coverUri ?? null,
+      coverColor: meta.coverColor ?? null,
     });
 
     // Mark the imported file in-memory so it flips from "New" to "In Library"
@@ -2244,6 +2292,11 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       // non-fatal
     }
 
+    const coverUri =
+      meta.coverUri !== undefined
+        ? meta.coverUri
+        : await persistExtractedCover(bookId, processed.coverImage);
+
     const saved = await savePersonalWork({
       bookId,
       title: meta.title.trim() || processed.suggestedTitle,
@@ -2264,6 +2317,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       ocrRequired: false,
       warnings: processed.warnings,
       chunks: processed.chunks,
+      coverUri: coverUri ?? null,
+      coverColor: meta.coverColor ?? null,
     });
 
     clearLibraryVectors();

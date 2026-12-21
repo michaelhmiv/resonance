@@ -475,6 +475,8 @@ export async function getHighlightsForBook(
 export async function getAllFullHighlights(options?: {
   color?: string;
   tag?: string;
+  bookId?: string;
+  hasNote?: boolean;
   query?: string;
 }): Promise<FullHighlightRecord[]> {
   const db = getDatabase();
@@ -491,6 +493,17 @@ export async function getAllFullHighlights(options?: {
     let mapped = rows.map(mapFullHighlightRow);
     if (options?.color) {
       mapped = mapped.filter((h) => h.color === options.color);
+    }
+    if (options?.bookId) {
+      const targetBook = options.bookId.toLowerCase();
+      mapped = mapped.filter(
+        (h) =>
+          (h.book_id ?? '').toLowerCase() === targetBook ||
+          h.verse_ref.toLowerCase().startsWith(`${targetBook} `)
+      );
+    }
+    if (options?.hasNote) {
+      mapped = mapped.filter((h) => Boolean(h.note_text && h.note_text.trim().length > 0));
     }
     if (options?.tag) {
       const targetTag = options.tag.toLowerCase();
@@ -871,6 +884,39 @@ export async function getRecentReadingContext(
   }
 }
 
+/** Most recently updated reading position across Scripture and Library books. */
+export async function getLastReadingProgress(): Promise<{
+  bookId: string;
+  chapter: number;
+  verse: number;
+  passageId?: number;
+} | null> {
+  const db = getDatabase();
+  if (!db) return null;
+  try {
+    const row = await db.getFirstAsync<{
+      book_id: string;
+      chapter_index: number | null;
+      verse_number: number | null;
+      passage_id: number | null;
+    }>(
+      `SELECT book_id, chapter_index, verse_number, passage_id
+       FROM reading_progress
+       ORDER BY updated_at DESC
+       LIMIT 1;`
+    );
+    if (!row?.book_id) return null;
+    return {
+      bookId: row.book_id,
+      chapter: Math.max(1, (row.chapter_index ?? 0) + 1),
+      verse: Math.max(1, row.verse_number ?? 1),
+      passageId: row.passage_id ?? undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 // ── Highlight & Note 512d Int8 Vector Storage (Migration v4) ────────────────
 
 export async function saveHighlightVectorInt8(params: {
@@ -1023,4 +1069,102 @@ export async function getCrossReferencesBatch(
   }
   return result;
 }
+
+// ── Pinned / Saved Favorite Echoes (Migration v11) ──────────────────────────
+
+export interface PinnedEchoRow {
+  id: string;
+  source_kind: string;
+  source_id: string;
+  source_excerpt: string;
+  target_kind: string;
+  target_id: string;
+  target_ref: string;
+  target_book_id: string | null;
+  target_chapter: number | null;
+  target_verse: number | null;
+  target_passage_id: number | null;
+  target_text: string;
+  why_summary: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function upsertPinnedEcho(echo: PinnedEchoRow): Promise<void> {
+  const db = getDatabase();
+  if (!db) return;
+  await db.runAsync(
+    `INSERT INTO pinned_echoes
+       (id, source_kind, source_id, source_excerpt, target_kind, target_id,
+        target_ref, target_book_id, target_chapter, target_verse,
+        target_passage_id, target_text, why_summary, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       source_excerpt = excluded.source_excerpt,
+       target_ref = excluded.target_ref,
+       target_text = excluded.target_text,
+       why_summary = excluded.why_summary,
+       updated_at = excluded.updated_at;`,
+    [
+      echo.id,
+      echo.source_kind,
+      echo.source_id,
+      echo.source_excerpt,
+      echo.target_kind,
+      echo.target_id,
+      echo.target_ref,
+      echo.target_book_id ?? null,
+      echo.target_chapter ?? null,
+      echo.target_verse ?? null,
+      echo.target_passage_id ?? null,
+      echo.target_text,
+      echo.why_summary ?? null,
+      echo.created_at,
+      echo.updated_at,
+    ]
+  );
+}
+
+export async function removePinnedEcho(id: string): Promise<void> {
+  const db = getDatabase();
+  if (!db) return;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(`DELETE FROM pinned_echoes WHERE id = ?;`, [id]);
+    await recordTombstone('pinned_echo', id, db);
+  });
+}
+
+export async function getPinnedEchoes(): Promise<PinnedEchoRow[]> {
+  const db = getDatabase();
+  if (!db) return [];
+  try {
+    return await db.getAllAsync<PinnedEchoRow>(
+      `SELECT id, source_kind, source_id, source_excerpt, target_kind, target_id,
+              target_ref, target_book_id, target_chapter, target_verse,
+              target_passage_id, target_text, why_summary, created_at, updated_at
+       FROM pinned_echoes
+       ORDER BY created_at DESC;`
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function isEchoPinned(
+  sourceId: string,
+  targetId: string
+): Promise<boolean> {
+  const db = getDatabase();
+  if (!db) return false;
+  try {
+    const row = await db.getFirstAsync<{ id: string }>(
+      `SELECT id FROM pinned_echoes WHERE source_id = ? AND target_id = ? LIMIT 1;`,
+      [sourceId, targetId]
+    );
+    return Boolean(row?.id);
+  } catch {
+    return false;
+  }
+}
+
 

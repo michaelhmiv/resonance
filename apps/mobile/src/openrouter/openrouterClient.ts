@@ -897,7 +897,7 @@ export interface OpenRouterRerankScore {
 export async function rerankViaOpenRouter(
   query: string,
   documents: string[],
-  options?: { modelId?: string; topN?: number }
+  options?: { modelId?: string; topN?: number; signal?: AbortSignal }
 ): Promise<OpenRouterRerankScore[]> {
   if (documents.length === 0) return [];
   const modelId =
@@ -919,7 +919,7 @@ export async function rerankViaOpenRouter(
   const res = await openRouterFetch<{
     results?: Array<{ index: number; relevance_score: number }>;
     usage?: { prompt_tokens?: number; total_tokens?: number; cost?: number };
-  }>('/rerank', { method: 'POST', body });
+  }>('/rerank', { method: 'POST', body, signal: options?.signal });
 
   await logUsage('rerank', modelId, res.usage);
 
@@ -1139,6 +1139,7 @@ export async function ocrPdfViaOpenRouter(params: {
   pdfBase64: string;
   filename: string;
   modelId?: string;
+  signal?: AbortSignal;
 }): Promise<{ text: string; modelUsed: string }> {
   const modelId =
     params.modelId ??
@@ -1177,7 +1178,7 @@ export async function ocrPdfViaOpenRouter(params: {
   const res = await openRouterFetch<{
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-  }>('/chat/completions', { method: 'POST', body });
+  }>('/chat/completions', { method: 'POST', body, signal: params.signal });
 
   await logUsage('pdf_ocr', modelId, res.usage);
   return {
@@ -1243,7 +1244,7 @@ function parseLooseJsonObject(rawText: string): Record<string, unknown> {
  */
 export async function distillQueryEssenceViaOpenRouter(
   journalText: string,
-  options?: { modelId?: string }
+  options?: { modelId?: string; signal?: AbortSignal }
 ): Promise<DistilledQueryEssence | null> {
   const trimmed = journalText.trim();
   if (trimmed.length < 16) return null;
@@ -1263,7 +1264,7 @@ export async function distillQueryEssenceViaOpenRouter(
   const res = await openRouterFetch<{
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-  }>('/chat/completions', { method: 'POST', body, maxRetries: 1 });
+  }>('/chat/completions', { method: 'POST', body, maxRetries: 1, signal: options?.signal });
 
   await logUsage('essence_distill', modelId, res.usage);
   const content = res.choices?.[0]?.message?.content ?? '';
@@ -1296,7 +1297,12 @@ export interface LibrarianCandidateInput {
 export async function selectEchoesViaOpenRouterLibrarian(
   queryText: string,
   candidates: LibrarianCandidateInput[],
-  options?: { modelId?: string; maxSelect?: number; contextKind?: 'journal' | 'passage' }
+  options?: {
+    modelId?: string;
+    maxSelect?: number;
+    contextKind?: 'journal' | 'passage';
+    signal?: AbortSignal;
+  }
 ): Promise<string[] | null> {
   if (candidates.length === 0) return [];
   const modelId =
@@ -1337,7 +1343,13 @@ export async function selectEchoesViaOpenRouterLibrarian(
   const res = await openRouterFetch<{
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-  }>('/chat/completions', { method: 'POST', body, maxRetries: 1, strictZdr: true });
+  }>('/chat/completions', {
+    method: 'POST',
+    body,
+    maxRetries: 1,
+    strictZdr: true,
+    signal: options?.signal,
+  });
 
   await logUsage('librarian', modelId, res.usage);
   const content = res.choices?.[0]?.message?.content ?? '';
@@ -1401,6 +1413,7 @@ export async function recallCanonicalEchoesViaOpenRouter(
     modelId?: string;
     contextKind?: 'journal' | 'passage';
     excludeSource?: string;
+    signal?: AbortSignal;
   }
 ): Promise<CanonicalRecallResult | null> {
   const trimmed = queryText.trim();
@@ -1465,7 +1478,13 @@ export async function recallCanonicalEchoesViaOpenRouter(
   const res = await openRouterFetch<{
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-  }>('/chat/completions', { method: 'POST', body, maxRetries: 1, strictZdr: true });
+  }>('/chat/completions', {
+    method: 'POST',
+    body,
+    maxRetries: 1,
+    strictZdr: true,
+    signal: options?.signal,
+  });
 
   await logUsage('canonical_recall', modelId, res.usage);
   const content = res.choices?.[0]?.message?.content ?? '';
@@ -1522,7 +1541,8 @@ export interface OpenRouterDecisionsResponse {
  */
 export async function callOpenRouterDecisions(
   apiKey: string | null | undefined,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  options?: { signal?: AbortSignal }
 ): Promise<OpenRouterDecisionsResponse> {
   const modelId =
     typeof payload.model === 'string' && payload.model.trim()
@@ -1541,6 +1561,7 @@ export async function callOpenRouterDecisions(
     apiKeyOverride: apiKey?.trim() || undefined,
     maxRetries: 1,
     strictZdr: true,
+    signal: options?.signal,
   });
 
   await logUsage('decisions', modelId, res.usage);
@@ -1572,7 +1593,7 @@ export async function runDeepSeekF3Parallel<T extends EchoCandidate>(
   journalText: string,
   witnessCandidates: T[],
   installedWorkIds: string[] = [],
-  options?: { apiKeyOverride?: string }
+  options?: { apiKeyOverride?: string; signal?: AbortSignal }
 ): Promise<DeepSeekF3ParallelResult<T>> {
   const trackAPayload: Record<string, unknown> = {
     ...buildDeepSeekCanonicalRequest(journalText, installedWorkIds),
@@ -1603,6 +1624,7 @@ export async function runDeepSeekF3Parallel<T extends EchoCandidate>(
       apiKeyOverride: options?.apiKeyOverride,
       maxRetries: 1,
       strictZdr: true,
+      signal: options?.signal,
     }),
     trackBPayload
       ? openRouterFetch<ChatResp>('/chat/completions', {
@@ -1611,6 +1633,7 @@ export async function runDeepSeekF3Parallel<T extends EchoCandidate>(
           apiKeyOverride: options?.apiKeyOverride,
           maxRetries: 1,
           strictZdr: true,
+          signal: options?.signal,
         })
       : Promise.resolve<ChatResp | null>(null),
   ]);

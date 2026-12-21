@@ -29,12 +29,12 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
   FlatList,
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -43,10 +43,12 @@ import {
 } from 'react-native';
 
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
   useReaderPalette,
+  useReducedMotion,
   useThemeColors,
   withAlpha,
   type ReaderThemePalette,
@@ -55,6 +57,7 @@ import {
   DEFAULT_READER_PREFERENCES,
   bindHighlightsToBlocks,
   buildScriptureBlocks,
+  estimateChapterRemainingMinutes,
   extractQuoteAffixes,
   formatPassageCitation,
   getSentenceRange,
@@ -71,7 +74,6 @@ import {
   type HighlightStyle,
   type InBookSearchHit,
   type LibraryBook,
-  type LibraryPassage,
   type ReaderPreferences,
   type ReadingBlock,
   type ResonanceCard,
@@ -86,11 +88,15 @@ import {
   BookmarkButton,
   ChevronDownIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   ListIcon,
   NoteModal,
   PassageEchoesSheet,
   ReaderAppearanceSheet,
+  ReaderGestureLayer,
+  ReaderSkeleton,
+  ReferencePreviewPopover,
   RichBlockText,
   SearchIcon,
   SelectionActionBar,
@@ -98,7 +104,16 @@ import {
   TranslationSelector,
   TypeIcon,
   XIcon,
+  copyTextToClipboard,
+  getEchoCardKey,
+  hapticLight,
+  hapticSelection,
+  shareTextNative,
+  showToast,
+  useKeepScreenAwake,
   type BookDrawerTab,
+  type RecentReadingEntry,
+  type ReferencePreviewMode,
 } from '@resonance/ui';
 import { CrossRefInline } from './CrossRefInline';
 
@@ -136,22 +151,6 @@ function resolveHorizontalPadding(margin: ReaderPreferences['margin']): number {
   return 22;
 }
 
-async function copyOrShareText(text: string): Promise<void> {
-  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // fall through
-    }
-  }
-  try {
-    await Share.share({ message: text });
-  } catch {
-    // dismissed
-  }
-}
-
 export type ReadingMode =
   | {
       kind: 'scripture';
@@ -168,6 +167,15 @@ interface ReadingViewProps {
   onNavigateChapter?: (bookName: string, chapter: number, verse?: number) => void;
   /** Optional: jump to another Library book (e.g. from Echoes sheet). */
   onOpenLibraryBook?: (bookId: string, passageId?: number) => void;
+  /** Optional: jump to a Journal segment (e.g. from Echoes sheet). */
+  onOpenJournalSegment?: (segmentId: string) => void;
+  /** Reading history back/forward navigation stack. */
+  canGoBackHistory?: boolean;
+  canGoForwardHistory?: boolean;
+  onHistoryBack?: () => void;
+  onHistoryForward?: () => void;
+  recentHistory?: RecentReadingEntry[];
+  onSelectRecent?: (entry: RecentReadingEntry) => void;
   onBack: () => void;
   /** Optional: scroll to this verse number after load (Scripture deep linking). */
   initialVerse?: number;
@@ -195,14 +203,19 @@ interface BlockRowProps {
   activeSelectionRange: TextRange | null;
   searchQuery: string;
   isActiveSearchHit: boolean;
+  isFlashing: boolean;
+  flashOpacity: Animated.Value;
   expandedNoteIds: Set<string>;
   crossRefList?: string[];
   onSelectBlock: (block: ReadingBlock) => void;
+  onLongPressCompare?: (block: ReadingBlock) => void;
   onPressHighlight: (block: ReadingBlock, highlight: Highlight) => void;
   onToggleNote: (highlightId: string) => void;
   onEditNote: (block: ReadingBlock, highlight: Highlight) => void;
   onLoadCrossRefs: (refs: string[]) => Promise<Record<string, string[]>>;
   onNavigateScriptureRef: (ref: string) => void;
+  onPreviewCrossRef?: (ref: string) => void;
+  onPressFootnoteRef?: (target: string, label: string) => void;
 }
 
 const ReadingBlockRow = memo(function ReadingBlockRow({
@@ -215,14 +228,19 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
   activeSelectionRange,
   searchQuery,
   isActiveSearchHit,
+  isFlashing,
+  flashOpacity,
   expandedNoteIds,
   crossRefList,
   onSelectBlock,
+  onLongPressCompare,
   onPressHighlight,
   onToggleNote,
   onEditNote,
   onLoadCrossRefs,
   onNavigateScriptureRef,
+  onPreviewCrossRef,
+  onPressFootnoteRef,
 }: BlockRowProps): ReactNode {
   const fontFamily = resolveFontFamily(prefs.fontFamily);
   const lineHeight = Math.round(prefs.fontSize * prefs.lineHeightMultiplier);
@@ -314,6 +332,9 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
       </Text>
     ) : null;
 
+  const hasNote = annotatedHighlights.length > 0;
+  const primaryHlColor = highlights[0]?.color ?? null;
+
   return (
     <View
       style={[
@@ -321,10 +342,25 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
         isScripture && scriptureFlow && styles.blockOuterFlow,
       ]}
     >
+      {isFlashing ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: withAlpha(theme.accent, 0.24),
+              borderRadius: radii.sm,
+              opacity: flashOpacity,
+            },
+          ]}
+        />
+      ) : null}
       <Pressable
         onPress={() => onSelectBlock(block)}
-        onLongPress={() => onSelectBlock(block)}
-        delayLongPress={220}
+        onLongPress={() =>
+          isScripture && onLongPressCompare ? onLongPressCompare(block) : onSelectBlock(block)
+        }
+        delayLongPress={240}
         style={({ pressed }) => [
           styles.blockInner,
           block.kind === 'blockquote' && [
@@ -342,12 +378,30 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
         ]}
       >
         {isScripture && !scriptureFlow && verseLabel ? (
-          <Text
-            selectable={false}
-            style={[styles.verseMarginNum, { color: theme.textTertiary }]}
-          >
-            {verseLabel}
-          </Text>
+          <View style={styles.verseGutter}>
+            <Text
+              selectable={false}
+              style={[styles.verseMarginNum, { color: theme.textTertiary }]}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              {verseLabel}
+            </Text>
+            {primaryHlColor || hasNote ? (
+              <View style={styles.gutterIndicators}>
+                {primaryHlColor ? (
+                  <View style={[styles.gutterDot, { backgroundColor: primaryHlColor }]} />
+                ) : null}
+                {hasNote ? (
+                  <Text
+                    style={[styles.gutterNoteGlyph, { color: theme.accent }]}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    ✎
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
         ) : null}
 
         {block.kind === 'list_item' ? (
@@ -366,7 +420,8 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
             baseTextStyle={baseTextStyle}
             leadingInline={leadingVerseInline}
             onPressHighlight={(hl) => onPressHighlight(block, hl)}
-            onPressScriptureRef={onNavigateScriptureRef}
+            onPressScriptureRef={onPreviewCrossRef ?? onNavigateScriptureRef}
+            onPressFootnoteRef={onPressFootnoteRef}
           />
         </View>
       </Pressable>
@@ -441,6 +496,7 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
           refs={crossRefList}
           loadRefs={onLoadCrossRefs}
           onNavigate={onNavigateScriptureRef}
+          onPreviewRef={onPreviewCrossRef}
         />
       ) : null}
     </View>
@@ -451,9 +507,16 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
 
 export function ReadingView({
   mode,
-  onNavigateChapter,
   onChangeTranslation,
+  onNavigateChapter,
   onOpenLibraryBook,
+  onOpenJournalSegment,
+  canGoBackHistory = false,
+  canGoForwardHistory = false,
+  onHistoryBack,
+  onHistoryForward,
+  recentHistory = [],
+  onSelectRecent,
   onBack,
   initialVerse,
   initialPassageId,
@@ -462,6 +525,7 @@ export function ReadingView({
   const dataLayer = useDataLayer();
   const themeColors = useThemeColors();
   const theme: ReaderThemePalette = useReaderPalette();
+  const reducedMotion = useReducedMotion();
   const isScripture = mode.kind === 'scripture';
 
   // Document state
@@ -473,12 +537,14 @@ export function ReadingView({
 
   // Reading preferences (follows app Light / Dark theme)
   const [prefs, setPrefs] = useState<ReaderPreferences>(DEFAULT_READER_PREFERENCES);
+  useKeepScreenAwake(prefs.keepAwake ?? true, 'reader');
 
-  // Annotations, cross-refs, bookmarks
+  // Annotations, cross-refs, bookmarks, pinned echoes
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [crossRefs, setCrossRefs] = useState<Record<string, string[]>>({});
   const [expandedNoteIds, setExpandedNoteIds] = useState<Set<string>>(new Set());
+  const [pinnedEchoMap, setPinnedEchoMap] = useState<Map<string, string>>(new Map());
 
   // Zero-mode phrase selection & study actions
   const [selection, setSelection] = useState<ActiveSelectionState | null>(null);
@@ -487,7 +553,13 @@ export function ReadingView({
   const [copiedFeedback, setCopiedFeedback] = useState(false);
   const [journalSentFeedback, setJournalSentFeedback] = useState(false);
 
-  // Modals & Drawers
+  // Pinch-to-zoom HUD + arrival flash highlight
+  const [pinchHudPx, setPinchHudPx] = useState<number | null>(null);
+  const pinchHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [flashBlockId, setFlashBlockId] = useState<string | null>(null);
+  const flashOpacity = useRef(new Animated.Value(0)).current;
+
+  // Modals, Popovers & Drawers
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [drawerState, setDrawerState] = useState<{ open: boolean; tab: BookDrawerTab }>({
     open: false,
@@ -499,6 +571,25 @@ export function ReadingView({
     range: TextRange;
     quoteContext: string;
   } | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    visible: boolean;
+    mode: ReferencePreviewMode;
+    title: string;
+    subtitle?: string | null;
+    bodyText?: string | null;
+    loading: boolean;
+    primaryLabel?: string;
+    primaryText?: string | null;
+    alternateLabel?: string;
+    alternateText?: string | null;
+    targetRef?: string;
+    targetTranslation?: Translation;
+  }>({
+    visible: false,
+    mode: 'reference',
+    title: '',
+    loading: false,
+  });
   const [echoesState, setEchoesState] = useState<{
     visible: boolean;
     sourceLabel: string;
@@ -517,6 +608,7 @@ export function ReadingView({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMode, setFindMode] = useState<'keyword' | 'semantic'>('keyword');
+  const [findScope, setFindScope] = useState<'chapter' | 'book'>('chapter');
   const [findHits, setFindHits] = useState<InBookSearchHit[]>([]);
   const [findLoading, setFindLoading] = useState(false);
   const [activeHitIdx, setActiveHitIdx] = useState(0);
@@ -530,20 +622,73 @@ export function ReadingView({
   const listRef = useRef<FlatList<ReadingBlock>>(null);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredKeyRef = useRef<string | null>(null);
+  const echoesAbortRef = useRef<AbortController | null>(null);
+  const findAbortRef = useRef<AbortController | null>(null);
 
   const bookId = mode.kind === 'scripture' ? mode.bookName : mode.bookId;
 
-  // ── Load persisted Reader preferences ──────────────────────────────────
+  const triggerFlash = useCallback(
+    (blockId: string) => {
+      setFlashBlockId(blockId);
+      if (reducedMotion) {
+        flashOpacity.setValue(1);
+        setTimeout(() => {
+          flashOpacity.setValue(0);
+          setFlashBlockId((cur) => (cur === blockId ? null : cur));
+        }, 900);
+        return;
+      }
+      flashOpacity.setValue(0);
+      Animated.sequence([
+        Animated.timing(flashOpacity, { toValue: 1, duration: 220, useNativeDriver: true }),
+        Animated.delay(560),
+        Animated.timing(flashOpacity, { toValue: 0, duration: 620, useNativeDriver: true }),
+      ]).start(({ finished }) => {
+        if (finished) setFlashBlockId((cur) => (cur === blockId ? null : cur));
+      });
+    },
+    [reducedMotion, flashOpacity]
+  );
+
+  // Cleanup pending timers / abort controllers
+  useEffect(() => {
+    return () => {
+      if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current);
+      echoesAbortRef.current?.abort();
+      findAbortRef.current?.abort();
+    };
+  }, []);
+
+  // ── Load persisted Reader preferences & last-used highlight style ──────
   useEffect(() => {
     dataLayer
       .getSettings()
       .then((settings) => {
-        setPrefs(
-          parseReaderPreferences(
-            settings?.[READER_PREFS_SETTING_KEY],
-            settings?.fontSize
-          )
+        const parsed = parseReaderPreferences(
+          settings?.[READER_PREFS_SETTING_KEY],
+          settings?.fontSize
         );
+        setPrefs(parsed);
+        if (parsed.lastHighlightColor) {
+          setActiveColor(parsed.lastHighlightColor);
+        }
+        if (parsed.lastHighlightStyle) {
+          setActiveStyle(parsed.lastHighlightStyle);
+        }
+      })
+      .catch(() => {});
+  }, [dataLayer]);
+
+  useEffect(() => {
+    dataLayer
+      .getPinnedEchoes?.()
+      .then((rows) => {
+        const m = new Map<string, string>();
+        for (const r of rows) {
+          m.set(`${r.target_kind}:${r.target_book_id ?? ''}:${r.target_passage_id ?? 0}:`, r.id);
+          m.set(r.target_ref, r.id);
+        }
+        setPinnedEchoMap(m);
       })
       .catch(() => {});
   }, [dataLayer]);
@@ -561,16 +706,27 @@ export function ReadingView({
     [dataLayer]
   );
 
+  const showPinchHud = useCallback((px: number) => {
+    setPinchHudPx(px);
+    if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current);
+    pinchHudTimerRef.current = setTimeout(() => setPinchHudPx(null), 2200);
+  }, []);
+
   // ── Android Hardware BackHandler ───────────────────────────────────────
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (previewState.visible) {
+        setPreviewState((prev) => ({ ...prev, visible: false }));
+        return true;
+      }
       if (noteModal) {
         setNoteModal(null);
         return true;
       }
       if (echoesState.visible) {
-        setEchoesState((prev) => ({ ...prev, visible: false }));
+        echoesAbortRef.current?.abort();
+        setEchoesState((prev) => ({ ...prev, visible: false, loading: false }));
         return true;
       }
       if (appearanceOpen) {
@@ -582,6 +738,7 @@ export function ReadingView({
         return true;
       }
       if (findOpen) {
+        findAbortRef.current?.abort();
         setFindOpen(false);
         setFindQuery('');
         setFindHits([]);
@@ -600,6 +757,7 @@ export function ReadingView({
     });
     return () => sub.remove();
   }, [
+    previewState.visible,
     noteModal,
     echoesState.visible,
     appearanceOpen,
@@ -753,23 +911,28 @@ export function ReadingView({
     if (restoredKeyRef.current === restoreKey) return;
     restoredKeyRef.current = restoreKey;
 
-    const scrollToBlock = (idx: number) => {
-      if (idx <= 0 || idx >= blocks.length) return;
+    const scrollToBlock = (idx: number, flash = false) => {
+      if (idx < 0 || idx >= blocks.length) return;
       setCurrentBlockIdx(idx);
       setCurrentChapterIdx(blocks[idx]?.chapterIndex ?? 0);
-      setTimeout(() => {
-        listRef.current?.scrollToIndex({
-          index: idx,
-          animated: false,
-          viewPosition: 0.08,
-        });
-      }, 90);
+      if (idx > 0) {
+        setTimeout(() => {
+          listRef.current?.scrollToIndex({
+            index: idx,
+            animated: false,
+            viewPosition: 0.08,
+          });
+        }, 90);
+      }
+      if (flash) {
+        triggerFlash(blocks[idx].id);
+      }
     };
 
     if (isScripture && initialVerse != null) {
       const idx = blocks.findIndex((b) => b.verseStart === initialVerse);
       if (idx >= 0) {
-        scrollToBlock(idx);
+        scrollToBlock(idx, true);
         return;
       }
     }
@@ -777,7 +940,7 @@ export function ReadingView({
     if (!isScripture && initialPassageId != null) {
       const idx = blocks.findIndex((b) => b.passageId === initialPassageId);
       if (idx >= 0) {
-        scrollToBlock(idx);
+        scrollToBlock(idx, true);
         return;
       }
     }
@@ -967,6 +1130,7 @@ export function ReadingView({
         : null;
 
     if (isBookmarked) {
+      hapticLight();
       setBookmarks((prev) =>
         prev.filter(
           (b) => b.verse_ref !== bookmarkRef && (legacyBmRef == null || b.verse_ref !== legacyBmRef)
@@ -981,6 +1145,7 @@ export function ReadingView({
         // ignore
       }
     } else {
+      hapticLight();
       const ch = chapters[currentChapterIdx];
       const optimistic: Bookmark = {
         id: `bm-${Date.now()}`,
@@ -1029,17 +1194,20 @@ export function ReadingView({
 
   // ── Navigation Helpers ─────────────────────────────────────────────────
   const jumpToBlockIndex = useCallback(
-    (idx: number) => {
+    (idx: number, flash = false) => {
       if (idx < 0 || idx >= blocks.length) return;
       setCurrentBlockIdx(idx);
       setCurrentChapterIdx(blocks[idx]?.chapterIndex ?? 0);
       listRef.current?.scrollToIndex({
         index: idx,
-        animated: true,
+        animated: !reducedMotion,
         viewPosition: 0.1,
       });
+      if (flash) {
+        triggerFlash(blocks[idx].id);
+      }
     },
-    [blocks]
+    [blocks, reducedMotion, triggerFlash]
   );
 
   const jumpToLibraryChapter = useCallback(
@@ -1050,6 +1218,34 @@ export function ReadingView({
     },
     [chapters, jumpToBlockIndex]
   );
+
+  const goPrevChapter = useCallback(() => {
+    if (mode.kind === 'scripture') {
+      if (mode.chapter > 1) {
+        hapticSelection();
+        onNavigateChapter?.(mode.bookName, mode.chapter - 1);
+      }
+      return;
+    }
+    if (currentChapterIdx > 0) {
+      hapticSelection();
+      jumpToLibraryChapter(currentChapterIdx - 1);
+    }
+  }, [mode, onNavigateChapter, currentChapterIdx, jumpToLibraryChapter]);
+
+  const goNextChapter = useCallback(() => {
+    if (mode.kind === 'scripture') {
+      if (mode.chapter < mode.totalChapters) {
+        hapticSelection();
+        onNavigateChapter?.(mode.bookName, mode.chapter + 1);
+      }
+      return;
+    }
+    if (currentChapterIdx < chapters.length - 1) {
+      hapticSelection();
+      jumpToLibraryChapter(currentChapterIdx + 1);
+    }
+  }, [mode, onNavigateChapter, currentChapterIdx, chapters.length, jumpToLibraryChapter]);
 
   const handleNavigateScriptureRef = useCallback(
     (ref: string) => {
@@ -1074,7 +1270,7 @@ export function ReadingView({
           const v = parseInt(refMatch[3], 10);
           if (mode.kind === 'scripture' && ch === mode.chapter) {
             const idx = blocks.findIndex((b) => b.verseStart === v);
-            if (idx >= 0) jumpToBlockIndex(idx);
+            if (idx >= 0) jumpToBlockIndex(idx, true);
           } else {
             handleNavigateScriptureRef(hl.verse_ref);
           }
@@ -1091,7 +1287,7 @@ export function ReadingView({
         );
       }
       if (idx >= 0) {
-        jumpToBlockIndex(idx);
+        jumpToBlockIndex(idx, true);
       }
     },
     [isScripture, mode, blocks, highlightsByRef, jumpToBlockIndex, handleNavigateScriptureRef]
@@ -1108,14 +1304,137 @@ export function ReadingView({
         return;
       }
       const idx = resolveBookmarkBlockIndex(blocks, bm.verse_ref);
-      if (idx >= 0) jumpToBlockIndex(idx);
+      if (idx >= 0) jumpToBlockIndex(idx, true);
     },
     [isScripture, onNavigateChapter, blocks, jumpToBlockIndex]
   );
 
-  // ── In-Book Search (Keyword + Semantic) ────────────────────────────────
+  // ── Translation Compare, Cross-Ref & Footnote Popovers ─────────────────
+  const handleCompareTranslation = useCallback(
+    async (blk: ReadingBlock) => {
+      if (mode.kind !== 'scripture' || blk.verseStart == null) return;
+      hapticLight();
+      const altTr: Translation = mode.translation === 'WEB' ? 'KJV' : 'WEB';
+      setPreviewState({
+        visible: true,
+        mode: 'compare',
+        title: blk.anchorRef,
+        subtitle: `${mode.translation} ↔ ${altTr}`,
+        primaryLabel: mode.translation,
+        primaryText: blk.text,
+        alternateLabel: altTr,
+        alternateText: null,
+        targetTranslation: altTr,
+        loading: true,
+      });
+      try {
+        const verses = await dataLayer.getVerses(mode.bookName, mode.chapter, altTr);
+        const match = verses.find((v) => v.verse_start === blk.verseStart);
+        setPreviewState((prev) => ({
+          ...prev,
+          loading: false,
+          alternateText: match?.text ?? null,
+        }));
+      } catch {
+        setPreviewState((prev) => ({ ...prev, loading: false, alternateText: null }));
+      }
+    },
+    [mode, dataLayer]
+  );
+
+  const handlePreviewCrossRef = useCallback(
+    async (ref: string) => {
+      const m = /^(.+?)\s+(\d+)(?::(\d+))?/.exec(ref.trim());
+      if (!m) {
+        handleNavigateScriptureRef(ref);
+        return;
+      }
+      const resolvedBook = resolveBibleBookName(m[1].trim()) ?? m[1].trim();
+      const ch = parseInt(m[2], 10);
+      const vNum = m[3] ? parseInt(m[3], 10) : undefined;
+      const tr: Translation = mode.kind === 'scripture' ? mode.translation : 'WEB';
+      setPreviewState({
+        visible: true,
+        mode: 'reference',
+        title: ref,
+        subtitle: `${tr} Scripture`,
+        targetRef: ref,
+        bodyText: null,
+        loading: true,
+      });
+      try {
+        const verses = await dataLayer.getVerses(resolvedBook, ch, tr);
+        const hit =
+          vNum != null
+            ? verses.find((v) => v.verse_start === vNum)
+            : verses[0];
+        const preview = hit
+          ? hit.text
+          : verses.slice(0, 3).map((v) => `${v.verse_start ?? ''} ${v.text}`).join(' ');
+        setPreviewState((prev) => ({
+          ...prev,
+          loading: false,
+          bodyText: preview || 'Passage preview unavailable.',
+        }));
+      } catch {
+        setPreviewState((prev) => ({
+          ...prev,
+          loading: false,
+          bodyText: 'Could not load passage preview.',
+        }));
+      }
+    },
+    [mode, dataLayer, handleNavigateScriptureRef]
+  );
+
+  const handlePressFootnoteRef = useCallback((target: string, label: string) => {
+    setPreviewState({
+      visible: true,
+      mode: 'footnote',
+      title: `Footnote ${label.trim()}`,
+      subtitle: libraryBook?.title ?? null,
+      bodyText: target && target !== label ? target : `Reference note (${label.trim()})`,
+      loading: false,
+    });
+  }, [libraryBook]);
+
+  // ── In-Book Search (Whole Book / Chapter + Keyword / Semantic + Stop) ──
+  const handleStopFind = useCallback(() => {
+    findAbortRef.current?.abort();
+    findAbortRef.current = null;
+    setFindLoading(false);
+  }, []);
+
+  const navigateToSearchHit = useCallback(
+    (hit: InBookSearchHit) => {
+      if (mode.kind === 'scripture') {
+        const m = /^(.+?)\s+(\d+):(\d+)/.exec(hit.anchorRef || '');
+        if (m) {
+          const hitCh = parseInt(m[2], 10);
+          const hitVerse = parseInt(m[3], 10);
+          if (!isNaN(hitCh) && hitCh !== mode.chapter) {
+            onNavigateChapter?.(mode.bookName, hitCh, isNaN(hitVerse) ? undefined : hitVerse);
+            return;
+          }
+        } else if (hit.chapterIndex + 1 !== mode.chapter) {
+          onNavigateChapter?.(mode.bookName, hit.chapterIndex + 1);
+          return;
+        }
+      }
+      jumpToBlockIndex(hit.blockIndex, true);
+    },
+    [mode, onNavigateChapter, jumpToBlockIndex]
+  );
+
   const runInBookSearch = useCallback(
-    async (q: string, searchMode: 'keyword' | 'semantic') => {
+    async (
+      q: string,
+      searchMode: 'keyword' | 'semantic',
+      scope: 'chapter' | 'book'
+    ) => {
+      findAbortRef.current?.abort();
+      const controller = new AbortController();
+      findAbortRef.current = controller;
       const trimmed = q.trim();
       if (trimmed.length < 2) {
         setFindHits([]);
@@ -1126,23 +1445,36 @@ export function ReadingView({
       setFindLoading(true);
       try {
         let results: InBookSearchHit[] = [];
-        if (searchMode === 'semantic' && !isScripture && dataLayer.searchInBook) {
-          results = await dataLayer.searchInBook(bookId, trimmed, 'semantic');
+        if (isScripture && scope === 'book' && dataLayer.searchInBook && mode.kind === 'scripture') {
+          results = await dataLayer.searchInBook(bookId, trimmed, searchMode, {
+            translation: mode.translation,
+            signal: controller.signal,
+          });
+        } else if (searchMode === 'semantic' && dataLayer.searchInBook) {
+          results = await dataLayer.searchInBook(bookId, trimmed, 'semantic', {
+            translation: mode.kind === 'scripture' ? mode.translation : undefined,
+            signal: controller.signal,
+          });
         } else {
           results = searchBlocksKeyword(blocks, chapters, trimmed);
         }
+        if (controller.signal.aborted) return;
         setFindHits(results);
         setActiveHitIdx(0);
-        if (results.length > 0) {
-          jumpToBlockIndex(results[0].blockIndex);
+        if (results.length > 0 && !(isScripture && scope === 'book')) {
+          jumpToBlockIndex(results[0].blockIndex, true);
+        } else if (results.length > 0 && isScripture && scope === 'book') {
+          setFindResultsExpanded(true);
         }
       } catch {
-        setFindHits([]);
+        if (!controller.signal.aborted) setFindHits([]);
       } finally {
-        setFindLoading(false);
+        if (findAbortRef.current === controller) {
+          setFindLoading(false);
+        }
       }
     },
-    [blocks, chapters, isScripture, bookId, dataLayer, jumpToBlockIndex]
+    [blocks, chapters, isScripture, mode, bookId, dataLayer, jumpToBlockIndex]
   );
 
   useEffect(() => {
@@ -1152,19 +1484,19 @@ export function ReadingView({
       return;
     }
     const timer = setTimeout(() => {
-      void runInBookSearch(findQuery, findMode);
+      void runInBookSearch(findQuery, findMode, findScope);
     }, 240);
     return () => clearTimeout(timer);
-  }, [findOpen, findQuery, findMode, runInBookSearch]);
+  }, [findOpen, findQuery, findMode, findScope, runInBookSearch]);
 
   const stepSearchHit = useCallback(
     (delta: number) => {
       if (findHits.length === 0) return;
       const next = (activeHitIdx + delta + findHits.length) % findHits.length;
       setActiveHitIdx(next);
-      jumpToBlockIndex(findHits[next].blockIndex);
+      navigateToSearchHit(findHits[next]);
     },
-    [findHits, activeHitIdx, jumpToBlockIndex]
+    [findHits, activeHitIdx, navigateToSearchHit]
   );
 
   // ── Zero-Mode Phrase Selection & Highlighting ──────────────────────────
@@ -1353,28 +1685,39 @@ export function ReadingView({
 
   const handleSelectColor = useCallback(
     (color: string) => {
+      hapticLight();
       setActiveColor(color);
+      updatePrefs({ lastHighlightColor: color });
       void commitHighlight(color, activeStyle);
     },
-    [activeStyle, commitHighlight]
+    [activeStyle, commitHighlight, updatePrefs]
   );
+
+  const handleQuickHighlight = useCallback(() => {
+    hapticLight();
+    void commitHighlight(activeColor, activeStyle);
+  }, [activeColor, activeStyle, commitHighlight]);
 
   const handleToggleStyle = useCallback(() => {
     const next: HighlightStyle = activeStyle === 'fill' ? 'underline' : 'fill';
+    hapticLight();
     setActiveStyle(next);
+    updatePrefs({ lastHighlightStyle: next });
     if (selection?.existingHighlight) {
       void commitHighlight(activeColor, next);
     }
-  }, [activeStyle, activeColor, selection, commitHighlight]);
+  }, [activeStyle, activeColor, selection, commitHighlight, updatePrefs]);
 
   const handleDeleteSelectedHighlight = useCallback(async () => {
     if (!selection?.existingHighlight) return;
+    hapticLight();
     const targetId = selection.existingHighlight.id;
     setHighlights((prev) => prev.filter((h) => h.id !== targetId));
     setSelection((cur) => (cur ? { ...cur, existingHighlight: null } : null));
     if (!targetId.startsWith('opt-')) {
       try {
         await dataLayer.deleteHighlight(targetId);
+        showToast({ message: 'Highlight removed' });
       } catch (err) {
         console.error('[ReadingView] highlight delete failed:', err);
       }
@@ -1492,10 +1835,20 @@ export function ReadingView({
   }, []);
 
   // ── Bidirectional Passage Echoes (`✦`) ─────────────────────────────────
+  const handleCancelEchoes = useCallback(() => {
+    echoesAbortRef.current?.abort();
+    echoesAbortRef.current = null;
+    setEchoesState((prev) => ({ ...prev, loading: false }));
+  }, []);
+
   const handleOpenEchoes = useCallback(
     async (blk?: ReadingBlock, customExcerpt?: string) => {
       const targetBlock = blk ?? selection?.block ?? blocks[currentBlockIdx];
       if (!targetBlock) return;
+      echoesAbortRef.current?.abort();
+      const controller = new AbortController();
+      echoesAbortRef.current = controller;
+
       const excerpt =
         customExcerpt ??
         (selection && selection.block.id === targetBlock.id
@@ -1516,11 +1869,17 @@ export function ReadingView({
           ? await dataLayer.findPassageEchoes(excerpt, label, {
               bookId,
               excludePassageId: targetBlock.passageId ?? null,
+              signal: controller.signal,
             })
-          : await dataLayer.findResonance(excerpt);
+          : await dataLayer.findResonance(excerpt, undefined, {
+              signal: controller.signal,
+            });
+        if (controller.signal.aborted) return;
         setEchoesState((prev) => ({ ...prev, loading: false, result: res }));
       } catch {
-        setEchoesState((prev) => ({ ...prev, loading: false, result: null }));
+        if (!controller.signal.aborted) {
+          setEchoesState((prev) => ({ ...prev, loading: false, result: null }));
+        }
       }
     },
     [selection, blocks, currentBlockIdx, sourceLabelForBlock, dataLayer, bookId]
@@ -1528,6 +1887,13 @@ export function ReadingView({
 
   const handleOpenEchoCard = useCallback(
     (card: ResonanceCard) => {
+      if (card.kind === 'past_entry') {
+        const segId = card.bookId.startsWith('journal:')
+          ? card.bookId.slice('journal:'.length)
+          : card.bookId;
+        if (segId) onOpenJournalSegment?.(segId);
+        return;
+      }
       if (card.kind === 'scripture' || card.translation) {
         handleNavigateScriptureRef(card.source.replace(/\s*\([A-Z]+\)\s*$/, ''));
         return;
@@ -1536,37 +1902,136 @@ export function ReadingView({
         onOpenLibraryBook(card.bookId, card.passageId || undefined);
       }
     },
-    [handleNavigateScriptureRef, onOpenLibraryBook]
+    [handleNavigateScriptureRef, onOpenLibraryBook, onOpenJournalSegment]
   );
 
-  // ── Send to Journal & Copy Citation ────────────────────────────────────
+  const handleTogglePinEchoCard = useCallback(
+    async (card: ResonanceCard) => {
+      const key = getEchoCardKey(card);
+      const existingId = pinnedEchoMap.get(key) ?? pinnedEchoMap.get(card.source);
+      hapticLight();
+      if (existingId && dataLayer.unpinEcho) {
+        await dataLayer.unpinEcho(existingId).catch(() => {});
+        setPinnedEchoMap((prev) => {
+          const next = new Map(prev);
+          next.delete(key);
+          next.delete(card.source);
+          return next;
+        });
+        showToast({ message: 'Removed saved echo' });
+        return;
+      }
+      if (dataLayer.pinEcho) {
+        const id = `pe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const refMatch = /\s+(\d+):(\d+)/.exec(card.source);
+        await dataLayer
+          .pinEcho({
+            id,
+            source_kind: isScripture ? 'scripture' : 'book',
+            source_id: bookId,
+            source_excerpt: echoesState.excerpt.slice(0, 240),
+            target_kind: card.kind,
+            target_id: card.bookId || String(card.passageId),
+            target_ref: card.source,
+            target_book_id: card.bookId || null,
+            target_chapter: refMatch ? parseInt(refMatch[1], 10) : null,
+            target_verse: refMatch ? parseInt(refMatch[2], 10) : null,
+            target_passage_id: card.passageId > 0 ? card.passageId : null,
+            target_text: card.text.slice(0, 400),
+            why_summary: card.why ?? null,
+          })
+          .then(() => {
+            setPinnedEchoMap((prev) => {
+              const next = new Map(prev);
+              next.set(key, id);
+              next.set(card.source, id);
+              return next;
+            });
+            showToast({ message: 'Saved echo to Patterns', tone: 'success' });
+          })
+          .catch(() => {});
+      }
+    },
+    [pinnedEchoMap, dataLayer, isScripture, bookId, echoesState.excerpt]
+  );
+
+  const handleDismissEchoCard = useCallback(
+    (card: ResonanceCard) => {
+      hapticLight();
+      const targetKey = getEchoCardKey(card);
+      setEchoesState((prev) => {
+        if (!prev.result) return prev;
+        const keep = (c: ResonanceCard) => getEchoCardKey(c) !== targetKey;
+        return {
+          ...prev,
+          result: {
+            scripture: prev.result.scripture.filter(keep),
+            voices: prev.result.voices.filter(keep),
+            pastEntries: prev.result.pastEntries.filter(keep),
+            highlights: prev.result.highlights?.filter(keep),
+          },
+        };
+      });
+      void dataLayer.recordPatternFeedback?.({
+        surface: 'echo',
+        action: 'dismissed',
+        itemId: String(card.passageId || card.source),
+        metadata: {
+          bookId: card.bookId,
+          source: card.source,
+          kind: card.kind,
+        },
+      });
+      showToast({ message: 'Marked not relevant' });
+    },
+    [dataLayer]
+  );
+
+  // ── Send to Journal, Copy & Share Citation ─────────────────────────────
   const handleSendSelectionToJournal = useCallback(async () => {
     if (!selection) return;
     const excerpt = selection.block.text.slice(selection.range.start, selection.range.end);
     const label = sourceLabelForBlock(selection.block);
     try {
       await dataLayer.appendQuoteToJournal(excerpt, label);
+      hapticLight();
       setJournalSentFeedback(true);
+      showToast({ message: 'Sent passage to Journal', tone: 'success' });
       setTimeout(() => setJournalSentFeedback(false), 1800);
     } catch {
       // ignore
     }
   }, [selection, sourceLabelForBlock, dataLayer]);
 
-  const handleCopySelectionCitation = useCallback(async () => {
-    if (!selection) return;
+  const buildSelectionCitation = useCallback(() => {
+    if (!selection) return '';
     const excerpt = selection.block.text.slice(selection.range.start, selection.range.end);
-    const formatted = formatPassageCitation({
+    return formatPassageCitation({
       text: excerpt,
       title: isScripture ? selection.block.anchorRef : libraryBook?.title ?? bookId,
       author: isScripture ? null : libraryBook?.author,
       section: isScripture ? null : chapters[selection.block.chapterIndex]?.title,
       translation: mode.kind === 'scripture' ? mode.translation : null,
     });
-    await copyOrShareText(formatted);
-    setCopiedFeedback(true);
-    setTimeout(() => setCopiedFeedback(false), 1800);
   }, [selection, isScripture, libraryBook, bookId, chapters, mode]);
+
+  const handleCopySelectionCitation = useCallback(async () => {
+    const formatted = buildSelectionCitation();
+    if (!formatted) return;
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      hapticLight();
+      setCopiedFeedback(true);
+      showToast({ message: 'Copied citation', tone: 'success' });
+      setTimeout(() => setCopiedFeedback(false), 1800);
+    }
+  }, [buildSelectionCitation]);
+
+  const handleShareSelectionCitation = useCallback(async () => {
+    const formatted = buildSelectionCitation();
+    if (!formatted) return;
+    await shareTextNative(formatted, headerTitle);
+  }, [buildSelectionCitation, headerTitle]);
 
   // ── Progress & Reading Time Derived Metrics ────────────────────────────
   const progressPct =
@@ -1577,6 +2042,21 @@ export function ReadingView({
     1,
     Math.ceil(((totalWords * (100 - progressPct)) / 100) / 210)
   );
+  const chapterMinutesLeft = useMemo(
+    () =>
+      estimateChapterRemainingMinutes(
+        blocks,
+        chapters,
+        currentBlockIdx,
+        currentChapterIdx,
+        isScripture
+      ),
+    [blocks, chapters, currentBlockIdx, currentChapterIdx, isScripture]
+  );
+  const stickyChapterLabel = useMemo(() => {
+    if (mode.kind === 'scripture') return `${mode.bookName} ${mode.chapter}`;
+    return chapters[currentChapterIdx]?.title ?? headerTitle;
+  }, [mode, chapters, currentChapterIdx, headerTitle]);
 
   const prevScriptureCh = isScripture && mode.chapter > 1 ? mode.chapter - 1 : 0;
   const nextScriptureCh =
@@ -1610,14 +2090,19 @@ export function ReadingView({
           }
           searchQuery={findOpen ? findQuery : ''}
           isActiveSearchHit={findOpen && activeSearchHitBlockId === blk.id}
+          isFlashing={flashBlockId === blk.id}
+          flashOpacity={flashOpacity}
           expandedNoteIds={expandedNoteIds}
           crossRefList={crossRefs[blk.anchorRef]}
           onSelectBlock={handleSelectBlock}
+          onLongPressCompare={isScripture ? (b) => void handleCompareTranslation(b) : undefined}
           onPressHighlight={handlePressHighlight}
           onToggleNote={handleToggleNoteAccordion}
           onEditNote={handleEditNote}
           onLoadCrossRefs={loadCrossRefsBatch}
           onNavigateScriptureRef={handleNavigateScriptureRef}
+          onPreviewCrossRef={(ref) => void handlePreviewCrossRef(ref)}
+          onPressFootnoteRef={handlePressFootnoteRef}
         />
       );
     },
@@ -1630,14 +2115,19 @@ export function ReadingView({
       findOpen,
       findQuery,
       activeSearchHitBlockId,
+      flashBlockId,
+      flashOpacity,
       expandedNoteIds,
       crossRefs,
       handleSelectBlock,
+      handleCompareTranslation,
       handlePressHighlight,
       handleToggleNoteAccordion,
       handleEditNote,
       loadCrossRefsBatch,
       handleNavigateScriptureRef,
+      handlePreviewCrossRef,
+      handlePressFootnoteRef,
     ]
   );
 
@@ -1671,6 +2161,9 @@ export function ReadingView({
     );
   }, [loading, blocks.length, isScripture, nextScriptureCh, mode, onNavigateChapter, theme]);
 
+  const compareAltLabel =
+    mode.kind === 'scripture' ? (mode.translation === 'WEB' ? 'KJV' : 'WEB') : 'Compare';
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -1682,18 +2175,55 @@ export function ReadingView({
             { backgroundColor: theme.background, borderBottomColor: theme.border },
           ]}
         >
-          <Pressable
-            onPress={onBack}
-            hitSlop={8}
-            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel={isScripture ? 'Back to Books' : 'Back to Library'}
-          >
-            <ChevronLeftIcon size={18} color={theme.accent} />
-            <Text style={[styles.backBtnText, { color: theme.accent }]}>
-              {isScripture ? 'Books' : 'Library'}
-            </Text>
-          </Pressable>
+          <View style={styles.topLeftGroup}>
+            <Pressable
+              onPress={onBack}
+              hitSlop={8}
+              style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={isScripture ? 'Back to Books' : 'Back to Library'}
+            >
+              <ChevronLeftIcon size={18} color={theme.accent} />
+              <Text
+                style={[styles.backBtnText, { color: theme.accent }]}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+              >
+                {isScripture ? 'Books' : 'Library'}
+              </Text>
+            </Pressable>
+            {(canGoBackHistory || canGoForwardHistory) ? (
+              <View style={styles.historyBtns}>
+                <Pressable
+                  onPress={onHistoryBack}
+                  disabled={!canGoBackHistory}
+                  hitSlop={4}
+                  style={({ pressed }) => [
+                    styles.historyNavBtn,
+                    !canGoBackHistory && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reading history back"
+                >
+                  <ChevronLeftIcon size={15} color={theme.textSecondary} />
+                </Pressable>
+                <Pressable
+                  onPress={onHistoryForward}
+                  disabled={!canGoForwardHistory}
+                  hitSlop={4}
+                  style={({ pressed }) => [
+                    styles.historyNavBtn,
+                    !canGoForwardHistory && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reading history forward"
+                >
+                  <ChevronRightIcon size={15} color={theme.textSecondary} />
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
 
           <Pressable
             onPress={() => setDrawerState({ open: true, tab: 'contents' })}
@@ -1703,13 +2233,21 @@ export function ReadingView({
             accessibilityLabel="Open table of contents"
           >
             <View style={styles.topTitleRow}>
-              <Text style={[styles.topTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.topTitle, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+              >
                 {headerTitle}
               </Text>
               <Text style={[styles.topTitleCaret, { color: theme.textTertiary }]}>▾</Text>
             </View>
             {headerSubtitle ? (
-              <Text style={[styles.topSubtitle, { color: theme.textTertiary }]} numberOfLines={1}>
+              <Text
+                style={[styles.topSubtitle, { color: theme.textTertiary }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
                 {headerSubtitle}
               </Text>
             ) : null}
@@ -1720,6 +2258,7 @@ export function ReadingView({
               onPress={() => {
                 setFindOpen((prev) => {
                   if (prev) {
+                    findAbortRef.current?.abort();
                     setFindQuery('');
                     setFindHits([]);
                   }
@@ -1749,7 +2288,7 @@ export function ReadingView({
         </View>
       ) : null}
 
-      {/* ── In-Book Find Bar (Exact + Semantic) ────────────────────────── */}
+      {/* ── In-Book Find Bar (Chapter / Whole Book + Keyword / Semantic) ─ */}
       {findOpen && !immersive ? (
         <View
           style={[
@@ -1770,23 +2309,48 @@ export function ReadingView({
                 placeholder={
                   findMode === 'semantic'
                     ? 'Search concepts in this book…'
-                    : 'Find in this book…'
+                    : isScripture && findScope === 'book'
+                      ? `Search all of ${mode.kind === 'scripture' ? mode.bookName : 'book'}…`
+                      : 'Find in this chapter…'
                 }
                 placeholderTextColor={theme.textTertiary}
                 autoFocus
                 returnKeyType="search"
-                onSubmitEditing={() => void runInBookSearch(findQuery, findMode)}
+                onSubmitEditing={() => void runInBookSearch(findQuery, findMode, findScope)}
                 style={[styles.findInput, { color: theme.textPrimary }]}
               />
               {findLoading ? (
-                <ActivityIndicator size="small" color={theme.accentMuted} />
+                <View style={styles.findLoadingInline}>
+                  <ActivityIndicator size="small" color={theme.accentMuted} />
+                  <Pressable
+                    onPress={handleStopFind}
+                    hitSlop={6}
+                    style={({ pressed }) => [
+                      styles.stopFindBtn,
+                      { borderColor: theme.border, backgroundColor: theme.surface },
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop in-book search"
+                  >
+                    <Text
+                      style={[styles.stopFindText, { color: theme.textPrimary }]}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                    >
+                      Stop
+                    </Text>
+                  </Pressable>
+                </View>
               ) : findHits.length > 0 ? (
                 <Pressable
                   onPress={() => setFindResultsExpanded((e) => !e)}
                   hitSlop={6}
                   style={({ pressed }) => pressed && styles.pressed}
                 >
-                  <Text style={[styles.findCount, { color: theme.accent }]}>
+                  <Text
+                    style={[styles.findCount, { color: theme.accent }]}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
                     {activeHitIdx + 1}/{findHits.length}
                   </Text>
                 </Pressable>
@@ -1823,6 +2387,7 @@ export function ReadingView({
             </Pressable>
             <Pressable
               onPress={() => {
+                findAbortRef.current?.abort();
                 setFindOpen(false);
                 setFindQuery('');
                 setFindHits([]);
@@ -1836,14 +2401,14 @@ export function ReadingView({
             </Pressable>
           </View>
 
-          {!isScripture ? (
-            <View style={styles.findModeRow}>
-              {(['keyword', 'semantic'] as const).map((m) => {
-                const active = findMode === m;
+          <View style={styles.findModeRow}>
+            {isScripture ? (
+              (['chapter', 'book'] as const).map((sc) => {
+                const active = findScope === sc;
                 return (
                   <Pressable
-                    key={m}
-                    onPress={() => setFindMode(m)}
+                    key={sc}
+                    onPress={() => setFindScope(sc)}
                     style={({ pressed }) => [
                       styles.findModePill,
                       {
@@ -1860,25 +2425,58 @@ export function ReadingView({
                         styles.findModeText,
                         { color: active ? theme.surface : theme.textSecondary },
                       ]}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
                     >
-                      {m === 'keyword' ? 'Exact' : '✦ Meaning'}
+                      {sc === 'chapter' ? 'This Chapter' : 'Whole Book'}
                     </Text>
                   </Pressable>
                 );
-              })}
-              {findHits.length > 0 ? (
+              })
+            ) : null}
+            {(['keyword', 'semantic'] as const).map((m) => {
+              const active = findMode === m;
+              return (
                 <Pressable
-                  onPress={() => setFindResultsExpanded((e) => !e)}
-                  style={({ pressed }) => [styles.findListToggle, pressed && styles.pressed]}
+                  key={m}
+                  onPress={() => setFindMode(m)}
+                  style={({ pressed }) => [
+                    styles.findModePill,
+                    {
+                      backgroundColor: active ? theme.accent : theme.background,
+                      borderColor: active ? theme.accent : theme.border,
+                    },
+                    pressed && !active && styles.pressed,
+                  ]}
                   accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                 >
-                  <Text style={[styles.findListToggleText, { color: theme.accent }]}>
-                    {findResultsExpanded ? 'Hide matches ▴' : 'Show all matches ▾'}
+                  <Text
+                    style={[
+                      styles.findModeText,
+                      { color: active ? theme.surface : theme.textSecondary },
+                    ]}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    {m === 'keyword' ? 'Exact' : '✦ Meaning'}
                   </Text>
                 </Pressable>
-              ) : null}
-            </View>
-          ) : null}
+              );
+            })}
+            {findHits.length > 0 ? (
+              <Pressable
+                onPress={() => setFindResultsExpanded((e) => !e)}
+                style={({ pressed }) => [styles.findListToggle, pressed && styles.pressed]}
+                accessibilityRole="button"
+              >
+                <Text
+                  style={[styles.findListToggleText, { color: theme.accent }]}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  {findResultsExpanded ? 'Hide ▴' : `All (${findHits.length}) ▾`}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
 
           {findResultsExpanded && findHits.length > 0 ? (
             <ScrollView
@@ -1886,13 +2484,13 @@ export function ReadingView({
               keyboardShouldPersistTaps="handled"
               nestedScrollEnabled
             >
-              {findHits.slice(0, 8).map((hit, i) => (
+              {findHits.slice(0, 40).map((hit, i) => (
                 <Pressable
                   key={`${hit.blockId}-${i}`}
                   onPress={() => {
                     setActiveHitIdx(i);
                     setFindResultsExpanded(false);
-                    jumpToBlockIndex(hit.blockIndex);
+                    navigateToSearchHit(hit);
                   }}
                   style={({ pressed }) => [
                     styles.findDropdownRow,
@@ -1901,12 +2499,17 @@ export function ReadingView({
                   ]}
                   accessibilityRole="button"
                 >
-                  <Text style={[styles.findDropdownCh, { color: theme.accent }]} numberOfLines={1}>
-                    {hit.chapterTitle}
+                  <Text
+                    style={[styles.findDropdownCh, { color: theme.accent }]}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    {hit.anchorRef || hit.chapterTitle}
                   </Text>
                   <Text
                     style={[styles.findDropdownSnip, { color: theme.textSecondary }]}
                     numberOfLines={2}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
                   >
                     {hit.snippet}
                   </Text>
@@ -1917,10 +2520,34 @@ export function ReadingView({
         </View>
       ) : null}
 
+      {/* ── Sticky Chapter Indicator & Time Left Strip ─────────────────── */}
+      {!loading && blocks.length > 0 ? (
+        <View
+          style={[
+            styles.stickyChapterStrip,
+            { backgroundColor: theme.background, borderBottomColor: theme.border },
+          ]}
+        >
+          <Text
+            style={[styles.stickyChapterLabel, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            {stickyChapterLabel}
+          </Text>
+          <Text
+            style={[styles.stickyChapterTime, { color: theme.textTertiary }]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            ~{chapterMinutesLeft} min left
+          </Text>
+        </View>
+      ) : null}
+
       {/* ── Reading Body ───────────────────────────────────────────────── */}
       {loading ? (
-        <View style={styles.centerLoading}>
-          <ActivityIndicator color={theme.accentMuted} />
+        <View style={styles.skeletonWrap}>
+          <ReaderSkeleton />
         </View>
       ) : !isScripture && blocks.length === 0 && libraryBook?.syncStatus === 'needs_source_file' ? (
         <View style={[styles.centerLoading, { paddingHorizontal: spacing.xl, gap: spacing.md }]}>
@@ -1995,34 +2622,120 @@ export function ReadingView({
           ) : null}
         </View>
       ) : (
-        <FlatList
-          ref={listRef}
-          data={blocks}
-          keyExtractor={(item) => item.id}
-          style={styles.passageList}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentContainerStyle={[
-            styles.passageListContent,
-            {
-              paddingHorizontal: horizontalPad,
-              paddingBottom: Platform.OS === 'web' ? 150 : 36,
-            },
-          ]}
-          renderItem={renderBlockItem}
-          ListFooterComponent={listFooter}
-          initialNumToRender={18}
-          maxToRenderPerBatch={14}
-          windowSize={9}
-          viewabilityConfig={viewabilityConfig}
-          onViewableItemsChanged={onViewableItemsChanged}
-          onScrollToIndexFailed={(info) => {
-            listRef.current?.scrollToOffset({
-              offset: info.averageItemLength * info.index,
-              animated: false,
-            });
-          }}
-        />
+        <View style={styles.readerBodyWrap}>
+          <ReaderGestureLayer
+            enabled={!selection}
+            onSwipePrevChapter={goPrevChapter}
+            onSwipeNextChapter={goNextChapter}
+            fontSize={prefs.fontSize}
+            onPreviewFontSize={(px) => {
+              setPrefs((p) => ({ ...p, fontSize: px }));
+              showPinchHud(px);
+            }}
+            onCommitFontSize={(px) => {
+              updatePrefs({ fontSize: px });
+              showPinchHud(px);
+            }}
+          >
+            <FlatList
+              ref={listRef}
+              data={blocks}
+              keyExtractor={(item) => item.id}
+              style={styles.passageList}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={[
+                styles.passageListContent,
+                {
+                  paddingHorizontal: horizontalPad,
+                  paddingBottom: Platform.OS === 'web' ? 150 : 36,
+                },
+              ]}
+              renderItem={renderBlockItem}
+              ListFooterComponent={listFooter}
+              initialNumToRender={18}
+              maxToRenderPerBatch={14}
+              windowSize={9}
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
+              onScrollToIndexFailed={(info) => {
+                listRef.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: false,
+                });
+              }}
+            />
+          </ReaderGestureLayer>
+
+          {/* Optional one-handed edge-tap zones to turn chapters */}
+          {prefs.edgeTapNavigation && !selection ? (
+            <>
+              <Pressable
+                onPress={goPrevChapter}
+                style={styles.edgeZoneLeft}
+                accessibilityLabel="Previous chapter"
+              />
+              <Pressable
+                onPress={goNextChapter}
+                style={styles.edgeZoneRight}
+                accessibilityLabel="Next chapter"
+              />
+            </>
+          ) : null}
+
+          {/* Floating pinch-to-zoom font HUD */}
+          {pinchHudPx != null ? (
+            <View
+              style={[
+                styles.pinchHud,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <Pressable
+                onPress={() => {
+                  const next = Math.max(14, prefs.fontSize - 1);
+                  updatePrefs({ fontSize: next });
+                  showPinchHud(next);
+                }}
+                hitSlop={6}
+                style={styles.pinchHudBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease text size"
+              >
+                <Text
+                  style={[styles.pinchHudText, { color: theme.textPrimary }]}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  A−
+                </Text>
+              </Pressable>
+              <Text
+                style={[styles.pinchHudValue, { color: theme.accent }]}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
+                {pinchHudPx}px
+              </Text>
+              <Pressable
+                onPress={() => {
+                  const next = Math.min(28, prefs.fontSize + 1);
+                  updatePrefs({ fontSize: next });
+                  showPinchHud(next);
+                }}
+                hitSlop={6}
+                style={styles.pinchHudBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Increase text size"
+              >
+                <Text
+                  style={[styles.pinchHudText, { color: theme.textPrimary }]}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  A+
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
       )}
 
       {/* ── Bottom Chrome: Selection Bar OR Quiet Reader Bar ────────────── */}
@@ -2039,6 +2752,7 @@ export function ReadingView({
             hasExistingHighlight={Boolean(selection.existingHighlight)}
             canAdjustPhrase={selection.block.text.length > 24}
             onSelectColor={handleSelectColor}
+            onQuickHighlight={handleQuickHighlight}
             onToggleStyle={handleToggleStyle}
             onStepStartLeft={() =>
               setSelection((s) =>
@@ -2082,10 +2796,16 @@ export function ReadingView({
             onEchoes={() => void handleOpenEchoes()}
             onSendToJournal={() => void handleSendSelectionToJournal()}
             onCopyCitation={() => void handleCopySelectionCitation()}
+            onShareCitation={() => void handleShareSelectionCitation()}
+            onCompareTranslation={
+              isScripture ? () => void handleCompareTranslation(selection.block) : undefined
+            }
+            compareLabel={compareAltLabel}
             onDeleteHighlight={() => void handleDeleteSelectedHighlight()}
             onDismiss={() => setSelection(null)}
             copiedFeedback={copiedFeedback}
             journalSentFeedback={journalSentFeedback}
+            bottomInset={bottomInset}
           />
         </View>
       ) : (
@@ -2113,10 +2833,14 @@ export function ReadingView({
               accessibilityRole="button"
               accessibilityLabel="Restore reader toolbar"
             >
-              <Text style={[styles.progressText, { color: theme.textTertiary }]} numberOfLines={1}>
+              <Text
+                style={[styles.progressText, { color: theme.textTertiary }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
                 {isScripture
-                  ? `${mode.bookName} ${mode.chapter} · Tap anywhere for controls`
-                  : `${progressPct}% · ~${remainingMinutes} min left · Tap anywhere for controls`}
+                  ? `${mode.bookName} ${mode.chapter} · ~${chapterMinutesLeft} min left · Tap for controls`
+                  : `${progressPct}% · ~${chapterMinutesLeft} min left in ch. · Tap for controls`}
               </Text>
             </Pressable>
           ) : (
@@ -2140,10 +2864,7 @@ export function ReadingView({
                 {isScripture ? (
                   <>
                     <Pressable
-                      onPress={() =>
-                        prevScriptureCh > 0 &&
-                        onNavigateChapter?.(mode.bookName, prevScriptureCh)
-                      }
+                      onPress={goPrevChapter}
                       disabled={prevScriptureCh === 0}
                       style={({ pressed }) => [
                         styles.navStepBtn,
@@ -2162,15 +2883,16 @@ export function ReadingView({
                       accessibilityRole="button"
                       accessibilityLabel="Open chapter list"
                     >
-                      <Text style={[styles.posText, { color: theme.textSecondary }]} numberOfLines={1}>
-                        {mode.chapter} / {mode.totalChapters}
+                      <Text
+                        style={[styles.posText, { color: theme.textSecondary }]}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                      >
+                        {mode.chapter}/{mode.totalChapters} · ~{chapterMinutesLeft}m
                       </Text>
                     </Pressable>
                     <Pressable
-                      onPress={() =>
-                        nextScriptureCh > 0 &&
-                        onNavigateChapter?.(mode.bookName, nextScriptureCh)
-                      }
+                      onPress={goNextChapter}
                       disabled={nextScriptureCh === 0}
                       style={({ pressed }) => [
                         styles.navStepBtn,
@@ -2187,7 +2909,7 @@ export function ReadingView({
                 ) : (
                   <>
                     <Pressable
-                      onPress={() => canPrevLibCh && jumpToLibraryChapter(currentChapterIdx - 1)}
+                      onPress={goPrevChapter}
                       disabled={!canPrevLibCh}
                       style={({ pressed }) => [
                         styles.navStepBtn,
@@ -2206,14 +2928,18 @@ export function ReadingView({
                       accessibilityRole="button"
                       accessibilityLabel="Open table of contents"
                     >
-                      <Text style={[styles.posText, { color: theme.textSecondary }]} numberOfLines={1}>
+                      <Text
+                        style={[styles.posText, { color: theme.textSecondary }]}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                      >
                         {chapters.length > 0
-                          ? `Ch ${currentChapterIdx + 1}/${chapters.length} · ${progressPct}%`
-                          : `${progressPct}%`}
+                          ? `Ch ${currentChapterIdx + 1}/${chapters.length} · ~${chapterMinutesLeft}m`
+                          : `${progressPct}% · ~${remainingMinutes}m`}
                       </Text>
                     </Pressable>
                     <Pressable
-                      onPress={() => canNextLibCh && jumpToLibraryChapter(currentChapterIdx + 1)}
+                      onPress={goNextChapter}
                       disabled={!canNextLibCh}
                       style={({ pressed }) => [
                         styles.navStepBtn,
@@ -2265,7 +2991,11 @@ export function ReadingView({
                   accessibilityRole="button"
                   accessibilityLabel="Focus reading mode"
                 >
-                  <Text style={[styles.focusPillText, { color: theme.textSecondary }]} numberOfLines={1}>
+                  <Text
+                    style={[styles.focusPillText, { color: theme.textSecondary }]}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
                     Focus
                   </Text>
                 </Pressable>
@@ -2283,10 +3013,39 @@ export function ReadingView({
         bookTitle={headerTitle}
         bookAuthor={isScripture ? `${mode.translation} Scripture` : libraryBook?.author}
         isScripture={isScripture}
+        currentBookName={isScripture ? mode.bookName : undefined}
         totalChapters={isScripture ? mode.totalChapters : undefined}
         currentChapterNumber={isScripture ? mode.chapter : undefined}
         onSelectScriptureChapter={(ch) =>
           isScripture && onNavigateChapter?.(mode.bookName, ch)
+        }
+        onSelectScriptureBookChapterVerse={
+          isScripture && onNavigateChapter
+            ? (bn, ch, v) => onNavigateChapter(bn, ch, v)
+            : undefined
+        }
+        onLoadBookChapters={
+          isScripture
+            ? async (bn) => {
+                const list = await dataLayer.getChapters(
+                  bn,
+                  mode.kind === 'scripture' ? mode.translation : 'WEB'
+                );
+                return list.length;
+              }
+            : undefined
+        }
+        onLoadChapterVerses={
+          isScripture
+            ? async (bn, ch) => {
+                const list = await dataLayer.getVerses(
+                  bn,
+                  ch,
+                  mode.kind === 'scripture' ? mode.translation : 'WEB'
+                );
+                return list.reduce((mx, v) => Math.max(mx, v.verse_start ?? 0), 0);
+              }
+            : undefined
         }
         chapters={chapters}
         currentChapterIndex={currentChapterIdx}
@@ -2294,6 +3053,8 @@ export function ReadingView({
         onSelectLibraryChapter={jumpToLibraryChapter}
         highlights={highlights}
         bookmarks={bookBookmarks}
+        recentHistory={recentHistory}
+        onSelectRecent={onSelectRecent}
         onJumpToHighlight={handleJumpToHighlight}
         onJumpToBookmark={handleJumpToBookmark}
         onRemoveBookmark={(ref) => void handleRemoveBookmark(ref)}
@@ -2338,11 +3099,60 @@ export function ReadingView({
         passageExcerpt={echoesState.excerpt}
         loading={echoesState.loading}
         result={echoesState.result}
+        onCancel={handleCancelEchoes}
         onOpenCard={handleOpenEchoCard}
         onSendToJournal={(quote, src) => {
           void dataLayer.appendQuoteToJournal(quote, src);
+          showToast({ message: 'Sent echo to Journal', tone: 'success' });
         }}
-        onClose={() => setEchoesState((prev) => ({ ...prev, visible: false }))}
+        pinnedCardKeys={new Set(pinnedEchoMap.keys())}
+        onTogglePinCard={(card) => void handleTogglePinEchoCard(card)}
+        onDismissCard={handleDismissEchoCard}
+        onClose={() => {
+          echoesAbortRef.current?.abort();
+          setEchoesState((prev) => ({ ...prev, visible: false, loading: false }));
+        }}
+        bottomInset={bottomInset}
+      />
+
+      {/* ── Compare Translation / Cross-Ref / Footnote Popover ─────────── */}
+      <ReferencePreviewPopover
+        visible={previewState.visible}
+        mode={previewState.mode}
+        title={previewState.title}
+        subtitle={previewState.subtitle}
+        bodyText={previewState.bodyText}
+        loading={previewState.loading}
+        primaryLabel={previewState.primaryLabel}
+        primaryText={previewState.primaryText}
+        alternateLabel={previewState.alternateLabel}
+        alternateText={previewState.alternateText}
+        onSwitchTranslation={
+          previewState.targetTranslation && onChangeTranslation
+            ? () => {
+                onChangeTranslation(previewState.targetTranslation!);
+                setPreviewState((prev) => ({ ...prev, visible: false }));
+              }
+            : undefined
+        }
+        onOpenInWord={
+          previewState.targetRef
+            ? () => {
+                handleNavigateScriptureRef(previewState.targetRef!);
+                setPreviewState((prev) => ({ ...prev, visible: false }));
+              }
+            : undefined
+        }
+        onCopy={() => {
+          const text = previewState.mode === 'compare'
+            ? `${previewState.title} (${previewState.primaryLabel})\n${previewState.primaryText ?? ''}\n\n(${previewState.alternateLabel})\n${previewState.alternateText ?? ''}`
+            : `${previewState.title}\n${previewState.bodyText ?? ''}`;
+          void copyTextToClipboard(text).then((ok) => {
+            if (ok) showToast({ message: 'Copied preview', tone: 'success' });
+          });
+        }}
+        onClose={() => setPreviewState((prev) => ({ ...prev, visible: false }))}
+        theme={theme}
         bottomInset={bottomInset}
       />
     </View>
@@ -2783,5 +3593,132 @@ const styles = StyleSheet.create({
   focusPillText: {
     fontFamily: fontFamilies.sansMedium,
     fontSize: 12,
+  },
+  topLeftGroup: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  historyBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  historyNavBtn: {
+    width: 28,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  findLoadingInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stopFindBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  stopFindText: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 11.5,
+  },
+  stickyChapterStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  stickyChapterLabel: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 11.5,
+  },
+  stickyChapterTime: {
+    flexShrink: 0,
+    fontFamily: fontFamilies.sans,
+    fontSize: 11,
+  },
+  skeletonWrap: {
+    flex: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+  },
+  readerBodyWrap: {
+    flex: 1,
+    position: 'relative',
+  },
+  verseGutter: {
+    width: 34,
+    paddingRight: 6,
+    paddingTop: 5,
+    alignItems: 'flex-end',
+    flexShrink: 0,
+    gap: 2,
+  },
+  gutterIndicators: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  gutterDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  gutterNoteGlyph: {
+    fontSize: 9.5,
+    lineHeight: 11,
+  },
+  edgeZoneLeft: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 28,
+    zIndex: 5,
+  },
+  edgeZoneRight: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: 28,
+    zIndex: 5,
+  },
+  pinchHud: {
+    position: 'absolute',
+    top: spacing.md,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    zIndex: 20,
+  },
+  pinchHudBtn: {
+    minWidth: 34,
+    minHeight: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinchHudText: {
+    fontFamily: fontFamilies.serifSemibold,
+    fontSize: 15,
+  },
+  pinchHudValue: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 12.5,
+    minWidth: 36,
+    textAlign: 'center',
   },
 });

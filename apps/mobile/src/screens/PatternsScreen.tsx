@@ -3,13 +3,14 @@
  * `@resonance/screens` PatternsScreen, backed by MobileDataLayer (local SQLite).
  */
 
-import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
 import { DataLayerProvider } from '@resonance/core/data-layer-context';
 import { PatternsScreen as SharedPatternsScreen } from '@resonance/screens';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   layout,
   radii,
@@ -18,7 +19,6 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 import { MobileDataLayer } from '../data/mobileDataLayer';
-import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
 import {
   HeaderEngineDownloadPill,
@@ -31,17 +31,22 @@ export function PatternsScreen(): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useMemo(() => new MobileDataLayer(), []);
-
-  const hasKey = useOpenRouterStore((s) => s.hasKey);
-  const routingMode = useOpenRouterStore((s) => s.routingMode);
-  const features = useOpenRouterStore((s) => s.features);
-  const diaryUnlocked =
-    hasKey &&
-    routingMode === 'cloud_with_fallback' &&
-    (features.voice || features.photosAndVideos);
+  const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
 
   const allMedia = useDiaryMediaStore((s) => s.allMedia);
   const people = useDiaryMediaStore((s) => s.people);
+
+  // Re-tapping active Patterns tab scrolls back to top
+  useEffect(() => {
+    const unsub = (
+      navigation as unknown as {
+        addListener?: (event: string, cb: () => void) => () => void;
+      }
+    ).addListener?.('tabPress', () => {
+      setScrollToTopSignal((n) => n + 1);
+    });
+    return () => unsub?.();
+  }, [navigation]);
 
   useEffect(() => {
     navigation.setOptions({
@@ -57,18 +62,28 @@ export function PatternsScreen(): ReactNode {
   }, [navigation]);
 
   const handleNavigateToBook = useCallback(
-    (bookId: string, chapter?: number, verse?: number) => {
+    (bookId: string, chapter?: number, verse?: number, passageId?: number) => {
       (navigation as { navigate: (name: string, params?: unknown) => void }).navigate(
         'Word',
-        { bookId, chapter, verse }
+        { bookId, chapter, verse, passageId }
       );
     },
     [navigation],
   );
 
-  const handleNavigateToJournal = useCallback(() => {
-    navigation.navigate('Journal' as never);
-  }, [navigation]);
+  const handleNavigateToJournal = useCallback(
+    (focusSegmentId?: string) => {
+      if (focusSegmentId) {
+        (navigation as { navigate: (name: string, params?: unknown) => void }).navigate(
+          'Journal',
+          { focusSegmentId }
+        );
+      } else {
+        navigation.navigate('Journal' as never);
+      }
+    },
+    [navigation],
+  );
 
   const handleFilterPerson = useCallback(
     (personId: string) => {
@@ -84,12 +99,21 @@ export function PatternsScreen(): ReactNode {
   const photoCount = allMedia.filter((m) => m.kind === 'photo').length;
   const videoCount = allMedia.filter((m) => m.kind === 'video').length;
 
+  // Unlocked for all users (local media & people directory require no cloud key)
   const peopleBanner =
-    diaryUnlocked && (allMedia.length > 0 || people.length > 0) ? (
+    allMedia.length > 0 || people.length > 0 ? (
       <View style={styles.peopleCard}>
         <View style={styles.peopleHeader}>
-          <Text style={styles.peopleTitle}>People & Moments</Text>
-          <Text style={styles.peopleStats}>
+          <Text
+            style={styles.peopleTitle}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+          >
+            People & Moments
+          </Text>
+          <Text
+            style={styles.peopleStats}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
             {voiceCount} voice · {photoCount} photos · {videoCount} videos
           </Text>
         </View>
@@ -107,14 +131,21 @@ export function PatternsScreen(): ReactNode {
                 accessibilityLabel={`Filter journal by ${p.name}`}
               >
                 <Feather name="user" size={12} color={colors.accent} />
-                <Text style={styles.personChipText} numberOfLines={1}>
+                <Text
+                  style={styles.personChipText}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
                   {p.name} ({p.memoryCount ?? 0})
                 </Text>
               </Pressable>
             ))}
           </View>
         ) : (
-          <Text style={styles.peopleHint}>
+          <Text
+            style={styles.peopleHint}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
             Tag people on photos, videos, or voice notes in Journal to trace seasons with them.
           </Text>
         )}
@@ -127,6 +158,7 @@ export function PatternsScreen(): ReactNode {
         <SharedPatternsScreen
           onNavigateToBook={handleNavigateToBook}
           onNavigateToJournal={handleNavigateToJournal}
+          scrollToTopSignal={scrollToTopSignal}
           headerBanner={peopleBanner}
         />
       </DataLayerProvider>

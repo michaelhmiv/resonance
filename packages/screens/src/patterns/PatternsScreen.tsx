@@ -13,10 +13,10 @@
  * against local SQLite while web uses the shared concordance engine via API.
  */
 
-import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -38,21 +38,26 @@ import {
   type PatternTheme,
   type PatternTimeframe,
   type PatternsSummary,
+  type PinnedEcho,
 } from '@resonance/core';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
+  useReducedMotion,
   useThemeColors,
   webFontWeight,
   type ThemeColors,
 } from '@resonance/theme';
+import { PatternsSkeleton, showToast } from '@resonance/ui';
 import { ExploreBookshelfLens } from './ExploreBookshelfLens';
 import { ThreadsLens } from './ThreadsLens';
 import { ActivityLens } from './ActivityLens';
 import { SpineKeyModal } from './SpineKeyModal';
 
 export interface PatternsScreenProps {
-  onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
-  onNavigateToJournal?: () => void;
+  onNavigateToBook?: (bookId: string, chapter?: number, verse?: number, passageId?: number) => void;
+  onNavigateToJournal?: (segmentId?: string) => void;
+  scrollToTopSignal?: number;
   /** Optional mobile banner rendered at the top of the scrollable content. */
   headerBanner?: ReactNode;
 }
@@ -60,8 +65,9 @@ export interface PatternsScreenProps {
 type PatternsLens = 'threads' | 'explore' | 'activity';
 
 const TIMEFRAMES: readonly { id: PatternTimeframe; label: string }[] = [
-  { id: '30d', label: '30d' },
-  { id: '90d', label: '90d' },
+  { id: '7d', label: 'Week' },
+  { id: '30d', label: 'Month' },
+  { id: '1y', label: 'Year' },
   { id: 'all', label: 'All' },
 ];
 
@@ -73,26 +79,42 @@ const LENSES: readonly { id: PatternsLens; label: string }[] = [
 
 export function PatternsScreen({
   onNavigateToBook,
+  onNavigateToJournal,
+  scrollToTopSignal,
   headerBanner,
 }: PatternsScreenProps = {}): ReactNode {
   const colors = useThemeColors();
+  const reducedMotion = useReducedMotion();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useDataLayer();
+  const scrollRef = useRef<ScrollView | null>(null);
   const [lens, setLens] = useState<PatternsLens>('explore');
   const [timeframe, setTimeframe] = useState<PatternTimeframe>('30d');
   const [spineKeyOpen, setSpineKeyOpen] = useState(false);
 
   const [summary, setSummary] = useState<PatternsSummary | null>(null);
+  const [pinnedEchoes, setPinnedEchoes] = useState<PinnedEcho[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dayDetail, setDayDetail] = useState<PatternDayDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingDay, setLoadingDay] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentMonth, setCurrentMonth] = useState(new Date());
 
-  const loadSummary = useCallback(async () => {
+  const loadPinnedEchoes = useCallback(async () => {
+    if (!dataLayer.getPinnedEchoes) return;
+    try {
+      const rows = await dataLayer.getPinnedEchoes();
+      setPinnedEchoes(rows);
+    } catch {
+      // Non-fatal
+    }
+  }, [dataLayer]);
+
+  const loadSummary = useCallback(async (opts?: { silent?: boolean }) => {
     const { start, end } = monthWindow(currentMonth);
-    setLoading(true);
+    if (!opts?.silent) setLoading(true);
     setError(null);
 
     try {
@@ -115,13 +137,53 @@ export function PatternsScreen({
       );
       if (fallback) setSummary(fallback);
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [currentMonth, timeframe, dataLayer]);
 
   useEffect(() => {
     void loadSummary();
-  }, [loadSummary]);
+    void loadPinnedEchoes();
+  }, [loadSummary, loadPinnedEchoes]);
+
+  useEffect(() => {
+    if (!scrollToTopSignal) return;
+    scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+  }, [scrollToTopSignal, reducedMotion]);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([loadSummary({ silent: true }), loadPinnedEchoes()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadSummary, loadPinnedEchoes]);
+
+  const handleUnpinEcho = useCallback(
+    async (id: string) => {
+      const removed = pinnedEchoes.find((p) => p.id === id) ?? null;
+      setPinnedEchoes((prev) => prev.filter((p) => p.id !== id));
+      try {
+        await dataLayer.unpinEcho?.(id);
+        if (removed) {
+          showToast({
+            message: 'Removed saved echo',
+            actionLabel: 'Undo',
+            onAction: () => {
+              setPinnedEchoes((prev) => [removed, ...prev]);
+              void dataLayer.pinEcho?.(removed);
+            },
+          });
+        }
+      } catch {
+        if (removed) {
+          setPinnedEchoes((prev) => [removed, ...prev]);
+        }
+      }
+    },
+    [pinnedEchoes, dataLayer],
+  );
 
   const handleSelectDay = useCallback(
     async (day: PatternDaySummary) => {
@@ -195,8 +257,8 @@ export function PatternsScreen({
 
   if (loading && !summary) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="small" color={colors.accent} />
+      <View style={styles.screen}>
+        <PatternsSkeleton />
       </View>
     );
   }
@@ -205,7 +267,13 @@ export function PatternsScreen({
     <View style={styles.screen}>
       {/* Top Controls: Timeframe Pill + "?" Spine Key Button */}
       <View style={styles.controlsBar}>
-        <Text style={styles.controlsTitle} numberOfLines={1}>Patterns</Text>
+        <Text
+          style={styles.controlsTitle}
+          numberOfLines={1}
+          maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+        >
+          Patterns
+        </Text>
         <View style={styles.controlsRight}>
           <View style={styles.timeframePill}>
             {TIMEFRAMES.map((tf) => {
@@ -222,7 +290,10 @@ export function PatternsScreen({
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <Text style={[styles.tfBtnText, active && styles.tfBtnTextActive]}>
+                  <Text
+                    style={[styles.tfBtnText, active && styles.tfBtnTextActive]}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
                     {tf.label}
                   </Text>
                 </Pressable>
@@ -236,7 +307,7 @@ export function PatternsScreen({
             accessibilityRole="button"
             accessibilityLabel="Bookshelf key"
           >
-            <Text style={styles.helpBtnText}>?</Text>
+            <Text style={styles.helpBtnText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>?</Text>
           </Pressable>
         </View>
       </View>
@@ -257,7 +328,11 @@ export function PatternsScreen({
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
-              <Text style={[styles.lensTabText, active && styles.lensTabTextActive]} numberOfLines={1}>
+              <Text
+                style={[styles.lensTabText, active && styles.lensTabTextActive]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+              >
                 {item.label}
               </Text>
             </Pressable>
@@ -266,9 +341,18 @@ export function PatternsScreen({
       </View>
 
       <ScrollView
+        ref={scrollRef}
         style={styles.container}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={colors.accent}
+            colors={[colors.accent]}
+          />
+        }
       >
         {headerBanner}
         {lens === 'explore' ? (
@@ -282,8 +366,11 @@ export function PatternsScreen({
           <ThreadsLens
             summary={summary}
             error={error}
+            pinnedEchoes={pinnedEchoes}
+            onUnpinEcho={(id) => void handleUnpinEcho(id)}
             onFeedback={handleFeedback}
             onNavigateToBook={onNavigateToBook}
+            onNavigateToJournal={onNavigateToJournal}
           />
         ) : (
           <ActivityLens
@@ -305,6 +392,7 @@ export function PatternsScreen({
             onSelectDay={handleSelectDay}
             onFeedback={handleFeedback}
             onNavigateToBook={onNavigateToBook}
+            onNavigateToJournal={onNavigateToJournal}
           />
         )}
       </ScrollView>

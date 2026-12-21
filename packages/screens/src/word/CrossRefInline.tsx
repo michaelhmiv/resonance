@@ -19,6 +19,7 @@ interface CrossRefInlineProps {
   refs?: string[];
   loadRefs: (refs: string[]) => Promise<Record<string, string[]>>;
   onNavigate: (ref: string) => void;
+  onPreviewRef?: (ref: string) => void;
 }
 
 export const CrossRefInline = memo(function CrossRefInline({
@@ -26,6 +27,7 @@ export const CrossRefInline = memo(function CrossRefInline({
   refs: cachedRefs,
   loadRefs,
   onNavigate,
+  onPreviewRef,
 }: CrossRefInlineProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -85,7 +87,7 @@ export const CrossRefInline = memo(function CrossRefInline({
             refs.map((ref) => (
               <Pressable
                 key={ref}
-                onPress={() => onNavigate(ref)}
+                onPress={() => (onPreviewRef ? onPreviewRef(ref) : onNavigate(ref))}
                 hitSlop={6}
                 style={({ pressed }) => [styles.refRow, pressed && styles.pressed]}
                 accessibilityRole="link"

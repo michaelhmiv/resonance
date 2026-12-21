@@ -4,6 +4,7 @@ import {
   SaveHighlightInput,
   UpdateHighlightPatch,
   Highlight,
+  PinnedEcho,
   Translation,
   SearchScope,
   SearchMode,
@@ -23,7 +24,11 @@ import {
   PatternFeedbackInput,
   EmbeddingModelId,
 } from '@resonance/core';
-import { reconstructBookDocument, searchBlocksKeyword } from '@resonance/core';
+import {
+  reconstructBookDocument,
+  resolveBibleBookName,
+  searchBlocksKeyword,
+} from '@resonance/core';
 import { getDatabase } from '../db/database';
 import { useJournalStore } from '../journal/journalStore';
 import { getBooks, getChapters, getVerses, searchPassages } from '../db/queries/bibleQueries';
@@ -50,6 +55,9 @@ import {
   getCrossReferencesBatch,
   getReadingProgress,
   saveReadingProgress,
+  getPinnedEchoes as getPinnedEchoRows,
+  upsertPinnedEcho,
+  removePinnedEcho,
 } from '../db/queries/readingQueries';
 import { useSettingsStore } from '../settings/settingsStore';
 import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
@@ -102,17 +110,18 @@ export class MobileDataLayer implements DataLayer {
     query: string,
     scope: SearchScope,
     mode: SearchMode = 'hybrid',
-    options?: { bookId?: string; limit?: number }
+    options?: { bookId?: string; limit?: number; signal?: AbortSignal }
   ): Promise<PassageHit[]> {
     const limit = options?.limit ?? 60;
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed || options?.signal?.aborted) return [];
 
     if (mode === 'keyword') {
       return searchPassages(trimmed, scope, options);
     }
 
-    const semanticRaw = await searchLibrarySemantic(trimmed, scope, limit);
+    const semanticRaw = await searchLibrarySemantic(trimmed, scope, limit, options?.signal);
+    if (options?.signal?.aborted) return [];
     const semanticHits: PassageHit[] = semanticRaw.map((m) => {
       const refMatch = m.translation ? /^(.+?)\s+(\d+):(\d+)/.exec(m.source) : null;
       return {
@@ -179,10 +188,89 @@ export class MobileDataLayer implements DataLayer {
   async searchInBook(
     bookId: string,
     query: string,
-    mode: 'keyword' | 'semantic' = 'keyword'
+    mode: 'keyword' | 'semantic' = 'keyword',
+    options?: { translation?: Translation; signal?: AbortSignal }
   ): Promise<InBookSearchHit[]> {
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed || options?.signal?.aborted) return [];
+
+    // Full-book Scripture search (#70) when bookId is a Bible book name or `<TRANS>_<Book>`
+    const strippedBible = bookId.replace(/^[A-Z]+_/, '').replace(/_/g, ' ');
+    const canonicalBible = resolveBibleBookName(strippedBible);
+    if (canonicalBible) {
+      const translation: Translation = options?.translation ?? 'WEB';
+      const targetBookId = `${translation}_${canonicalBible.replace(/\s+/g, '_')}`;
+      if (mode === 'semantic') {
+        const semHits = await searchInBookSemantic(targetBookId, trimmed, 40, options?.signal);
+        if (options?.signal?.aborted) return [];
+        if (semHits.length > 0) {
+          return semHits.map((hit) => {
+            const m = /^.+?\s+(\d+):(\d+)/.exec(hit.source);
+            const ch = m ? parseInt(m[1], 10) : 1;
+            const v = m ? parseInt(m[2], 10) : 1;
+            return {
+              blockId: `v:${hit.passageId}`,
+              anchorRef: `${canonicalBible} ${ch}:${v}`,
+              passageId: hit.passageId,
+              chapterIndex: ch - 1,
+              chapterTitle: `${canonicalBible} ${ch}`,
+              blockIndex: Math.max(0, v - 1),
+              snippet: hit.text.slice(0, 140) + (hit.text.length > 140 ? '…' : ''),
+              matchStart: 0,
+              matchEnd: 0,
+              score: hit.similarity,
+              mode: 'semantic',
+            };
+          });
+        }
+      }
+
+      const db = getDatabase();
+      if (!db) return [];
+      const qLower = trimmed.toLowerCase();
+      try {
+        const rows = await db.getAllAsync<{
+          id: number;
+          chapter: number | null;
+          verse_start: number | null;
+          text: string;
+        }>(
+          `SELECT id, chapter, verse_start, text
+           FROM passages
+           WHERE translation = ? AND book_id = ? AND LOWER(text) LIKE ?
+           ORDER BY chapter, verse_start
+           LIMIT 80;`,
+          [translation, targetBookId, `%${qLower}%`]
+        );
+        return rows.map((row) => {
+          const ch = row.chapter ?? 1;
+          const v = row.verse_start ?? 1;
+          const lower = row.text.toLowerCase();
+          const idx = lower.indexOf(qLower);
+          const snipStart = Math.max(0, idx - 36);
+          const rawSnip = row.text.slice(snipStart, snipStart + 140);
+          const prefix = snipStart > 0 ? '…' : '';
+          const suffix = snipStart + 140 < row.text.length ? '…' : '';
+          const relStart = idx >= 0 ? prefix.length + (idx - snipStart) : 0;
+          return {
+            blockId: `v:${row.id}`,
+            anchorRef: `${canonicalBible} ${ch}:${v}`,
+            passageId: row.id,
+            chapterIndex: ch - 1,
+            chapterTitle: `${canonicalBible} ${ch}`,
+            blockIndex: Math.max(0, v - 1),
+            snippet: `${prefix}${rawSnip}${suffix}`,
+            matchStart: relStart,
+            matchEnd: idx >= 0 ? relStart + trimmed.length : 0,
+            score: 1,
+            mode: 'keyword',
+          };
+        });
+      } catch {
+        return [];
+      }
+    }
+
     const passages = await getLibraryPassages(bookId);
     const doc = reconstructBookDocument(bookId, passages);
 
@@ -190,7 +278,8 @@ export class MobileDataLayer implements DataLayer {
       return searchBlocksKeyword(doc.blocks, doc.chapters, trimmed);
     }
 
-    const semHits = await searchInBookSemantic(bookId, trimmed, 30);
+    const semHits = await searchInBookSemantic(bookId, trimmed, 30, options?.signal);
+    if (options?.signal?.aborted) return [];
     if (semHits.length === 0) {
       return searchBlocksKeyword(doc.blocks, doc.chapters, trimmed);
     }
@@ -383,6 +472,8 @@ export class MobileDataLayer implements DataLayer {
   async getAllHighlights(options?: {
     color?: string;
     tag?: string;
+    bookId?: string;
+    hasNote?: boolean;
     query?: string;
   }): Promise<Highlight[]> {
     return getAllFullHighlights(options);
@@ -498,17 +589,47 @@ export class MobileDataLayer implements DataLayer {
 
   async findResonance(
     journalText: string,
-    segmentId?: string
+    segmentId?: string,
+    options?: { signal?: AbortSignal }
   ): Promise<ResonanceResult | null> {
-    return findResonance(journalText, segmentId) as Promise<ResonanceResult | null>;
+    return findResonance(
+      journalText,
+      options?.signal ? { segmentId: segmentId ?? undefined, signal: options.signal } : segmentId
+    ) as Promise<ResonanceResult | null>;
   }
 
   async findPassageEchoes(
     passageText: string,
     sourceRef: string,
-    options?: { bookId?: string; excludePassageId?: number | null }
+    options?: { bookId?: string; excludePassageId?: number | null; signal?: AbortSignal }
   ): Promise<ResonanceResult | null> {
     return findPassageEchoes(passageText, sourceRef, options);
+  }
+
+  async getPinnedEchoes(): Promise<PinnedEcho[]> {
+    return getPinnedEchoRows();
+  }
+
+  async pinEcho(
+    echo: Omit<PinnedEcho, 'created_at' | 'updated_at'> & {
+      created_at?: number;
+      updated_at?: number;
+    }
+  ): Promise<PinnedEcho> {
+    const now = Date.now();
+    const row: PinnedEcho = {
+      ...echo,
+      created_at: echo.created_at ?? now,
+      updated_at: echo.updated_at ?? now,
+    };
+    await upsertPinnedEcho(row);
+    notifyDurableDataChanged('pinned_echoes');
+    return row;
+  }
+
+  async unpinEcho(id: string): Promise<void> {
+    await removePinnedEcho(id);
+    notifyDurableDataChanged('pinned_echoes');
   }
 
   async storeSegmentVector(segmentId: string, text: string): Promise<void> {

@@ -47,6 +47,8 @@ interface BookJoinedRow {
   ocr_required: number | null;
   sync_status?: string | null;
   source_origin?: string | null;
+  cover_uri?: string | null;
+  cover_color?: string | null;
 }
 
 interface PersonalBookFullRow extends BookJoinedRow {
@@ -149,6 +151,8 @@ function rowToLibraryBook(r: BookJoinedRow): LibraryBook {
     ocrRequired: r.ocr_required === 1,
     syncStatus: isPersonal ? normalizeSyncStatus(r.sync_status) : null,
     sourceOrigin: isPersonal ? normalizeSourceOrigin(r.source_origin) : null,
+    coverUri: r.cover_uri ?? null,
+    coverColor: r.cover_color ?? null,
   };
 }
 
@@ -180,6 +184,8 @@ function rowToPersonalMeta(r: PersonalBookFullRow): PersonalWorkMetadata {
     ocrRequired: r.ocr_required === 1,
     warnings: safeParseStringArray(r.warnings_json),
     importedAt: r.imported_at,
+    coverUri: r.cover_uri ?? null,
+    coverColor: r.cover_color ?? null,
     updatedAt: r.updated_at,
   };
 }
@@ -193,6 +199,7 @@ const PERSONAL_BOOK_SELECT_COLS = `
   pb.notes, pb.include_in_resonance, pb.embedding_status,
   pb.embedded_chunks, pb.total_chunks, pb.embedding_model,
   pb.last_error, pb.ocr_required, pb.warnings_json,
+  pb.cover_uri, pb.cover_color,
   pb.imported_at, pb.updated_at
 `;
 
@@ -210,7 +217,7 @@ export async function getLibraryPackages(): Promise<LibraryPackage[]> {
               pb.source_format, pb.collection, pb.tags_json, pb.notes,
               pb.include_in_resonance, pb.embedding_status,
               pb.embedded_chunks, pb.total_chunks, pb.ocr_required,
-              pb.sync_status, pb.source_origin
+              pb.sync_status, pb.source_origin, pb.cover_uri, pb.cover_color
        FROM books b
        LEFT JOIN personal_books pb ON pb.book_id = b.id
        WHERE b.type = 'voice'
@@ -253,7 +260,7 @@ export async function getLibraryBook(bookId: string): Promise<LibraryBook | null
               pb.source_format, pb.collection, pb.tags_json, pb.notes,
               pb.include_in_resonance, pb.embedding_status,
               pb.embedded_chunks, pb.total_chunks, pb.ocr_required,
-              pb.sync_status, pb.source_origin
+              pb.sync_status, pb.source_origin, pb.cover_uri, pb.cover_color
        FROM books b
        LEFT JOIN personal_books pb ON pb.book_id = b.id
        WHERE b.id = ? AND b.type = 'voice';`,
@@ -444,6 +451,8 @@ export interface SavePersonalWorkInput {
   ocrRequired: boolean;
   warnings: string[];
   chunks: ChunkedPassage[];
+  coverUri?: string | null;
+  coverColor?: string | null;
   importedAt?: number;
   updatedAt?: number;
 }
@@ -512,8 +521,8 @@ export async function savePersonalWork(
          collection, tags_json, notes,
          include_in_resonance, embedding_status, embedded_chunks,
          total_chunks, embedding_model, last_error, ocr_required,
-         warnings_json, imported_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?);`,
+         warnings_json, cover_uri, cover_color, imported_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?, ?, ?);`,
       [
         input.bookId,
         input.sourceFormat,
@@ -533,6 +542,8 @@ export async function savePersonalWork(
         input.chunks.length,
         input.ocrRequired ? 1 : 0,
         JSON.stringify(input.warnings),
+        input.coverUri ?? null,
+        input.coverColor ?? null,
         importedAt,
         updatedAt,
       ]
@@ -584,6 +595,10 @@ export async function updatePersonalWorkMetadata(
     patch.includeInResonance !== undefined
       ? patch.includeInResonance
       : existing.includeInResonance;
+  const nextCoverUri =
+    patch.coverUri !== undefined ? patch.coverUri : (existing.coverUri ?? null);
+  const nextCoverColor =
+    patch.coverColor !== undefined ? patch.coverColor : (existing.coverColor ?? null);
   const nextPackageId = personalPackageIdForCollection(nextCollection);
   const now = Date.now();
 
@@ -596,13 +611,16 @@ export async function updatePersonalWorkMetadata(
     );
     await db.runAsync(
       `UPDATE personal_books
-       SET collection = ?, tags_json = ?, notes = ?, include_in_resonance = ?, updated_at = ?
+       SET collection = ?, tags_json = ?, notes = ?, include_in_resonance = ?,
+           cover_uri = ?, cover_color = ?, updated_at = ?
        WHERE book_id = ?;`,
       [
         nextCollection,
         JSON.stringify(nextTags),
         nextNotes,
         nextInclude ? 1 : 0,
+        nextCoverUri,
+        nextCoverColor,
         now,
         bookId,
       ]
@@ -635,6 +653,16 @@ export async function deletePersonalWork(bookId: string): Promise<boolean> {
         }
       } catch {
         // non-fatal file cleanup
+      }
+    }
+    if (existing?.coverUri && existing.coverUri.includes('personal_library/covers/')) {
+      try {
+        const info = await FileSystem.getInfoAsync(existing.coverUri);
+        if (info.exists) {
+          await FileSystem.deleteAsync(existing.coverUri, { idempotent: true });
+        }
+      } catch {
+        // non-fatal cover cleanup
       }
     }
     return true;

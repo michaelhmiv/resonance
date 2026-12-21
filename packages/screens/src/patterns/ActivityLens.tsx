@@ -3,7 +3,7 @@
  * connections attached directly to each trace.
  */
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,9 +11,12 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useDataLayer } from '@resonance/core/data-layer-context';
 import {
+  computeWritingStreaksAndHeatmap,
   emptyActivityCounts,
   parseVerseRefParts,
+  toParentDate,
   type PatternActivityCounts,
   type PatternActivityType,
   type PatternConnection,
@@ -22,8 +25,10 @@ import {
   type PatternDaySummary,
   type PatternFeedbackInput,
   type PatternsSummary,
+  type HeatmapCell,
 } from '@resonance/core';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   useThemeColors,
   webFontWeight,
@@ -41,6 +46,7 @@ interface ActivityLensProps {
   onSelectDay: (day: PatternDaySummary) => void;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+  onNavigateToJournal?: (segmentId?: string) => void;
 }
 
 const ACTIVITY_LABELS: Record<PatternActivityType, string> = {
@@ -86,15 +92,104 @@ export function ActivityLens({
   onSelectDay,
   onFeedback,
   onNavigateToBook,
+  onNavigateToJournal,
 }: ActivityLensProps): ReactNode {
   const colors = useThemeColors();
+  const dataLayer = useDataLayer();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const calStyles = useMemo(() => createCalStyles(colors), [colors]);
+  const [entryDates, setEntryDates] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    dataLayer
+      .loadSegments()
+      .then((segs) => {
+        if (!active) return;
+        const dates: string[] = [];
+        for (const s of segs) {
+          if (s.deleted_at) continue;
+          if (s.segment_type === 'text' && (!s.text || !s.text.trim())) continue;
+          if (s.parent_date) dates.push(s.parent_date);
+        }
+        setEntryDates(dates);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [dataLayer, summary?.window.start, summary?.window.end]);
+
+  const rhythm = useMemo(
+    () => computeWritingStreaksAndHeatmap(entryDates, toParentDate(), 12),
+    [entryDates],
+  );
+
+  const heatmapWeeks = useMemo(() => {
+    const weeks: HeatmapCell[][] = [];
+    for (let i = 0; i < rhythm.cells.length; i += 7) {
+      weeks.push(rhythm.cells.slice(i, i + 7));
+    }
+    return weeks;
+  }, [rhythm.cells]);
 
   return (
     <View style={styles.root}>
+      {/* Compact 12-week Writing Rhythm Heatmap (#46) */}
+      <View style={styles.card}>
+        <View style={styles.rhythmHeader}>
+          <Text style={styles.sectionLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            Writing Rhythm
+          </Text>
+          <Text style={styles.hint} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            {rhythm.currentStreak > 0 ? `${rhythm.currentStreak}d streak · ` : ''}
+            best {rhythm.longestStreak}d · {rhythm.totalDays} days
+          </Text>
+        </View>
+        <View style={styles.heatmapRow}>
+          {heatmapWeeks.map((week, wi) => (
+            <View key={wi} style={styles.heatmapCol}>
+              {week.map((cell) => {
+                const bg =
+                  cell.level === 0
+                    ? colors.background
+                    : cell.level === 1
+                      ? colors.accentSoft
+                      : cell.level === 2
+                        ? '#c9a25a80'
+                        : colors.accent;
+                return (
+                  <Pressable
+                    key={cell.date}
+                    onPress={() =>
+                      onSelectDay({
+                        date: cell.date,
+                        counts: emptyActivityCounts(),
+                        dotTypes: cell.count > 0 ? ['journal'] : [],
+                      })
+                    }
+                    hitSlop={2}
+                    style={[
+                      styles.heatmapCell,
+                      { backgroundColor: bg },
+                      selectedDate === cell.date && { borderColor: colors.textPrimary, borderWidth: 1.2 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${cell.date}: ${cell.count} entries`}
+                  />
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      </View>
+
       <View style={styles.sectionHeaderRow}>
-        <Text style={styles.sectionLabel}>Activity</Text>
+        <Text style={styles.sectionLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          Activity
+        </Text>
         <Legend styles={styles} />
       </View>
 
@@ -118,6 +213,7 @@ export function ActivityLens({
               loading={loadingDay}
               onFeedback={onFeedback}
               onNavigateToBook={onNavigateToBook}
+              onNavigateToJournal={onNavigateToJournal}
               styles={styles}
               accentColor={colors.accent}
             />
@@ -149,6 +245,7 @@ function DayDetailInline({
   loading,
   onFeedback,
   onNavigateToBook,
+  onNavigateToJournal,
   styles,
   accentColor,
 }: {
@@ -157,6 +254,7 @@ function DayDetailInline({
   loading: boolean;
   onFeedback: (input: PatternFeedbackInput) => Promise<void>;
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+  onNavigateToJournal?: (segmentId?: string) => void;
   styles: ReturnType<typeof createStyles>;
   accentColor: string;
 }): ReactNode {
@@ -189,7 +287,21 @@ function DayDetailInline({
         onFeedback={onFeedback}
         onNavigateToBook={onNavigateToBook}
         styles={styles}
-        renderBody={(item) => <Text style={styles.detailBody}>{item.excerpt}</Text>}
+        renderBody={(item) =>
+          onNavigateToJournal ? (
+            <Pressable
+              onPress={() => onNavigateToJournal(item.id)}
+              style={({ pressed }) => [pressed && styles.pressed, { gap: 2 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Open entry in Journal"
+            >
+              <Text style={styles.detailBody}>{item.excerpt}</Text>
+              <Text style={styles.connOpen}>Open in Journal →</Text>
+            </Pressable>
+          ) : (
+            <Text style={styles.detailBody}>{item.excerpt}</Text>
+          )
+        }
       />
       <DetailSection
         title="Reading"
@@ -699,4 +811,30 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.accent,
     },
     connDismiss: { fontFamily: fontFamilies.sans, fontSize: 11.5, color: colors.textTertiary },
+    rhythmHeader: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    heatmapRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 4,
+      paddingTop: 2,
+    },
+    heatmapCol: {
+      flex: 1,
+      gap: 4,
+      alignItems: 'center',
+    },
+    heatmapCell: {
+      width: '100%',
+      maxWidth: 18,
+      aspectRatio: 1,
+      borderRadius: 3,
+      borderWidth: 0.5,
+      borderColor: colors.border,
+    },
   });

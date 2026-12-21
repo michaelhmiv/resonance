@@ -21,6 +21,7 @@ import {
   SettingsIcon,
   TranslationSelector,
   XIcon,
+  type RecentReadingEntry,
 } from '@resonance/ui';
 
 import {
@@ -50,6 +51,12 @@ type ScreenView =
   | { name: 'search' }
   | { name: 'notebook' };
 
+interface HistorySlot extends RecentReadingEntry {
+  mode: ReadingMode;
+  targetVerse?: number;
+  targetPassageId?: number;
+}
+
 export interface WordBackgroundStatus {
   label: string;
   detail?: string;
@@ -67,6 +74,8 @@ interface WordScreenProps {
   onOpenImport?: () => void;
   /** Optional mobile callback to edit metadata on a personal imported book. */
   onEditBookMetadata?: (book: LibraryBook) => void;
+  /** Optional mobile callback to jump to a Journal segment (e.g. from Echoes sheet). */
+  onOpenJournalSegment?: (segmentId: string) => void;
   /** Optional revision counter to refresh the Library browser after imports/edits. */
   libraryRevision?: number;
   /** Incrementing signal (e.g. tapping the active Word tab) returns to the browse list. */
@@ -95,6 +104,7 @@ export function WordScreen({
   onOpenCatalog,
   onOpenImport,
   onEditBookMetadata,
+  onOpenJournalSegment,
   libraryRevision = 0,
   resetSignal = 0,
   backgroundStatus = null,
@@ -119,6 +129,9 @@ export function WordScreen({
     return 'WEB';
   });
   const [view, setView] = useState<ScreenView>({ name: 'browse' });
+  const [historyStack, setHistoryStack] = useState<HistorySlot[]>([]);
+  const [historyIdx, setHistoryIdx] = useState(-1);
+  const navigatingHistoryRef = useRef(false);
   const [lastReadPosition, setLastReadPosition] = useState<{
     bookId: string;
     chapter: number;
@@ -130,6 +143,109 @@ export function WordScreen({
   const chapterCountCacheRef = useRef<Map<string, number>>(new Map());
   const appliedDeepLinkKeyRef = useRef<string | null>(null);
   const prevResetSignalRef = useRef(resetSignal);
+
+  // Record visited reading locations in a max-30 back/forward history stack
+  useEffect(() => {
+    if (view.name !== 'reading') return;
+    if (navigatingHistoryRef.current) {
+      navigatingHistoryRef.current = false;
+      return;
+    }
+    const slot: HistorySlot =
+      view.mode.kind === 'scripture'
+        ? {
+            mode: view.mode,
+            targetVerse: view.targetVerse,
+            bookId: view.mode.bookName,
+            chapter: view.mode.chapter,
+            verse: view.targetVerse,
+            label: view.targetVerse
+              ? `${view.mode.bookName} ${view.mode.chapter}:${view.targetVerse}`
+              : `${view.mode.bookName} ${view.mode.chapter}`,
+            timestamp: Date.now(),
+          }
+        : {
+            mode: view.mode,
+            targetPassageId: view.targetPassageId,
+            bookId: view.mode.bookId,
+            chapter: 1,
+            label: view.mode.bookId.replace(/[-_]/g, ' '),
+            timestamp: Date.now(),
+          };
+    setHistoryStack((prev) => {
+      const base = historyIdx >= 0 ? prev.slice(0, historyIdx + 1) : prev;
+      const top = base[base.length - 1];
+      if (
+        top &&
+        top.bookId === slot.bookId &&
+        top.chapter === slot.chapter &&
+        top.verse === slot.verse &&
+        top.targetPassageId === slot.targetPassageId
+      ) {
+        return base;
+      }
+      const next = [...base, slot].slice(-30);
+      setHistoryIdx(next.length - 1);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  const handleHistoryBack = useCallback(() => {
+    if (historyIdx <= 0) return;
+    const nextIdx = historyIdx - 1;
+    const slot = historyStack[nextIdx];
+    if (!slot) return;
+    navigatingHistoryRef.current = true;
+    setHistoryIdx(nextIdx);
+    setSurface(slot.mode.kind);
+    setView({
+      name: 'reading',
+      mode: slot.mode,
+      targetVerse: slot.targetVerse,
+      targetPassageId: slot.targetPassageId,
+    });
+  }, [historyIdx, historyStack]);
+
+  const handleHistoryForward = useCallback(() => {
+    if (historyIdx >= historyStack.length - 1) return;
+    const nextIdx = historyIdx + 1;
+    const slot = historyStack[nextIdx];
+    if (!slot) return;
+    navigatingHistoryRef.current = true;
+    setHistoryIdx(nextIdx);
+    setSurface(slot.mode.kind);
+    setView({
+      name: 'reading',
+      mode: slot.mode,
+      targetVerse: slot.targetVerse,
+      targetPassageId: slot.targetPassageId,
+    });
+  }, [historyIdx, historyStack]);
+
+  const handleSelectRecent = useCallback(
+    (entry: RecentReadingEntry) => {
+      const idx = historyStack.findIndex(
+        (s) =>
+          s.bookId === entry.bookId &&
+          s.chapter === entry.chapter &&
+          s.timestamp === entry.timestamp
+      );
+      if (idx >= 0) {
+        const slot = historyStack[idx];
+        navigatingHistoryRef.current = true;
+        setHistoryIdx(idx);
+        setSurface(slot.mode.kind);
+        setView({
+          name: 'reading',
+          mode: slot.mode,
+          targetVerse: slot.targetVerse,
+          targetPassageId: slot.targetPassageId,
+        });
+      }
+    },
+    [historyStack]
+  );
 
   // Return to browse when user taps the active Word tab
   useEffect(() => {
@@ -390,6 +506,13 @@ export function WordScreen({
         onNavigateChapter={navigateChapter}
         onChangeTranslation={handleChangeTranslation}
         onOpenLibraryBook={openLibraryBook}
+        onOpenJournalSegment={onOpenJournalSegment}
+        canGoBackHistory={historyIdx > 0}
+        canGoForwardHistory={historyIdx >= 0 && historyIdx < historyStack.length - 1}
+        onHistoryBack={handleHistoryBack}
+        onHistoryForward={handleHistoryForward}
+        recentHistory={historyStack}
+        onSelectRecent={handleSelectRecent}
         onBack={handleExitReading}
         initialVerse={view.targetVerse}
         initialPassageId={view.targetPassageId}

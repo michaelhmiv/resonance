@@ -26,7 +26,14 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
-import { fontFamilies, radii, spacing, useTheme, type ThemeColors } from '@resonance/theme';
+import {
+  FONT_SCALE_CAPS,
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import {
   getActiveEmbeddingModelId,
@@ -35,6 +42,7 @@ import {
 import { formatShortModelName } from '../openrouter/indexStatusService';
 import { useReembedStore } from '../openrouter/reembedService';
 import { useBackupStore } from '../backup/backupStore';
+import { useDiaryMediaStore } from '../diary/diaryMediaService';
 
 interface BackgroundActivityBarProps {
   /** Bottom inset offset so the bar sits cleanly above the tab bar or screen bottom. */
@@ -177,12 +185,21 @@ export function BackgroundActivityBar({
   const processEmbeddingQueue = usePersonalLibraryStore((s) => s.processEmbeddingQueue);
   const clearEmbeddingError = usePersonalLibraryStore((s) => s.clearEmbeddingError);
 
+  const embeddingPaused = usePersonalLibraryStore((s) => s.embeddingPaused);
   const reembedRunning = useReembedStore((s) => s.running);
+  const reembedPaused = useReembedStore((s) => s.paused);
   const reembedScope = useReembedStore((s) => s.currentScopeLabel);
   const reembedCompleted = useReembedStore((s) => s.completed);
   const reembedTotal = useReembedStore((s) => s.total);
   const reembedModelId = useReembedStore((s) => s.targetModelId);
   const pauseReembed = useReembedStore((s) => s.pauseReembed);
+  const resumePendingReembed = useReembedStore((s) => s.resumePendingReembed);
+
+  const mediaQueueRunning = useDiaryMediaStore((s) => s.processingQueueRunning);
+  const mediaQueuePaused = useDiaryMediaStore((s) => s.processingPaused);
+  const allMedia = useDiaryMediaStore((s) => s.allMedia);
+  const pauseMediaQueue = useDiaryMediaStore((s) => s.pauseMediaQueue);
+  const resumeMediaQueue = useDiaryMediaStore((s) => s.resumeMediaQueue);
 
   const backupStatus = useBackupStore((s) => s.status);
   const backupProgress = useBackupStore((s) => s.progress);
@@ -215,15 +232,36 @@ export function BackgroundActivityBar({
     };
   }, []);
 
+  const pendingMediaCount = useMemo(
+    () =>
+      allMedia.filter(
+        (m) => m.processingStatus === 'queued' || m.processingStatus === 'processing'
+      ).length,
+    [allMedia]
+  );
+  const isMediaQueueVisible =
+    mediaQueueRunning || (mediaQueuePaused && pendingMediaCount > 0);
   const isEmbeddingActive =
     embeddingProgress?.phase === 'loading_model' ||
     embeddingProgress?.phase === 'embedding';
+  const isEmbeddingPausedState =
+    embeddingPaused &&
+    !isEmbeddingActive &&
+    Boolean(
+      embeddingProgress &&
+        embeddingProgress.totalChunks > embeddingProgress.embeddedChunks
+    );
+  const isReembedPausedState =
+    reembedPaused && !reembedRunning && reembedTotal > reembedCompleted;
   const isEmbeddingError = embeddingProgress?.phase === 'error';
   const hasAnyActivity = Boolean(
     (batchImporting && batchProgress) ||
       batchError ||
       isEmbeddingActive ||
+      isEmbeddingPausedState ||
       reembedRunning ||
+      isReembedPausedState ||
+      isMediaQueueVisible ||
       isBackupActive ||
       isEmbeddingError ||
       lastImportedWork
@@ -242,8 +280,12 @@ export function BackgroundActivityBar({
   const isLongRunningJob =
     !batchError &&
     !isEmbeddingError &&
+    !isEmbeddingPausedState &&
+    !isReembedPausedState &&
+    !mediaQueuePaused &&
     (isEmbeddingActive ||
       reembedRunning ||
+      mediaQueueRunning ||
       Boolean(batchImporting && batchProgress && batchProgress.total > 1));
   useEffect(() => {
     if (!isLongRunningJob || minimized || userToggledRef.current) return;
@@ -567,6 +609,178 @@ export function BackgroundActivityBar({
           </View>
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${Math.max(4, pct)}%` }]} />
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  // ── 3c. Paused Embedding / Re-Embedding Queue (#74) ────────────────────
+  if (isEmbeddingPausedState && embeddingProgress) {
+    const total = Math.max(1, embeddingProgress.totalChunks);
+    const done = Math.min(total, embeddingProgress.embeddedChunks);
+    const pct = Math.min(100, Math.round((done / total) * 100));
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          tone="active"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`Embedding paused (${pct}%). Tap to expand and resume.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
+
+    return (
+      <View
+        pointerEvents="box-none"
+        style={[styles.overlay, { bottom: bottomOffset }]}
+      >
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <Feather name="pause-circle" size={16} color={colors.accent} />
+            <View style={styles.flexOne}>
+              <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                Indexing paused
+                {embeddingProgress.bookTitle ? ` · ${embeddingProgress.bookTitle}` : ''}
+              </Text>
+              <Text style={styles.sub} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+                {done}/{total} passages ({pct}%) · tap Resume to continue
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => void processEmbeddingQueue({ force: true })}
+              style={({ pressed }) => [styles.openPill, pressed && styles.pressed]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Resume background embedding"
+            >
+              <Text style={styles.openPillText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>Resume</Text>
+            </Pressable>
+            {minimizeBtn}
+          </View>
+          <View style={styles.track}>
+            <View style={[styles.fill, { width: `${Math.max(4, pct)}%` }]} />
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  if (isReembedPausedState) {
+    const total = Math.max(1, reembedTotal);
+    const done = Math.min(total, reembedCompleted);
+    const pct = Math.min(100, Math.round((done / total) * 100));
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          tone="active"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`Re-embedding paused (${pct}%). Tap to expand and resume.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
+
+    return (
+      <View
+        pointerEvents="box-none"
+        style={[styles.overlay, { bottom: bottomOffset }]}
+      >
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <Feather name="pause-circle" size={16} color={colors.accent} />
+            <View style={styles.flexOne}>
+              <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                Re-embedding paused · {reembedScope ?? 'Library'}
+              </Text>
+              <Text style={styles.sub} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+                {done}/{total} items ({pct}%)
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => void resumePendingReembed()}
+              style={({ pressed }) => [styles.openPill, pressed && styles.pressed]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Resume library re-embedding"
+            >
+              <Text style={styles.openPillText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>Resume</Text>
+            </Pressable>
+            {minimizeBtn}
+          </View>
+          <View style={styles.track}>
+            <View style={[styles.fill, { width: `${Math.max(4, pct)}%` }]} />
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  // ── 3d. Diary Media Processing Queue (#74) ─────────────────────────────
+  if (isMediaQueueVisible) {
+    const readyCount = allMedia.filter((m) => m.processingStatus === 'ready').length;
+    const totalCount = Math.max(1, readyCount + pendingMediaCount);
+    const pct = Math.min(100, Math.max(6, Math.round((readyCount / totalCount) * 100)));
+
+    if (minimized) {
+      return (
+        <MinimizedProgressCircle
+          pct={pct}
+          indeterminate={mediaQueueRunning && !mediaQueuePaused}
+          tone="active"
+          bottomOffset={bottomOffset}
+          accessibilityLabel={`Indexing diary media (${pendingMediaCount} remaining). Tap to expand.`}
+          onExpand={handleExpand}
+        />
+      );
+    }
+
+    return (
+      <View
+        pointerEvents="box-none"
+        style={[styles.overlay, { bottom: bottomOffset }]}
+      >
+        <View style={styles.card}>
+          <View style={styles.row}>
+            {mediaQueuePaused ? (
+              <Feather name="pause-circle" size={16} color={colors.accent} />
+            ) : (
+              <ActivityIndicator size="small" color={colors.accent} />
+            )}
+            <View style={styles.flexOne}>
+              <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                {mediaQueuePaused ? 'Media indexing paused' : 'Indexing diary media'}
+              </Text>
+              <Text style={styles.sub} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+                {pendingMediaCount} {pendingMediaCount === 1 ? 'item' : 'items'} queued
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => (mediaQueuePaused ? resumeMediaQueue() : pauseMediaQueue())}
+              style={({ pressed }) => [
+                mediaQueuePaused ? styles.openPill : styles.ghostBtn,
+                pressed && styles.pressed,
+              ]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={mediaQueuePaused ? 'Resume media indexing' : 'Pause media indexing'}
+            >
+              <Text
+                style={mediaQueuePaused ? styles.openPillText : styles.ghostBtnText}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
+                {mediaQueuePaused ? 'Resume' : 'Pause'}
+              </Text>
+            </Pressable>
+            {minimizeBtn}
+          </View>
+          <View style={styles.track}>
+            <View style={[styles.fill, { width: `${pct}%` }]} />
           </View>
         </View>
       </View>
