@@ -8,7 +8,7 @@
  *  - Pre-restore safety snapshot rollback ("Undo last restore", Q12)
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -26,12 +26,14 @@ import { Feather } from '@expo/vector-icons';
 import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
+import { hapticLight, showToast } from '@resonance/ui';
 import type { BackupManifest, DriveRemoteManifest, RestoreSummary } from '@resonance/core';
 import {
   ActionRow,
@@ -131,6 +133,7 @@ export function BackupSettingsSection(): ReactNode {
   const [encryptModalOpen, setEncryptModalOpen] = useState(false);
   const [passInput, setPassInput] = useState('');
   const [passConfirm, setPassConfirm] = useState('');
+  const passConfirmRef = useRef<TextInput>(null);
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState<string | null>(null);
   const [ackChecked, setAckChecked] = useState(false);
   const [encryptError, setEncryptError] = useState<string | null>(null);
@@ -196,11 +199,15 @@ export function BackupSettingsSection(): ReactNode {
         setNotice(
           `Backed up ${manifest.counts.journalSegments} segments, ${manifest.counts.highlights} highlights, and ${manifest.counts.personalBooks} personal book(s).`
         );
+        showToast({ message: 'Backup complete', tone: 'success' });
       } else {
         setNotice('Offline — your backup is queued and will run when connected.');
+        showToast({ message: 'Backup queued — will run when online', tone: 'default' });
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Backup failed.');
+      const msg = err instanceof Error ? err.message : 'Backup failed.';
+      setNotice(msg);
+      showToast({ message: msg, tone: 'warning' });
     } finally {
       setBusy(false);
     }
@@ -492,6 +499,51 @@ export function BackupSettingsSection(): ReactNode {
 
   return (
     <>
+      {connectedEmail ? (
+        <View style={styles.backupStatusPill}>
+          <View style={styles.backupStatusLeft}>
+            <Feather
+              name={status === 'backing_up' ? 'refresh-cw' : 'check-circle'}
+              size={15}
+              color={colors.accent}
+            />
+            <Text
+              style={styles.backupStatusText}
+              numberOfLines={1}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              {status === 'backing_up'
+                ? 'Backing up…'
+                : lastBackupAt
+                  ? `Backed up ${formatRelativeTime(lastBackupAt)}`
+                  : 'Not backed up yet'}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              hapticLight();
+              void handleBackupNow();
+            }}
+            disabled={isWorking}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.backupStatusBtn,
+              isWorking && styles.disabledBtn,
+              pressed && { opacity: 0.65 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Backup now"
+          >
+            <Text
+              style={styles.backupStatusBtnText}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              Backup Now
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {/* ── 1. Automatic Cloud Backup (Google Drive) ─────────────────────── */}
       <Section
         title="Automatic Cloud Backup"
@@ -832,14 +884,20 @@ export function BackupSettingsSection(): ReactNode {
                       placeholder="Enter passphrase (min 6 characters)"
                       placeholderTextColor={colors.placeholder}
                       secureTextEntry
+                      returnKeyType="next"
+                      submitBehavior="submit"
+                      onSubmitEditing={() => passConfirmRef.current?.focus()}
                       style={styles.input}
                     />
                     <TextInput
+                      ref={passConfirmRef}
                       value={passConfirm}
                       onChangeText={setPassConfirm}
                       placeholder="Confirm passphrase"
                       placeholderTextColor={colors.placeholder}
                       secureTextEntry
+                      returnKeyType="done"
+                      onSubmitEditing={handleSavePassphrase}
                       style={styles.input}
                     />
                     {encryptError ? (
@@ -1227,6 +1285,46 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 14,
       color: colors.surface,
+    },
+    backupStatusPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      marginBottom: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    backupStatusLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flex: 1,
+      minWidth: 0,
+    },
+    backupStatusText: {
+      flexShrink: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    backupStatusBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: colors.accentSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      flexShrink: 0,
+    },
+    backupStatusBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.accent,
     },
   });
 }

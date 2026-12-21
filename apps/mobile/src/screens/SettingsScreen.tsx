@@ -26,6 +26,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -33,12 +34,15 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   layout,
+  radii,
   spacing,
   useThemeColors,
   type ThemeColors,
 } from '@resonance/theme';
+import { EmptyState, hapticLight, showToast } from '@resonance/ui';
 import { isVoyage4SharedSpace } from '@resonance/core';
 import { useSettingsStore } from '../settings/settingsStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
@@ -48,6 +52,7 @@ import {
 } from '../personal/personalLibraryService';
 import { useBackupStore } from '../backup/backupStore';
 import { useMarkdownMirrorStore } from '../export/markdownMirrorService';
+import { clearDiaryCaches } from '../diary/diaryMediaService';
 import { PersonalLibraryImportModal } from '../components/PersonalLibraryImportModal';
 import { LibraryCatalogModal } from '../components/LibraryCatalogModal';
 import { EmbeddingProgressCard } from '../components/EmbeddingProgressCard';
@@ -107,6 +112,46 @@ const CATEGORY_TITLES: Record<Exclude<SettingsCategory, null>, string> = {
   developer: 'Developer Options',
 };
 
+interface SettingsSearchEntry {
+  id: string;
+  label: string;
+  category: Exclude<SettingsCategory, null>;
+  keywords: string;
+  summary: string;
+}
+
+const SETTINGS_SEARCH_ITEMS: SettingsSearchEntry[] = [
+  { id: 'offline-library', label: 'Offline Library & Packs', category: 'library', keywords: 'offline bible church download wifi model voyage reranker', summary: 'Library & Books' },
+  { id: 'church-catalog', label: 'Browse Library Catalog', category: 'library', keywords: 'catalog books collections classics download', summary: 'Library & Books' },
+  { id: 'personal-folder', label: 'Personal Library Folder', category: 'library', keywords: 'epub pdf docx markdown txt import folder scan', summary: 'Library & Books' },
+  { id: 'auto-scan', label: 'Auto-check folder', category: 'library', keywords: 'folder scan daily weekly manual', summary: 'Library & Books' },
+  { id: 'auto-import', label: 'Auto-import new books', category: 'library', keywords: 'auto import personal library', summary: 'Library & Books' },
+  { id: 'auto-index', label: 'Auto-index added files', category: 'library', keywords: 'auto embed index vectors echoes books', summary: 'Library & Books' },
+  { id: 'translation', label: 'Default translation', category: 'reading', keywords: 'web kjv bible scripture translation', summary: 'Reading & Display' },
+  { id: 'theme', label: 'Theme & Night Paper', category: 'reading', keywords: 'dark light auto warm night bedtime paper color', summary: 'Reading & Display' },
+  { id: 'theme-schedule', label: 'Night theme schedule', category: 'reading', keywords: 'schedule bedtime automatic sunset night paper dark', summary: 'Reading & Display' },
+  { id: 'font-size', label: 'Reading font size', category: 'reading', keywords: 'font size small medium large serif reader', summary: 'Reading & Display' },
+  { id: 'text-scale', label: 'Text scale', category: 'reading', keywords: 'accessibility text scale dynamic type size', summary: 'Reading & Display' },
+  { id: 'smart-typography', label: 'Smart quotes & em-dashes', category: 'reading', keywords: 'smart quotes curly em dash typography writing', summary: 'Reading & Display' },
+  { id: 'word-count', label: 'Show word counts', category: 'reading', keywords: 'word count writing journal stats', summary: 'Reading & Display' },
+  { id: 'collapse-long', label: 'Collapse long entries', category: 'reading', keywords: 'collapse long entries fold older stream', summary: 'Reading & Display' },
+  { id: 'startup-behavior', label: 'On launch', category: 'reading', keywords: 'startup launch today resume last journal page', summary: 'Reading & Display' },
+  { id: 'reduce-motion', label: 'Reduce motion', category: 'reading', keywords: 'reduce motion animation accessibility fade', summary: 'Reading & Display' },
+  { id: 'drive-backup', label: 'Google Drive backup', category: 'backup', keywords: 'backup sync google drive auto cloud', summary: 'Backup & Export' },
+  { id: 'backup-now', label: 'Backup Now', category: 'backup', keywords: 'backup now sync manual export', summary: 'Backup & Export' },
+  { id: 'encryption', label: 'End-to-end encryption & recovery key', category: 'backup', keywords: 'encrypt passphrase recovery key security backup', summary: 'Backup & Export' },
+  { id: 'markdown-export', label: 'Markdown vault & folder mirror', category: 'backup', keywords: 'markdown export obsidian zip mirror', summary: 'Backup & Export' },
+  { id: 'app-lock', label: 'App lock & biometrics', category: 'privacy', keywords: 'lock fingerprint face id biometric pin passcode', summary: 'Privacy & Security' },
+  { id: 'lock-grace', label: 'Lock after (grace period)', category: 'privacy', keywords: 'grace period delay timer relock background minutes', summary: 'Privacy & Security' },
+  { id: 'privacy-screen', label: 'Hide content in app switcher', category: 'privacy', keywords: 'flag secure recents blur privacy screenshot hide', summary: 'Privacy & Security' },
+  { id: 'clear-journal', label: 'Clear all journal data', category: 'privacy', keywords: 'delete erase reset clear journal', summary: 'Privacy & Security' },
+  { id: 'storage-usage', label: 'Total storage used', category: 'storage', keywords: 'storage disk space footprint database', summary: 'Storage' },
+  { id: 'media-storage', label: 'Voice, photo & video storage', category: 'storage', keywords: 'media voice photo video models breakdown size', summary: 'Storage' },
+  { id: 'clear-cache', label: 'Clear temporary caches', category: 'storage', keywords: 'cache clear clean thumbnails free space', summary: 'Storage' },
+  { id: 'licenses', label: 'Acknowledgments & Licenses', category: 'acknowledgments', keywords: 'licenses copyright open source scripture credits', summary: 'Acknowledgments & Licenses' },
+  { id: 'dev-options', label: 'Developer Options & BYOK', category: 'developer', keywords: 'developer openrouter api key model vectors debug', summary: 'Developer Options' },
+];
+
 export function SettingsScreen(): ReactNode {
   const colors = useThemeColors();
   const styles = getStyles(colors);
@@ -124,14 +169,35 @@ export function SettingsScreen(): ReactNode {
   const personalWorks = usePersonalLibraryStore((s) => s.works);
   const backupConnectedEmail = useBackupStore((s) => s.connectedEmail);
   const backupAutoEnabled = useBackupStore((s) => s.autoBackupEnabled);
+  const backupStatus = useBackupStore((s) => s.status);
+  const backupLastAt = useBackupStore((s) => s.lastBackupAt);
+  const backupNow = useBackupStore((s) => s.backupNow);
   const mdMirrorLocalUri = useMarkdownMirrorStore((s) => s.localFolderUri);
   const mdDriveMirrorEnabled = useMarkdownMirrorStore((s) => s.driveMirrorEnabled);
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [reembedTrigger, setReembedTrigger] = useState<{
     modelId: string;
     nonce: number;
   } | null>(null);
+
+  const handleHubBackupNow = useCallback(async () => {
+    if (backupStatus === 'backing_up') return;
+    hapticLight();
+    try {
+      const res = await backupNow();
+      showToast({
+        message: res ? 'Backup complete' : 'Could not complete backup',
+        tone: res ? 'success' : 'warning',
+      });
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Backup failed',
+        tone: 'warning',
+      });
+    }
+  }, [backupStatus, backupNow]);
 
   // Load persisted settings once the SQLite connection is live.
   useEffect(() => {
@@ -233,7 +299,14 @@ export function SettingsScreen(): ReactNode {
     personalWorks.length > 0
       ? `${installedWorkIds.length} Church · ${personalWorks.length} personal`
       : `${installedWorkIds.length} Church books`;
-  const themeLabel = theme === 'auto' ? 'Auto' : theme === 'dark' ? 'Dark' : 'Light';
+  const themeLabel =
+    theme === 'auto'
+      ? 'Auto'
+      : theme === 'dark'
+        ? 'Dark'
+        : theme === 'warm_night'
+          ? 'Night Paper'
+          : 'Light';
   const anyMarkdownMirror = Boolean(mdMirrorLocalUri || mdDriveMirrorEnabled);
   const backupSummary =
     backupConnectedEmail && anyMarkdownMirror
@@ -246,6 +319,16 @@ export function SettingsScreen(): ReactNode {
             ? 'Markdown auto-sync On'
             : 'Drive & Markdown export';
 
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const searchMatches = trimmedQuery
+    ? SETTINGS_SEARCH_ITEMS.filter(
+        (item) =>
+          item.label.toLowerCase().includes(trimmedQuery) ||
+          item.keywords.includes(trimmedQuery) ||
+          item.summary.toLowerCase().includes(trimmedQuery)
+      )
+    : [];
+
   return (
     <ScrollView
       style={styles.container}
@@ -255,66 +338,177 @@ export function SettingsScreen(): ReactNode {
       ]}
       keyboardShouldPersistTaps="handled"
     >
-      <OpenRouterSettingsSection reembedTrigger={reembedTrigger} />
+      {/* ── Settings Search Bar (#97) ─────────────────────────────────── */}
+      <View style={styles.searchBarWrap}>
+        <Feather name="search" size={16} color={colors.textTertiary} />
+        <TextInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search settings…"
+          placeholderTextColor={colors.placeholder}
+          style={styles.searchInput}
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+          accessibilityLabel="Search settings"
+        />
+        {searchQuery.length > 0 ? (
+          <Pressable
+            onPress={() => setSearchQuery('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+          >
+            <Feather name="x" size={16} color={colors.textTertiary} />
+          </Pressable>
+        ) : null}
+      </View>
 
-      <Section title="General">
-        <CategoryRow
-          icon="book-open"
-          label="Library & Books"
-          summary={librarySummary}
-          onPress={() => setActiveCategory('library')}
-        />
-        <RowDivider />
-        <CategoryRow
-          icon="type"
-          label="Reading & Display"
-          summary={`${readingTranslation} · ${themeLabel}`}
-          onPress={() => setActiveCategory('reading')}
-        />
-        <RowDivider />
-        <CategoryRow
-          icon="upload-cloud"
-          label="Backup & Export"
-          summary={backupSummary}
-          onPress={() => setActiveCategory('backup')}
-        />
-        <RowDivider />
-        <CategoryRow
-          icon="lock"
-          label="Privacy & Security"
-          summary={appLockEnabled ? 'App Lock On' : 'App Lock & data reset'}
-          onPress={() => setActiveCategory('privacy')}
-        />
-        <RowDivider />
-        <CategoryRow
-          icon="hard-drive"
-          label="Storage"
-          summary="On-device footprint"
-          onPress={() => setActiveCategory('storage')}
-        />
-      </Section>
+      {trimmedQuery.length > 0 ? (
+        searchMatches.length > 0 ? (
+          <Section title="Matching settings">
+            {searchMatches.map((entry, idx) => (
+              <View key={entry.id}>
+                {idx > 0 ? <RowDivider /> : null}
+                <CategoryRow
+                  icon={
+                    entry.category === 'library'
+                      ? 'book-open'
+                      : entry.category === 'reading'
+                        ? 'type'
+                        : entry.category === 'backup'
+                          ? 'upload-cloud'
+                          : entry.category === 'privacy'
+                            ? 'lock'
+                            : entry.category === 'storage'
+                              ? 'hard-drive'
+                              : entry.category === 'acknowledgments'
+                                ? 'file-text'
+                                : 'sliders'
+                  }
+                  label={entry.label}
+                  summary={entry.summary}
+                  onPress={() => setActiveCategory(entry.category)}
+                />
+              </View>
+            ))}
+          </Section>
+        ) : (
+          <EmptyState
+            icon={<Feather name="search" size={20} color={colors.accent} />}
+            title="No matching settings"
+            subtitle="Try searching for theme, lock, backup, cache, or quotes."
+            primaryActionLabel="Clear search"
+            onPrimaryAction={() => setSearchQuery('')}
+            compact
+          />
+        )
+      ) : (
+        <>
+          {/* ── One-tap Backup Now status pill (#96) ─────────────────────── */}
+          {backupConnectedEmail ? (
+            <View style={styles.backupPill}>
+              <View style={styles.backupPillLeft}>
+                <Feather
+                  name={backupStatus === 'backing_up' ? 'refresh-cw' : 'check-circle'}
+                  size={15}
+                  color={colors.accent}
+                />
+                <Text
+                  style={styles.backupPillText}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  {backupStatus === 'backing_up'
+                    ? 'Backing up…'
+                    : backupLastAt
+                      ? `Backed up ${formatFolderRelativeTime(backupLastAt)}`
+                      : 'Not backed up yet'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void handleHubBackupNow()}
+                disabled={backupStatus === 'backing_up'}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.backupPillBtn,
+                  pressed && styles.categoryRowPressed,
+                  backupStatus === 'backing_up' && { opacity: 0.55 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Backup now"
+              >
+                <Text
+                  style={styles.backupPillBtnText}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  Backup Now
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
 
-      <Section title="About & Advanced">
-        <CategoryRow
-          icon="file-text"
-          label="Acknowledgments & Licenses"
-          summary="Scripture, works & software"
-          onPress={() => setActiveCategory('acknowledgments')}
-        />
-        <RowDivider />
-        <CategoryRow
-          icon="sliders"
-          label="Developer Options"
-          summary={developerOptionsEnabled ? 'On' : 'Off'}
-          onPress={() => setActiveCategory('developer')}
-        />
-      </Section>
+          <OpenRouterSettingsSection reembedTrigger={reembedTrigger} />
 
-      <Text style={styles.footer}>
-        Resonance — local-first, zero data stored, ad-free.{'\n'}
-        Everything you read and write stays on this device. Optional cloud features connect
-        directly to zero-data-retention providers.
-      </Text>
+          <Section title="General">
+            <CategoryRow
+              icon="book-open"
+              label="Library & Books"
+              summary={librarySummary}
+              onPress={() => setActiveCategory('library')}
+            />
+            <RowDivider />
+            <CategoryRow
+              icon="type"
+              label="Reading & Display"
+              summary={`${readingTranslation} · ${themeLabel}`}
+              onPress={() => setActiveCategory('reading')}
+            />
+            <RowDivider />
+            <CategoryRow
+              icon="upload-cloud"
+              label="Backup & Export"
+              summary={backupSummary}
+              onPress={() => setActiveCategory('backup')}
+            />
+            <RowDivider />
+            <CategoryRow
+              icon="lock"
+              label="Privacy & Security"
+              summary={appLockEnabled ? 'App Lock On' : 'App Lock & data reset'}
+              onPress={() => setActiveCategory('privacy')}
+            />
+            <RowDivider />
+            <CategoryRow
+              icon="hard-drive"
+              label="Storage"
+              summary="On-device footprint & caches"
+              onPress={() => setActiveCategory('storage')}
+            />
+          </Section>
+
+          <Section title="About & Advanced">
+            <CategoryRow
+              icon="file-text"
+              label="Acknowledgments & Licenses"
+              summary="Scripture, works & software"
+              onPress={() => setActiveCategory('acknowledgments')}
+            />
+            <RowDivider />
+            <CategoryRow
+              icon="sliders"
+              label="Developer Options"
+              summary={developerOptionsEnabled ? 'On' : 'Off'}
+              onPress={() => setActiveCategory('developer')}
+            />
+          </Section>
+
+          <Text style={styles.footer}>
+            Resonance — local-first, zero data stored, ad-free.{'\n'}
+            Everything you read and write stays on this device. Optional cloud features connect
+            directly to zero-data-retention providers.
+          </Text>
+        </>
+      )}
     </ScrollView>
   );
 }
@@ -969,6 +1163,23 @@ const THEME_OPTIONS = [
   { value: 'auto' as const, label: 'Auto' },
   { value: 'light' as const, label: 'Light' },
   { value: 'dark' as const, label: 'Dark' },
+  { value: 'warm_night' as const, label: 'Night' },
+];
+
+const NIGHT_SCHEDULE_PRESETS = [
+  { value: '21:00|06:30', label: '9p–6:30a' },
+  { value: '22:00|07:00', label: '10p–7a' },
+  { value: '20:00|06:00', label: '8p–6a' },
+];
+
+const NIGHT_TARGET_OPTIONS = [
+  { value: 'warm_night' as const, label: 'Night Paper' },
+  { value: 'dark' as const, label: 'Dark' },
+];
+
+const STARTUP_OPTIONS = [
+  { value: 'resume_last' as const, label: 'Resume last' },
+  { value: 'always_today' as const, label: 'Always Today' },
 ];
 
 const TEXT_SCALE_OPTIONS = [
@@ -985,11 +1196,32 @@ function ReadingPreferencesSection(): ReactNode {
   const readingFontSize = useSettingsStore((s) => s.readingFontSize);
   const readingTranslation = useSettingsStore((s) => s.readingTranslation);
   const theme = useSettingsStore((s) => s.theme);
+  const themeScheduleEnabled = useSettingsStore((s) => s.themeScheduleEnabled);
+  const themeNightStart = useSettingsStore((s) => s.themeNightStart);
+  const themeNightEnd = useSettingsStore((s) => s.themeNightEnd);
+  const themeNightTarget = useSettingsStore((s) => s.themeNightTarget);
   const textScale = useSettingsStore((s) => s.textScale);
+  const smartTypography = useSettingsStore((s) => s.smartTypography);
+  const showWordCount = useSettingsStore((s) => s.showWordCount);
+  const collapseLongEntries = useSettingsStore((s) => s.collapseLongEntries);
+  const startupBehavior = useSettingsStore((s) => s.startupBehavior);
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion);
+
   const setReadingFontSize = useSettingsStore((s) => s.setReadingFontSize);
   const setReadingTranslation = useSettingsStore((s) => s.setReadingTranslation);
   const setTheme = useSettingsStore((s) => s.setTheme);
+  const setThemeScheduleEnabled = useSettingsStore((s) => s.setThemeScheduleEnabled);
+  const setThemeNightStart = useSettingsStore((s) => s.setThemeNightStart);
+  const setThemeNightEnd = useSettingsStore((s) => s.setThemeNightEnd);
+  const setThemeNightTarget = useSettingsStore((s) => s.setThemeNightTarget);
   const setTextScale = useSettingsStore((s) => s.setTextScale);
+  const setSmartTypography = useSettingsStore((s) => s.setSmartTypography);
+  const setShowWordCount = useSettingsStore((s) => s.setShowWordCount);
+  const setCollapseLongEntries = useSettingsStore((s) => s.setCollapseLongEntries);
+  const setStartupBehavior = useSettingsStore((s) => s.setStartupBehavior);
+  const setReduceMotion = useSettingsStore((s) => s.setReduceMotion);
+
+  const currentScheduleKey = `${themeNightStart}|${themeNightEnd}`;
 
   const previewSize = (() => {
     const map: Record<typeof textScale, number> = {
@@ -1002,43 +1234,127 @@ function ReadingPreferencesSection(): ReactNode {
   })();
 
   return (
-    <Section title="Reading & Display">
-      <SegmentedRow
-        label="Default translation"
-        options={TRANSLATION_OPTIONS}
-        selected={readingTranslation}
-        onChoose={setReadingTranslation}
-      />
-      <RowDivider />
-      <SegmentedRow
-        label="Theme"
-        options={THEME_OPTIONS}
-        selected={theme}
-        onChoose={setTheme}
-      />
-      <QuietNote>Auto follows your device appearance.</QuietNote>
-      <RowDivider />
-      <SegmentedRow
-        label="Reading font size"
-        options={FONT_SIZE_OPTIONS}
-        selected={readingFontSize}
-        onChoose={setReadingFontSize}
-      />
-      <RowDivider />
-      <SegmentedRow
-        label="Text scale"
-        options={TEXT_SCALE_OPTIONS}
-        selected={textScale}
-        onChoose={setTextScale}
-      />
-      <Text style={[styles.previewText, { fontSize: previewSize }]}>
-        The Lord is my shepherd; I shall not want.
-      </Text>
-    </Section>
+    <>
+      <Section title="Reading & Display">
+        <SegmentedRow
+          label="Default translation"
+          options={TRANSLATION_OPTIONS}
+          selected={readingTranslation}
+          onChoose={setReadingTranslation}
+        />
+        <RowDivider />
+        <SegmentedRow
+          label="Theme"
+          options={THEME_OPTIONS}
+          selected={theme}
+          onChoose={setTheme}
+        />
+        <QuietNote>Auto follows your device appearance. Night selects low-glare warm Night Paper.</QuietNote>
+        <RowDivider />
+        <ToggleRow
+          label="Night theme schedule"
+          hint="Automatically switch to a warmer bedtime appearance overnight."
+          value={themeScheduleEnabled}
+          onToggle={setThemeScheduleEnabled}
+        />
+        {themeScheduleEnabled ? (
+          <>
+            <RowDivider />
+            <SegmentedRow
+              label="Schedule window"
+              options={NIGHT_SCHEDULE_PRESETS}
+              selected={currentScheduleKey}
+              onChoose={(val) => {
+                const [start, end] = val.split('|');
+                if (start && end) {
+                  setThemeNightStart(start);
+                  setThemeNightEnd(end);
+                }
+              }}
+            />
+            <RowDivider />
+            <SegmentedRow
+              label="Night appearance"
+              options={NIGHT_TARGET_OPTIONS}
+              selected={themeNightTarget}
+              onChoose={setThemeNightTarget}
+            />
+          </>
+        ) : null}
+        <RowDivider />
+        <SegmentedRow
+          label="Reading font size"
+          options={FONT_SIZE_OPTIONS}
+          selected={readingFontSize}
+          onChoose={setReadingFontSize}
+        />
+        <RowDivider />
+        <SegmentedRow
+          label="Text scale"
+          options={TEXT_SCALE_OPTIONS}
+          selected={textScale}
+          onChoose={setTextScale}
+        />
+        <Text style={[styles.previewText, { fontSize: previewSize }]}>
+          The Lord is my shepherd; I shall not want.
+        </Text>
+      </Section>
+
+      <Section title="Writing & Accessibility">
+        <ToggleRow
+          label="Smart quotes & em-dashes"
+          hint="Convert -- to — and straight quotes to curly quotes as you type (off by default)."
+          value={smartTypography}
+          onToggle={setSmartTypography}
+        />
+        <RowDivider />
+        <ToggleRow
+          label="Show word counts"
+          hint="Display unobtrusive word counts beneath journal entries."
+          value={showWordCount}
+          onToggle={setShowWordCount}
+        />
+        <RowDivider />
+        <ToggleRow
+          label="Collapse long entries"
+          hint="Fold older entries longer than 20 lines to a tappable preview."
+          value={collapseLongEntries}
+          onToggle={setCollapseLongEntries}
+        />
+        <RowDivider />
+        <SegmentedRow
+          label="On launch"
+          options={STARTUP_OPTIONS}
+          selected={startupBehavior}
+          onChoose={setStartupBehavior}
+        />
+        <RowDivider />
+        <ToggleRow
+          label="Reduce motion"
+          hint="Swap slide and scroll animations for calm fades or instant transitions."
+          value={reduceMotion}
+          onToggle={setReduceMotion}
+        />
+      </Section>
+    </>
   );
 }
 
 // ── 4. Privacy & Data ─────────────────────────────────────────────────────
+
+const LOCK_GRACE_OPTIONS = [
+  { value: '0', label: 'Now' },
+  { value: '60000', label: '1 min' },
+  { value: '300000', label: '5 min' },
+  { value: '900000', label: '15 min' },
+];
+
+function formatGraceLabel(ms: number): string {
+  if (ms <= 0) return 'immediately';
+  if (ms === 5_000) return 'after 5s';
+  if (ms < 60_000) return `after ${Math.round(ms / 1000)}s`;
+  return `after ${Math.round(ms / 60_000)} min`;
+}
 
 type PasscodeModalState =
   | null
@@ -1051,7 +1367,11 @@ type PasscodeModalState =
 
 function PrivacyDataSection(): ReactNode {
   const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
+  const appLockGraceMs = useSettingsStore((s) => s.appLockGraceMs);
+  const privacyScreenEnabled = useSettingsStore((s) => s.privacyScreenEnabled);
   const setAppLockEnabled = useSettingsStore((s) => s.setAppLockEnabled);
+  const setAppLockGraceMs = useSettingsStore((s) => s.setAppLockGraceMs);
+  const setPrivacyScreenEnabled = useSettingsStore((s) => s.setPrivacyScreenEnabled);
 
   const [status, setStatus] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -1183,24 +1503,25 @@ function PrivacyDataSection(): ReactNode {
   }, [lockCaps, refreshLockCaps]);
 
   const appLockHint = useMemo(() => {
+    const gracePhrase = formatGraceLabel(appLockGraceMs);
     if (!lockCaps) {
-      return 'Protect your journal with biometrics or a 4-digit passcode.';
+      return `Protect your journal with biometrics or a 4-digit passcode (locks ${gracePhrase} in background).`;
     }
     if (lockCaps.isEnrolled) {
       return lockCaps.hasPasscode
-        ? `Uses ${lockCaps.biometricLabel} or your 4-digit passcode.`
-        : `Uses ${lockCaps.biometricLabel} (locks after 5s in background).`;
+        ? `Uses ${lockCaps.biometricLabel} or passcode (locks ${gracePhrase} in background).`
+        : `Uses ${lockCaps.biometricLabel} (locks ${gracePhrase} in background).`;
     }
     if (lockCaps.hasPasscode) {
-      return 'Uses your 4-digit passcode (locks after 5s in background).';
+      return `Uses your 4-digit passcode (locks ${gracePhrase} in background).`;
     }
     return 'Protect your journal with biometrics or a 4-digit passcode.';
-  }, [lockCaps]);
+  }, [lockCaps, appLockGraceMs]);
 
   return (
     <Section
       title="Privacy & Security"
-      description="Your journal lives on this device. Lock the app or erase local journal data. For Drive backups and plain-text Markdown exports, open Backup & Export."
+      description="Your journal lives on this device. Lock the app, hide previews in Recents, or erase local journal data. For Drive backups and Markdown exports, open Backup & Export."
     >
       <ToggleRow
         label="App lock"
@@ -1211,6 +1532,13 @@ function PrivacyDataSection(): ReactNode {
       />
       {appLockEnabled ? (
         <>
+          <RowDivider />
+          <SegmentedRow
+            label="Lock after"
+            options={LOCK_GRACE_OPTIONS}
+            selected={String(appLockGraceMs)}
+            onChoose={(v) => setAppLockGraceMs(Number(v))}
+          />
           <RowDivider />
           <ActionRow
             label={
@@ -1253,6 +1581,13 @@ function PrivacyDataSection(): ReactNode {
         </>
       ) : null}
       <RowDivider />
+      <ToggleRow
+        label="Hide content in app switcher"
+        hint="Blurs journal text in Android Recents (FLAG_SECURE). Independent of App Lock."
+        value={privacyScreenEnabled}
+        onToggle={setPrivacyScreenEnabled}
+      />
+      <RowDivider />
       <ActionRow
         label="Clear all journal data"
         destructive
@@ -1289,6 +1624,12 @@ function StorageSection(): ReactNode {
   const styles = getStyles(colors);
 
   const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const refreshStorage = useCallback(async () => {
+    const next = await getStorageInfo();
+    setInfo(next);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -1300,44 +1641,128 @@ function StorageSection(): ReactNode {
     };
   }, []);
 
+  const handleClearCaches = useCallback(async () => {
+    if (clearingCache) return;
+    hapticLight();
+    setClearingCache(true);
+    try {
+      const { freedBytes } = await clearDiaryCaches();
+      await refreshStorage();
+      showToast({
+        message:
+          freedBytes > 0
+            ? `Cleared ${formatBytes(freedBytes)} of temporary cache`
+            : 'Temporary caches are already clean',
+        tone: 'success',
+      });
+    } catch {
+      showToast({ message: 'Could not clear caches', tone: 'warning' });
+    } finally {
+      setClearingCache(false);
+    }
+  }, [clearingCache, refreshStorage]);
+
   const totalBytes =
     info && info.dbFileSizeBytes > 0
       ? info.dbFileSizeBytes
       : info?.estimatedTotalBytes ?? 0;
+  const media = info?.mediaBreakdown;
 
   return (
-    <Section title="Storage" description="Library footprint, per-package size, storage headroom.">
-      {info ? (
-        <>
-          <InfoRow label="Total used" value={formatBytes(totalBytes)} />
-          {info.dbFileSizeBytes === 0 ? (
-            <QuietNote>Estimated — on-disk size unavailable in this build.</QuietNote>
-          ) : null}
-        </>
-      ) : (
-        <View style={styles.loadingInline}>
-          <ActivityIndicator color={colors.accentMuted} size="small" />
-        </View>
-      )}
+    <>
+      <Section title="Storage" description="Library footprint, per-package size, storage headroom.">
+        {info ? (
+          <>
+            <InfoRow label="Total database used" value={formatBytes(totalBytes)} />
+            {info.dbFileSizeBytes === 0 ? (
+              <QuietNote>Estimated — on-disk size unavailable in this build.</QuietNote>
+            ) : null}
+          </>
+        ) : (
+          <View style={styles.loadingInline}>
+            <ActivityIndicator color={colors.accentMuted} size="small" />
+          </View>
+        )}
 
-      {info && info.packages.length > 0 ? (
-        <View style={styles.subBlock}>
-          <RowDivider />
-          {info.packages.map((p) => (
-            <View key={p.label} style={styles.packageRow}>
+        {info && info.packages.length > 0 ? (
+          <View style={styles.subBlock}>
+            <RowDivider />
+            {info.packages.map((p) => (
+              <View key={p.label} style={styles.packageRow}>
+                <View style={styles.packageLabel}>
+                  <Text style={styles.packageText}>{p.label}</Text>
+                </View>
+                <Text style={styles.packageMeta}>
+                  {formatBytes(p.bytes)} · {p.count.toLocaleString()} rows
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        <QuietNote>All data is stored locally on this device.</QuietNote>
+      </Section>
+
+      <Section
+        title="Media & Local Models"
+        description="Space used by voice notes, photos, videos, offline models, and safe-to-clear temporary caches."
+      >
+        {media ? (
+          <>
+            <View style={styles.packageRow}>
               <View style={styles.packageLabel}>
-                <Text style={styles.packageText}>{p.label}</Text>
+                <Text style={styles.packageText}>Voice notes</Text>
               </View>
               <Text style={styles.packageMeta}>
-                {formatBytes(p.bytes)} · {p.count.toLocaleString()} rows
+                {formatBytes(media.voiceBytes)} · {media.voiceCount} clips
               </Text>
             </View>
-          ))}
-        </View>
-      ) : null}
-
-      <QuietNote>All data is stored locally on this device.</QuietNote>
-    </Section>
+            <RowDivider />
+            <View style={styles.packageRow}>
+              <View style={styles.packageLabel}>
+                <Text style={styles.packageText}>Photos</Text>
+              </View>
+              <Text style={styles.packageMeta}>
+                {formatBytes(media.photoBytes)} · {media.photoCount} items
+              </Text>
+            </View>
+            <RowDivider />
+            <View style={styles.packageRow}>
+              <View style={styles.packageLabel}>
+                <Text style={styles.packageText}>Videos</Text>
+              </View>
+              <Text style={styles.packageMeta}>
+                {formatBytes(media.videoBytes)} · {media.videoCount} clips
+              </Text>
+            </View>
+            <RowDivider />
+            <View style={styles.packageRow}>
+              <View style={styles.packageLabel}>
+                <Text style={styles.packageText}>Local models & packs</Text>
+              </View>
+              <Text style={styles.packageMeta}>{formatBytes(media.modelBytes)}</Text>
+            </View>
+            <RowDivider />
+            <View style={styles.packageRow}>
+              <View style={styles.packageLabel}>
+                <Text style={styles.packageText}>Temporary cache</Text>
+              </View>
+              <Text style={styles.packageMeta}>{formatBytes(media.cacheBytes)}</Text>
+            </View>
+            <RowDivider />
+            <ActionRow
+              label={clearingCache ? 'Clearing temporary caches…' : 'Clear temporary caches'}
+              trailing="Keeps all memories intact"
+              onPress={() => void handleClearCaches()}
+            />
+          </>
+        ) : (
+          <View style={styles.loadingInline}>
+            <ActivityIndicator color={colors.accentMuted} size="small" />
+          </View>
+        )}
+      </Section>
+    </>
   );
 }
 
@@ -1735,6 +2160,66 @@ function createStyles(colors: ThemeColors) {
     collapsedChevron: {
       fontSize: 14,
       color: colors.textTertiary,
+    },
+    searchBarWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      minHeight: 44,
+      marginBottom: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      paddingVertical: 10,
+      fontFamily: fontFamilies.sans,
+      fontSize: 14.5,
+      color: colors.textPrimary,
+    },
+    backupPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      marginBottom: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    backupPillLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flex: 1,
+      minWidth: 0,
+    },
+    backupPillText: {
+      flexShrink: 1,
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    backupPillBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: colors.accentSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      flexShrink: 0,
+    },
+    backupPillBtnText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.accent,
     },
   });
 }

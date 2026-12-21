@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
@@ -52,8 +53,8 @@ export function Section({ title, description, children }: SectionProps): ReactNo
 
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {description ? <Text style={styles.sectionDescription}>{description}</Text> : null}
+      <Text style={styles.sectionTitle} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>{title}</Text>
+      {description ? <Text style={styles.sectionDescription} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{description}</Text> : null}
       <View style={styles.card}>{children}</View>
     </View>
   );
@@ -103,8 +104,8 @@ export function ToggleRow({
       accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
     >
       <View style={styles.rowLabel}>
-        <Text style={styles.rowLabelText}>{label}</Text>
-        {hint ? <Text style={styles.rowHint}>{hint}</Text> : null}
+        <Text style={styles.rowLabelText} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{label}</Text>
+        {hint ? <Text style={styles.rowHint} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{hint}</Text> : null}
       </View>
       <View style={[styles.switchTrack, value && styles.switchTrackActive]}>
         <View
@@ -146,6 +147,7 @@ export function SegmentedRow<T extends string>({
   return (
     <View style={shouldStack ? styles.rowStacked : styles.row}>
       <Text
+        maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
         style={[
           styles.rowLabelText,
           !shouldStack && styles.segmentedLabel,
@@ -174,6 +176,7 @@ export function SegmentedRow<T extends string>({
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.82}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
                 style={[
                   styles.segmentText,
                   active && styles.segmentTextActive,
@@ -219,8 +222,8 @@ export function ChoiceRow({
       accessibilityState={{ selected }}
     >
       <View style={styles.rowLabel}>
-        <Text style={styles.rowLabelText}>{label}</Text>
-        {meta ? <Text style={styles.rowHint}>{meta}</Text> : null}
+        <Text style={styles.rowLabelText} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{label}</Text>
+        {meta ? <Text style={styles.rowHint} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{meta}</Text> : null}
       </View>
       <View style={[styles.dot, selected && styles.dotActive]} />
     </Pressable>
@@ -259,6 +262,7 @@ export function ActionRow({
     >
       <View style={styles.rowLabel}>
         <Text
+          maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
           style={[
             styles.rowLabelText,
             destructive && styles.rowTextDestructive,
@@ -266,7 +270,7 @@ export function ActionRow({
         >
           {label}
         </Text>
-        {trailing ? <Text style={styles.rowHint}>{trailing}</Text> : null}
+        {trailing ? <Text style={styles.rowHint} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{trailing}</Text> : null}
       </View>
     </Pressable>
   );
@@ -293,11 +297,12 @@ export function InfoRow({
 
   return (
     <View style={styles.row}>
-      <Text style={[styles.rowLabelText, styles.infoLabel]}>{label}</Text>
+      <Text style={[styles.rowLabelText, styles.infoLabel]} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>{label}</Text>
       <Text
         style={styles.infoValue}
         numberOfLines={valueLines}
         ellipsizeMode={ellipsizeMode}
+        maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
       >
         {value}
       </Text>

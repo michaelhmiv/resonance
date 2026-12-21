@@ -55,6 +55,9 @@
       "./plugins/withBackgroundKeepAlive",
       "./plugins/withSafBridge",
       "./plugins/withNoOsAutoBackup",
+      "./plugins/withAndroidShortcuts",
+      "./plugins/withAndroidShareTarget",
+      "./plugins/withPrivacyScreen",
       "expo-secure-store",
       [
         "expo-local-authentication",

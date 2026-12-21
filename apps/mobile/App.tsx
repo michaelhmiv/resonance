@@ -5,7 +5,7 @@
  * (design spec §4.1, implementation plan Task 1.1)
  */
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -13,6 +13,7 @@ import {
   Text,
   View,
   StyleSheet,
+  useColorScheme,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -33,6 +34,7 @@ import {
 } from '@expo-google-fonts/inter';
 
 import { ThemeProvider, fontFamilies, spacing, useTheme } from '@resonance/theme';
+import { resolveScheduledTheme } from '@resonance/core';
 import { openDatabase } from './src/db/database';
 import { useDbStore } from './src/db/dbStore';
 import { useSettingsStore } from './src/settings/settingsStore';
@@ -52,6 +54,9 @@ import { useBackupStore } from './src/backup/backupStore';
 import { useMarkdownMirrorStore } from './src/export/markdownMirrorService';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppLockGate } from './src/components/AppLockGate';
+import { useNetworkStore } from './src/utils/networkStore';
+import { purgeExpiredTrash } from './src/db/queries/journalQueries';
+import { setPrivacyScreenNative } from './src/native/privacyScreenBridge';
 
 // Keep the native splash up until fonts + database are ready, then hide
 // it from the effects below (issue #53, P1-15).
@@ -74,10 +79,19 @@ function AppContent(): ReactNode {
   const setReady = useDbStore((s) => s.setReady);
   const setError = useDbStore((s) => s.setError);
   const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const privacyScreenEnabled = useSettingsStore((s) => s.privacyScreenEnabled);
 
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
   }, [colors.background]);
+
+  useEffect(() => {
+    void setPrivacyScreenNative(privacyScreenEnabled);
+  }, [privacyScreenEnabled]);
+
+  useEffect(() => {
+    return useNetworkStore.getState().startListening();
+  }, []);
 
   useEffect(() => {
     if (!fontsLoaded) return;
@@ -110,6 +124,7 @@ function AppContent(): ReactNode {
               if (cancelled) return;
               void useReembedStore.getState().resumePendingReembed();
               void useDiaryMediaStore.getState().processPendingMediaQueue();
+              void purgeExpiredTrash(Date.now() - 30 * 24 * 60 * 60 * 1000).catch(() => {});
               void replayUnfinishedPurchasesOnLaunch();
               void syncCreditBalanceIfNeeded();
             }, 1500);
@@ -256,8 +271,43 @@ function AppContent(): ReactNode {
 
 function ThemedRoot(): ReactNode {
   const themePref = useSettingsStore((s) => s.theme);
+  const reduceMotionPref = useSettingsStore((s) => s.reduceMotion);
+  const themeScheduleEnabled = useSettingsStore((s) => s.themeScheduleEnabled);
+  const themeNightStart = useSettingsStore((s) => s.themeNightStart);
+  const themeNightEnd = useSettingsStore((s) => s.themeNightEnd);
+  const themeNightTarget = useSettingsStore((s) => s.themeNightTarget);
+  const systemScheme = useColorScheme();
+  const [tickNow, setTickNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!themeScheduleEnabled) return;
+    setTickNow(Date.now());
+    const interval = setInterval(() => {
+      setTickNow(Date.now());
+    }, 60_000);
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') setTickNow(Date.now());
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [themeScheduleEnabled]);
+
+  const effectivePref = resolveScheduledTheme(
+    themePref,
+    systemScheme,
+    {
+      enabled: themeScheduleEnabled,
+      start: themeNightStart,
+      end: themeNightEnd,
+      target: themeNightTarget,
+    },
+    new Date(tickNow)
+  );
+
   return (
-    <ThemeProvider preference={themePref}>
+    <ThemeProvider preference={effectivePref} reduceMotionOverride={reduceMotionPref}>
       <AppContent />
     </ThemeProvider>
   );

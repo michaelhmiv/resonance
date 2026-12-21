@@ -15,21 +15,39 @@ import {
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Feather } from '@expo/vector-icons';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Linking, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fontFamilies, useTheme } from '@resonance/theme';
+import { MAIN_JOURNAL_ID, createSegment, getSegmentJournalId, toParentDate } from '@resonance/core';
+import { FONT_SCALE_CAPS, fontFamilies, useTheme } from '@resonance/theme';
+import { ToastHost, showToast } from '@resonance/ui';
+import { useDbStore } from '../db/dbStore';
+import { getLastReadingProgress } from '../db/queries/readingQueries';
+import { useJournalStore } from '../journal/journalStore';
+import { useDiaryMediaStore } from '../diary/diaryMediaService';
+import {
+  consumeInitialShare,
+  subscribeIncomingShares,
+  type IncomingSharePayload,
+} from '../native/shareTargetBridge';
 import { JournalScreen } from '../screens/JournalScreen';
 import { WordScreen } from '../screens/WordScreen';
 import { PatternsScreen } from '../screens/PatternsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { OfflineEngineSheet } from '../components/OfflineEngineSheet';
 import { BackgroundActivityBar } from '../components/BackgroundActivityBar';
-import { useOpenRouterStore } from '../openrouter/openrouterStore';
+import { OfflineBanner } from '../components/OfflineBanner';
 
 export type TabParamList = {
-  Journal: { filterPersonId?: string; focusSegmentId?: string } | undefined;
+  Journal:
+    | {
+        filterPersonId?: string;
+        focusSegmentId?: string;
+        shortcutAction?: 'write_today' | 'record_voice' | 'search';
+        shortcutNonce?: number;
+      }
+    | undefined;
   Word: { bookId?: string; chapter?: number; verse?: number; passageId?: number } | undefined;
   Patterns: undefined;
 };
@@ -78,6 +96,21 @@ function Tabs(): ReactNode {
           fontSize: 13,
           letterSpacing: 0.4,
         },
+        tabBarLabelPosition: 'below-icon',
+        tabBarLabel: ({ color, children }) => (
+          <Text
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            numberOfLines={1}
+            style={{
+              fontFamily: fontFamilies.sansMedium,
+              fontSize: 12,
+              letterSpacing: 0.3,
+              color,
+            }}
+          >
+            {children}
+          </Text>
+        ),
       }}
     >
       <Tab.Screen
@@ -85,6 +118,12 @@ function Tabs(): ReactNode {
         component={JournalScreen}
         options={{
           tabBarIcon: ({ color }) => <TabIcon name="edit-2" color={color} />,
+          tabBarLabelStyle: {
+            fontFamily: fontFamilies.sansMedium,
+            fontSize: 12,
+            letterSpacing: 0.3,
+          },
+          tabBarAccessibilityLabel: 'Journal',
         }}
       />
       <Tab.Screen
@@ -92,6 +131,12 @@ function Tabs(): ReactNode {
         component={WordScreen}
         options={{
           tabBarIcon: ({ color }) => <TabIcon name="book-open" color={color} />,
+          tabBarLabelStyle: {
+            fontFamily: fontFamilies.sansMedium,
+            fontSize: 12,
+            letterSpacing: 0.3,
+          },
+          tabBarAccessibilityLabel: 'Word',
         }}
       />
       <Tab.Screen
@@ -99,6 +144,12 @@ function Tabs(): ReactNode {
         component={PatternsScreen}
         options={{
           tabBarIcon: ({ color }) => <TabIcon name="bar-chart-2" color={color} />,
+          tabBarLabelStyle: {
+            fontFamily: fontFamilies.sansMedium,
+            fontSize: 12,
+            letterSpacing: 0.3,
+          },
+          tabBarAccessibilityLabel: 'Patterns',
         }}
       />
     </Tab.Navigator>
@@ -110,13 +161,10 @@ export function RootNavigator(): ReactNode {
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const insets = useSafeAreaInsets();
   const [activeRouteName, setActiveRouteName] = useState<string>('Journal');
-
-  const diaryMediaUnlocked = useOpenRouterStore(
-    (s) =>
-      s.hasKey &&
-      s.routingMode === 'cloud_with_fallback' &&
-      (s.features.voice || s.features.photosAndVideos)
-  );
+  const dbStatus = useDbStore((s) => s.status);
+  const [navReady, setNavReady] = useState(false);
+  const shortcutNonceRef = useRef(1);
+  const pendingUrlRef = useRef<string | null>(null);
 
   const navTheme = useMemo(() => {
     const base = isDark ? DarkTheme : DefaultTheme;
@@ -142,6 +190,149 @@ export function RootNavigator(): ReactNode {
     }
   }, [navigationRef]);
 
+  const handleNavReady = useCallback(() => {
+    setNavReady(true);
+    handleStateChange();
+  }, [handleStateChange]);
+
+  const dispatchShortcutUrl = useCallback(
+    async (rawUrl: string) => {
+      if (!navigationRef.isReady()) {
+        pendingUrlRef.current = rawUrl;
+        return;
+      }
+      const lower = rawUrl.trim().toLowerCase();
+      if (lower.startsWith('resonance://continue-reading')) {
+        const last = await getLastReadingProgress();
+        if (last) {
+          navigationRef.navigate('Tabs', {
+            screen: 'Word',
+            params: {
+              bookId: last.bookId,
+              chapter: last.chapter,
+              verse: last.verse,
+              passageId: last.passageId,
+            },
+          });
+        } else {
+          navigationRef.navigate('Tabs', { screen: 'Word' });
+        }
+        return;
+      }
+      if (lower.startsWith('resonance://record')) {
+        shortcutNonceRef.current += 1;
+        navigationRef.navigate('Tabs', {
+          screen: 'Journal',
+          params: {
+            shortcutAction: 'record_voice',
+            shortcutNonce: shortcutNonceRef.current,
+          },
+        });
+        return;
+      }
+      if (lower.startsWith('resonance://search')) {
+        shortcutNonceRef.current += 1;
+        navigationRef.navigate('Tabs', {
+          screen: 'Journal',
+          params: {
+            shortcutAction: 'search',
+            shortcutNonce: shortcutNonceRef.current,
+          },
+        });
+        return;
+      }
+      if (lower.startsWith('resonance://today')) {
+        shortcutNonceRef.current += 1;
+        navigationRef.navigate('Tabs', {
+          screen: 'Journal',
+          params: {
+            shortcutAction: 'write_today',
+            shortcutNonce: shortcutNonceRef.current,
+          },
+        });
+      }
+    },
+    [navigationRef]
+  );
+
+  const ingestIncomingShare = useCallback(
+    async (payload: IncomingSharePayload) => {
+      try {
+        const today = toParentDate();
+        if (payload.text) {
+          const jState = useJournalStore.getState();
+          const targetJournalId = MAIN_JOURNAL_ID;
+          const nextPos = jState.segments.filter(
+            (s) => getSegmentJournalId(s) === targetJournalId
+          ).length;
+          const seg = createSegment('text', payload.text, nextPos, today, {
+            journal_id: targetJournalId,
+          });
+          jState.setActiveJournal(targetJournalId);
+          jState.insertSegment(seg);
+          await jState.flush().catch(() => {});
+          showToast({ message: 'Shared note added to Today', tone: 'success' });
+          if (navigationRef.isReady()) {
+            navigationRef.navigate('Tabs', {
+              screen: 'Journal',
+              params: { focusSegmentId: seg.id },
+            });
+          }
+          return;
+        }
+        if (payload.imageUris && payload.imageUris.length > 0) {
+          useJournalStore.getState().setActiveJournal(MAIN_JOURNAL_ID);
+          const created = await useDiaryMediaStore.getState().addPhotos({
+            assets: payload.imageUris.map((uri) => ({ uri, mimeType: 'image/jpeg' })),
+            parentDate: today,
+          });
+          showToast({
+            message:
+              created.length === 1
+                ? 'Shared photo added to Today'
+                : `${created.length} shared photos added to Today`,
+            tone: 'success',
+          });
+          if (navigationRef.isReady()) {
+            navigationRef.navigate('Tabs', { screen: 'Journal' });
+          }
+        }
+      } catch {
+        showToast({ message: 'Could not import shared item.', tone: 'warning' });
+      }
+    },
+    [navigationRef]
+  );
+
+  // Android home screen shortcuts & deep links (#22)
+  useEffect(() => {
+    if (dbStatus !== 'ready' || !navReady) return;
+    if (pendingUrlRef.current) {
+      const queued = pendingUrlRef.current;
+      pendingUrlRef.current = null;
+      void dispatchShortcutUrl(queued);
+    } else {
+      void Linking.getInitialURL().then((url) => {
+        if (url) void dispatchShortcutUrl(url);
+      });
+    }
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      if (url) void dispatchShortcutUrl(url);
+    });
+    return () => sub.remove();
+  }, [dbStatus, navReady, dispatchShortcutUrl]);
+
+  // Android Share Sheet target ("Share to Resonance") (#91)
+  useEffect(() => {
+    if (dbStatus !== 'ready' || !navReady) return;
+    void consumeInitialShare().then((payload) => {
+      if (payload) void ingestIncomingShare(payload);
+    });
+    return subscribeIncomingShares((payload) => {
+      void ingestIncomingShare(payload);
+    });
+  }, [dbStatus, navReady, ingestIncomingShare]);
+
   const handleOpenBook = useCallback(
     (bookId: string) => {
       if (!navigationRef.isReady()) return;
@@ -161,7 +352,7 @@ export function RootNavigator(): ReactNode {
     insets.bottom +
     (activeRouteName === 'Settings'
       ? 12
-      : activeRouteName === 'Journal' && diaryMediaUnlocked
+      : activeRouteName === 'Journal'
         ? 126
         : 66);
 
@@ -170,7 +361,7 @@ export function RootNavigator(): ReactNode {
       <NavigationContainer
         ref={navigationRef}
         theme={navTheme}
-        onReady={handleStateChange}
+        onReady={handleNavReady}
         onStateChange={handleStateChange}
       >
         <Stack.Navigator
@@ -202,6 +393,8 @@ export function RootNavigator(): ReactNode {
         bottomOffset={barBottomOffset}
         onOpenBook={handleOpenBook}
       />
+      <OfflineBanner bottomOffset={barBottomOffset + 56} />
+      <ToastHost bottomOffset={barBottomOffset} />
     </View>
   );
 }

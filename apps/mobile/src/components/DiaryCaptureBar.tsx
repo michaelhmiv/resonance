@@ -2,14 +2,14 @@
  * DiaryCaptureBar — quiet cream-paper docked footer bar for Voice, Photo,
  * Video, and active-entry Echoes inside the Journal.
  *
- * Strictly gated behind OpenRouter BYOK: renders `null` when OpenRouter is not
- * configured or Life Diary media toggles are off.
+ * Local Voice, Photo, Video capture and offline Echoes are available to all
+ * users; cloud AI transcription, vision, and OCR run when OpenRouter is enabled.
  *
  * Mounts the native `useAudioRecorder` hook ONLY while actively recording so
  * idle Journal sessions never poll native Android audio.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -28,13 +28,25 @@ import {
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
-import { formatCredits } from '@resonance/core';
+import {
+  downsampleWaveformPeaks,
+  formatCredits,
+  normalizeMeteringDb,
+} from '@resonance/core';
+import {
+  hapticLight,
+  hapticMedium,
+  hapticSelection,
+  showToast,
+  useKeepScreenAwake,
+} from '@resonance/ui';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
 import { CreditPacksModal } from './CreditPacksModal';
@@ -44,7 +56,10 @@ interface Props {
   activeEntryText?: string | null;
   onTriggerEchoes?: (text: string) => void;
   onMediaAdded?: () => void;
+  autoStartVoiceNonce?: number;
 }
+
+const LIVE_BAR_COUNT = 24;
 
 function formatDuration(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -59,14 +74,25 @@ function VoiceRecorderStrip({
   onFinished,
   onCancel,
 }: {
-  onFinished: (uri: string, durationMs: number) => Promise<void>;
+  onFinished: (uri: string, durationMs: number, waveformPeaks: number[]) => Promise<void>;
   onCancel: () => void;
 }): ReactNode {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(recorder, 250);
+  useKeepScreenAwake(true, 'voice-recording');
+
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    isMeteringEnabled: true,
+  });
+  const recorderState = useAudioRecorderState(recorder, 100);
   const [saving, setSaving] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+
+  const livePeaksRef = useRef<number[]>([]);
+  const [liveBars, setLiveBars] = useState<number[]>(() => Array(LIVE_BAR_COUNT).fill(0.14));
 
   useEffect(() => {
     let active = true;
@@ -94,7 +120,7 @@ function VoiceRecorderStrip({
     return () => {
       active = false;
       try {
-        if (recorder.isRecording) {
+        if (recorder.isRecording || pausedRef.current) {
           void recorder.stop();
         }
       } catch {
@@ -102,6 +128,36 @@ function VoiceRecorderStrip({
       }
     };
   }, [recorder, onCancel]);
+
+  useEffect(() => {
+    if (paused || !recorderState.isRecording) return;
+    const amp = normalizeMeteringDb(recorderState.metering);
+    livePeaksRef.current.push(amp);
+    setLiveBars((prev) => {
+      const next = prev.slice(1);
+      next.push(amp);
+      return next;
+    });
+  }, [paused, recorderState.isRecording, recorderState.metering, recorderState.durationMillis]);
+
+  const handleTogglePause = useCallback(() => {
+    if (saving) return;
+    hapticSelection();
+    try {
+      if (paused) {
+        recorder.record();
+        setPaused(false);
+      } else {
+        recorder.pause();
+        setPaused(true);
+      }
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Could not toggle pause.',
+        tone: 'warning',
+      });
+    }
+  }, [saving, paused, recorder]);
 
   const handleCancel = useCallback(async () => {
     try {
@@ -116,20 +172,22 @@ function VoiceRecorderStrip({
     if (saving) return;
     setSaving(true);
     const durationMs = recorderState.durationMillis ?? 0;
+    const peaks = downsampleWaveformPeaks(livePeaksRef.current, 36);
     try {
       await recorder.stop();
+      hapticMedium();
       const uri = recorder.uri ?? recorder.getStatus()?.url ?? null;
       if (!uri) {
-        Alert.alert('Recording unavailable', 'No audio file was produced. Please try again.');
+        showToast({ message: 'Recording unavailable. Please try again.', tone: 'warning' });
         onCancel();
         return;
       }
-      await onFinished(uri, Math.max(1000, durationMs));
+      await onFinished(uri, Math.max(1000, durationMs), peaks);
     } catch (err) {
-      Alert.alert(
-        'Could not save voice note',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
+      showToast({
+        message: err instanceof Error ? err.message : 'Could not save voice note.',
+        tone: 'warning',
+      });
       onCancel();
     } finally {
       setSaving(false);
@@ -140,17 +198,57 @@ function VoiceRecorderStrip({
     <View style={styles.recordingFloatingWrap} pointerEvents="box-none">
       <View style={styles.recordingPill}>
         <View style={styles.recLeft}>
-          <View style={styles.recDot} />
-          <Text style={styles.recTimer}>
-            {formatDuration(recorderState.durationMillis ?? 0)}
-          </Text>
+          <View style={[styles.recDot, paused && styles.recDotPaused]} />
+          <View>
+            <Text style={styles.recTimer} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+              {formatDuration(recorderState.durationMillis ?? 0)}
+            </Text>
+            {paused ? (
+              <Text style={styles.recPausedLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+                Paused
+              </Text>
+            ) : null}
+          </View>
         </View>
+
+        <View
+          style={[styles.liveWaveRow, paused && styles.liveWavePaused]}
+          accessibilityLabel="Live audio waveform"
+        >
+          {liveBars.map((amp, idx) => (
+            <View
+              key={idx}
+              style={[
+                styles.liveWaveBar,
+                {
+                  height: Math.max(4, Math.round(amp * 24)),
+                  backgroundColor: paused ? colors.textTertiary : colors.accent,
+                },
+              ]}
+            />
+          ))}
+        </View>
+
         <View style={styles.recActions}>
+          <Pressable
+            onPress={handleTogglePause}
+            disabled={saving}
+            style={({ pressed }) => [styles.recIconBtn, pressed && styles.pressed]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'}
+          >
+            <Feather
+              name={paused ? 'play' : 'pause'}
+              size={16}
+              color={colors.textPrimary}
+            />
+          </Pressable>
           <Pressable
             onPress={() => void handleCancel()}
             disabled={saving}
             style={({ pressed }) => [styles.recIconBtn, pressed && styles.pressed]}
-            hitSlop={8}
+            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Discard voice note"
           >
@@ -160,7 +258,7 @@ function VoiceRecorderStrip({
             onPress={() => void handleSave()}
             disabled={saving}
             style={({ pressed }) => [styles.recSaveCircle, pressed && styles.pressed]}
-            hitSlop={8}
+            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Save voice note"
           >
@@ -182,19 +280,13 @@ export function DiaryCaptureBar({
   activeEntryText,
   onTriggerEchoes,
   onMediaAdded,
+  autoStartVoiceNonce = 0,
 }: Props): ReactNode {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const fundingSource = useOpenRouterStore((s) => s.fundingSource);
   const creditsExhausted = useOpenRouterStore((s) => s.creditsExhausted);
-  const hasKey = useOpenRouterStore((s) => s.hasKey);
-  const routingMode = useOpenRouterStore((s) => s.routingMode);
-  const features = useOpenRouterStore((s) => s.features);
-
-  const voiceAllowed = hasKey && routingMode === 'cloud_with_fallback' && features.voice;
-  const visualAllowed =
-    hasKey && routingMode === 'cloud_with_fallback' && features.photosAndVideos;
   const showCreditsEmptyPill =
     fundingSource === 'resonance_credits' && creditsExhausted;
 
@@ -206,6 +298,7 @@ export function DiaryCaptureBar({
   const [pickerSheet, setPickerSheet] = useState<'photo' | 'video' | null>(null);
   const [topUpVisible, setTopUpVisible] = useState(false);
   const [busy, setBusy] = useState(false);
+  const lastAutoStartNonceRef = useRef(0);
 
   const startVoiceRecording = useCallback(async () => {
     try {
@@ -217,17 +310,29 @@ export function DiaryCaptureBar({
         );
         return;
       }
+      hapticLight();
       setIsRecordingUi(true);
     } catch (err) {
-      Alert.alert(
-        'Could not request microphone permission',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
+      showToast({
+        message: err instanceof Error ? err.message : 'Could not request microphone permission.',
+        tone: 'warning',
+      });
     }
   }, []);
 
+  useEffect(() => {
+    if (
+      autoStartVoiceNonce > 0 &&
+      autoStartVoiceNonce !== lastAutoStartNonceRef.current &&
+      !isRecordingUi
+    ) {
+      lastAutoStartNonceRef.current = autoStartVoiceNonce;
+      void startVoiceRecording();
+    }
+  }, [autoStartVoiceNonce, isRecordingUi, startVoiceRecording]);
+
   const handleVoiceFinished = useCallback(
-    async (uri: string, durationMs: number) => {
+    async (uri: string, durationMs: number, waveformPeaks: number[]) => {
       setIsRecordingUi(false);
       setBusy(true);
       try {
@@ -235,13 +340,15 @@ export function DiaryCaptureBar({
           sourceUri: uri,
           durationMs,
           mimeType: 'audio/m4a',
+          waveformPeaks,
         });
+        showToast({ message: 'Voice note saved', tone: 'success' });
         onMediaAdded?.();
       } catch (err) {
-        Alert.alert(
-          'Could not save voice note',
-          err instanceof Error ? err.message : 'Please try again.'
-        );
+        showToast({
+          message: err instanceof Error ? err.message : 'Could not save voice note.',
+          tone: 'warning',
+        });
       } finally {
         setBusy(false);
       }
@@ -382,8 +489,6 @@ export function DiaryCaptureBar({
     }
   }, [addVideo, onMediaAdded]);
 
-  if (!voiceAllowed && !visualAllowed) return null;
-
   const canEchoActive = Boolean(
     activeEntryText && activeEntryText.trim().length >= 12 && onTriggerEchoes
   );
@@ -405,7 +510,7 @@ export function DiaryCaptureBar({
               accessibilityRole="button"
               accessibilityLabel="Find echoes for current entry"
             >
-              <Text style={styles.echoGlyph}>✦</Text>
+              <Text style={styles.echoGlyph} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>✦</Text>
             </Pressable>
           ) : null}
 
@@ -417,52 +522,46 @@ export function DiaryCaptureBar({
               accessibilityLabel="Resonance Credits empty. Tap to top up."
             >
               <Feather name="alert-circle" size={13} color={colors.accent} />
-              <Text style={styles.creditsEmptyText}>Credits empty · Top up</Text>
+              <Text style={styles.creditsEmptyText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>Credits empty</Text>
             </Pressable>
-          ) : (
-            <View style={styles.floatingCapsule}>
-              {voiceAllowed ? (
-                <Pressable
-                  onPress={() => void startVoiceRecording()}
-                  disabled={busy}
-                  style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Record voice diary note"
-                >
-                  <Feather name="mic" size={18} color={colors.accent} />
-                </Pressable>
-              ) : null}
-              {voiceAllowed && visualAllowed ? <View style={styles.hairlineDivider} /> : null}
-              {visualAllowed ? (
-                <>
-                  <Pressable
-                    onPress={() => setPickerSheet('photo')}
-                    disabled={busy}
-                    style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add diary photo"
-                  >
-                    <Feather name="camera" size={18} color={colors.accent} />
-                  </Pressable>
-                  <View style={styles.hairlineDivider} />
-                  <Pressable
-                    onPress={() => setPickerSheet('video')}
-                    disabled={busy}
-                    style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add diary video"
-                  >
-                    <Feather name="video" size={18} color={colors.accent} />
-                  </Pressable>
-                </>
-              ) : null}
-              {busy ? (
-                <View style={styles.busyWrap}>
-                  <ActivityIndicator size="small" color={colors.accent} />
-                </View>
-              ) : null}
-            </View>
-          )}
+          ) : null}
+
+          <View style={styles.floatingCapsule}>
+            <Pressable
+              onPress={() => void startVoiceRecording()}
+              disabled={busy}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Record voice diary note"
+            >
+              <Feather name="mic" size={18} color={colors.accent} />
+            </Pressable>
+            <View style={styles.hairlineDivider} />
+            <Pressable
+              onPress={() => setPickerSheet('photo')}
+              disabled={busy}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Add diary photo"
+            >
+              <Feather name="camera" size={18} color={colors.accent} />
+            </Pressable>
+            <View style={styles.hairlineDivider} />
+            <Pressable
+              onPress={() => setPickerSheet('video')}
+              disabled={busy}
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Add diary video"
+            >
+              <Feather name="video" size={18} color={colors.accent} />
+            </Pressable>
+            {busy ? (
+              <View style={styles.busyWrap}>
+                <ActivityIndicator size="small" color={colors.accent} />
+              </View>
+            ) : null}
+          </View>
         </View>
       )}
 
@@ -474,7 +573,7 @@ export function DiaryCaptureBar({
         maxHeight="50%"
         header={
           <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>
+            <Text style={styles.sheetTitle} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
               {pickerSheet === 'photo' ? 'Add Photo Memory' : 'Add Video Memory'}
             </Text>
             <Pressable
@@ -491,11 +590,12 @@ export function DiaryCaptureBar({
       >
         <View style={styles.sheetBody}>
           <Pressable
-            onPress={() =>
+            onPress={() => {
+              hapticLight();
               void (pickerSheet === 'photo'
                 ? pickPhotoFromCamera()
-                : recordVideoFromCamera())
-            }
+                : recordVideoFromCamera());
+            }}
             style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
             accessibilityRole="button"
           >
@@ -504,21 +604,22 @@ export function DiaryCaptureBar({
               size={18}
               color={colors.accent}
             />
-            <Text style={styles.sheetOptionText}>
+            <Text style={styles.sheetOptionText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
               {pickerSheet === 'photo' ? 'Take a photo' : 'Record a short video'}
             </Text>
           </Pressable>
           <Pressable
-            onPress={() =>
+            onPress={() => {
+              hapticLight();
               void (pickerSheet === 'photo'
                 ? pickPhotosFromLibrary()
-                : pickVideoFromLibrary())
-            }
+                : pickVideoFromLibrary());
+            }}
             style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
             accessibilityRole="button"
           >
             <Feather name="image" size={18} color={colors.accent} />
-            <Text style={styles.sheetOptionText}>
+            <Text style={styles.sheetOptionText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
               {pickerSheet === 'photo'
                 ? 'Choose from photo library'
                 : 'Choose video from library'}
@@ -612,6 +713,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     },
     recordingFloatingWrap: {
       position: 'absolute',
+      left: 16,
       right: 16,
       bottom: 14,
       zIndex: 20,
@@ -620,7 +722,8 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     recordingPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 14,
+      gap: 10,
+      maxWidth: '100%',
       backgroundColor: pillSurface,
       borderRadius: 999,
       borderWidth: 1,
@@ -637,7 +740,8 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     recLeft: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 7,
+      flexShrink: 0,
     },
     recDot: {
       width: 9,
@@ -645,16 +749,42 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderRadius: 4.5,
       backgroundColor: colors.danger,
     },
+    recDotPaused: {
+      backgroundColor: colors.textTertiary,
+    },
     recTimer: {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13.5,
       color: colors.textPrimary,
       fontVariant: ['tabular-nums'],
     },
+    recPausedLabel: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 10,
+      color: colors.textTertiary,
+      lineHeight: 12,
+    },
+    liveWaveRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: 2,
+      height: 28,
+      flexShrink: 1,
+      overflow: 'hidden',
+    },
+    liveWavePaused: {
+      opacity: 0.45,
+    },
+    liveWaveBar: {
+      width: 2.5,
+      borderRadius: 2,
+    },
     recActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 2,
+      flexShrink: 0,
     },
     recIconBtn: {
       width: 44,
