@@ -41,6 +41,7 @@ export interface MoveToJournalSheetProps {
   segments: JournalSegment[];
   /** Excluded from destinations (typically the currently viewed journal). */
   excludeJournalId: string | null;
+  useCustomOrder?: boolean;
   onPickDestination: (targetJournalId: string) => void;
   onCreateAndMove: (name: string) => Promise<void>;
 }
@@ -69,6 +70,7 @@ function MoveToJournalSheetInner({
   journals,
   segments,
   excludeJournalId,
+  useCustomOrder = false,
   onPickDestination,
   onCreateAndMove,
 }: MoveToJournalSheetProps): ReactNode {
@@ -103,14 +105,15 @@ function MoveToJournalSheetInner({
           (j.is_main || j.id === MAIN_JOURNAL_ID || j.archived_at == null) &&
           j.id !== excludeJournalId
       ),
-      segments
+      segments,
+      useCustomOrder
     );
     const map = new Map<string, number>();
     for (const j of active) {
       map.set(j.id, countJournalEntries(segments, j.id));
     }
     return { destinations: active, counts: map };
-  }, [journals, segments, excludeJournalId]);
+  }, [journals, segments, excludeJournalId, useCustomOrder]);
 
   const handleCreateAndMove = useCallback(async () => {
     const trimmed = newName.trim();
@@ -190,6 +193,24 @@ function MoveToJournalSheetInner({
                     accessibilityLabel={`Move to ${displayName}`}
                   >
                     <View style={styles.rowNameWrap}>
+                      {j.icon ? (
+                        <Feather
+                          name={j.icon as keyof typeof Feather.glyphMap}
+                          size={14}
+                          color={j.accent_color || colors.textSecondary}
+                          style={{ marginRight: 8 }}
+                        />
+                      ) : j.accent_color ? (
+                        <View
+                          style={{
+                            width: 9,
+                            height: 9,
+                            borderRadius: 4.5,
+                            backgroundColor: j.accent_color,
+                            marginRight: 8,
+                          }}
+                        />
+                      ) : null}
                       <Text style={styles.rowName} numberOfLines={1}>
                         {displayName}
                       </Text>

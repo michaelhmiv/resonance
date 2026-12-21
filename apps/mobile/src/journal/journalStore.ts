@@ -14,6 +14,7 @@
 import { create } from 'zustand';
 import {
   MAIN_JOURNAL_ID,
+  createSegment,
   getJournalLayoutMode,
   getSegmentJournalId,
   getSegmentPageId,
@@ -39,11 +40,21 @@ import {
   getAllJournalSections,
   getAllJournals,
   getLastActiveJournalId,
+  getLastActivePageId,
   renameJournalRow,
   renameJournalSectionRow,
+  restoreTrashedPage,
+  restoreTrashedSegments,
   setJournalArchivedRow,
   setLastActiveJournalId,
+  setLastActivePageId,
+  setPagePinned,
+  setSegmentStarred,
+  softDeletePageRow,
+  softDeleteSegmentRows,
+  updateJournalAppearanceRow,
   updateJournalPageRow,
+  updateJournalSortOrders,
   upsertJournal,
   upsertJournalPage,
   upsertJournalSection,
@@ -103,7 +114,11 @@ export interface JournalStoreState {
   /** Open a Quiet Binder page (or pass `null` to return to the binder index, pruning untouched empty stubs). */
   setActivePage: (pageId: string | null) => void;
   /** Create a new user journal (`'stream'` by default, or `'binder'` for Quiet Binder). */
-  createJournal: (name: string, layoutMode?: JournalLayoutMode) => Promise<Journal>;
+  createJournal: (
+    name: string,
+    layoutMode?: JournalLayoutMode,
+    appearance?: { accent_color?: string | null; icon?: string | null }
+  ) => Promise<Journal>;
   /** Rename a non-main journal. */
   renameJournal: (journalId: string, name: string) => Promise<void>;
   /** Archive a non-main journal (sets archived_at = Date.now()). */
@@ -117,12 +132,53 @@ export interface JournalStoreState {
    */
   deleteJournal: (journalId: string) => Promise<void>;
 
-  /** Create a Quiet Binder section inside `journalId`. */
-  createSection: (journalId: string, name: string) => Promise<JournalSection>;
+  /** Create a Quiet Binder section inside `journalId` (optionally nested under `parentSectionId`). */
+  createSection: (
+    journalId: string,
+    name: string,
+    parentSectionId?: string | null
+  ) => Promise<JournalSection>;
   /** Rename a Quiet Binder section. */
   renameSection: (sectionId: string, name: string) => Promise<void>;
   /** Delete a Quiet Binder section, moving all its pages safely to Unfiled. */
   deleteSection: (sectionId: string) => Promise<void>;
+
+  /** Update a journal's custom accent color & Feather icon. */
+  updateJournalAppearance: (
+    journalId: string,
+    patch: { accent_color?: string | null; icon?: string | null }
+  ) => Promise<void>;
+  /** Persist custom switcher ordering for non-main journals. */
+  reorderJournals: (orderedIds: string[]) => Promise<void>;
+
+  /** Toggle star on a journal segment. */
+  toggleSegmentStar: (segmentId: string) => Promise<boolean>;
+  /** Toggle pin on a Quiet Binder page. */
+  togglePagePin: (pageId: string) => Promise<boolean>;
+  /** Soft-delete segments to the 30-day Trash bin (returns undo snapshot). */
+  softDeleteSegments: (segmentIds: string[]) => Promise<JournalSegment[]>;
+  /** Restore soft-deleted segments from Trash. */
+  restoreSegments: (snapshot: JournalSegment[]) => Promise<void>;
+  /** Soft-delete a Binder page (and its segments) to the 30-day Trash bin. */
+  softDeletePage: (pageId: string) => Promise<{ page: JournalPage; segments: JournalSegment[] } | null>;
+  /** Restore a soft-deleted Binder page (and its segments) from Trash. */
+  restorePage: (snapshot: { page: JournalPage; segments: JournalSegment[] }) => Promise<void>;
+  /** Shift selected segments onto a different calendar date (`YYYY-MM-DD`). */
+  moveSegmentsToDate: (segmentIds: string[], targetDate: string) => void;
+  /** Reorder a segment one step up or down within its same day/page sibling group. */
+  moveSegmentWithinGroup: (segmentId: string, direction: 'up' | 'down') => boolean;
+  /** Clone a single segment immediately after itself. */
+  duplicateSegment: (segmentId: string) => JournalSegment | null;
+  /** Clone a Quiet Binder page and all of its segments. */
+  duplicatePage: (pageId: string) => Promise<JournalPage | null>;
+  /** Split a text segment into two adjacent timestamped text segments. */
+  splitSegmentAtText: (segmentId: string, beforeText: string, afterText: string) => JournalSegment | null;
+  /** Merge selected same-day/same-page text segments with blank lines. */
+  mergeTextSegments: (segmentIds: string[]) => Promise<{ targetId: string; previousTargetText: string; removed: JournalSegment[] } | null>;
+  /** Undo a mergeTextSegments operation, restoring the target's prior text and soft-deleted siblings. */
+  restoreMergedSegments: (targetId: string, previousTargetText: string, removed: JournalSegment[]) => Promise<void>;
+  /** Insert a new text segment immediately after `afterSegmentId`. */
+  insertTextSegmentAfter: (afterSegmentId: string, text: string) => JournalSegment | null;
 
   /** Create a Quiet Binder page inside `journalId` (optionally inside `sectionId`). */
   createPage: (
@@ -320,8 +376,8 @@ export async function flushPending(): Promise<void> {
           for (const seg of batchUpserts.values()) {
             await db.runAsync(
               `INSERT INTO journal_segments
-                (id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date, starred, deleted_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                  journal_id = excluded.journal_id,
                  page_id = excluded.page_id,
@@ -329,7 +385,9 @@ export async function flushPending(): Promise<void> {
                  segment_type = excluded.segment_type,
                  text = excluded.text,
                  position_index = excluded.position_index,
-                 parent_date = excluded.parent_date;`,
+                 parent_date = excluded.parent_date,
+                 starred = excluded.starred,
+                 deleted_at = excluded.deleted_at;`,
               seg.id,
               getSegmentJournalId(seg),
               getSegmentPageId(seg),
@@ -338,7 +396,9 @@ export async function flushPending(): Promise<void> {
               seg.segment_type,
               seg.text,
               seg.position_index,
-              seg.parent_date
+              seg.parent_date,
+              seg.starred ? 1 : 0,
+              seg.deleted_at ?? null
             );
           }
           for (const id of batchDeletes) {
@@ -509,15 +569,23 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     dbRef = db;
     set({ loading: true });
     try {
-      const [journals, sections, pages, rows, savedActiveId] = await Promise.all([
+      const [journals, sections, pages, rows, savedActiveId, savedActivePageId, startupRow] = await Promise.all([
         getAllJournals(db),
         getAllJournalSections(db).catch(() => []),
         getAllJournalPages(db).catch(() => []),
         db.getAllAsync<SegmentRow>(
-          `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date
-           FROM journal_segments ORDER BY journal_id ASC, position_index ASC;`
+          `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date, starred, deleted_at
+           FROM journal_segments
+           WHERE deleted_at IS NULL
+           ORDER BY journal_id ASC, position_index ASC;`
         ),
         getLastActiveJournalId(db),
+        getLastActivePageId(db),
+        db
+          .getFirstAsync<{ value: string }>(
+            `SELECT value FROM app_settings WHERE key = 'startup_behavior';`
+          )
+          .catch(() => null),
       ]);
 
       const validJournalIds = new Set(journals.map((j) => j.id));
@@ -531,20 +599,31 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
         })
       );
 
-      // Keep current activeJournalId if valid, else saved pref, else 'main'
-      const currentActive = get().activeJournalId;
-      const nextActive = validJournalIds.has(currentActive)
-        ? currentActive
-        : validJournalIds.has(savedActiveId)
-          ? savedActiveId
-          : MAIN_JOURNAL_ID;
+      const isColdLoad = get().segments.length === 0 && get().activePageId === null;
+      const alwaysToday = startupRow?.value === 'always_today';
 
-      const currentPageId = get().activePageId;
-      const nextPageId =
-        currentPageId &&
-        pages.some((p) => p.id === currentPageId && p.journal_id === nextActive)
-          ? currentPageId
-          : null;
+      // Keep current activeJournalId if valid, else saved pref, else 'main'
+      // On cold load with startup_behavior === 'always_today', open Main Journal Today.
+      let nextActive: string;
+      let nextPageId: string | null;
+      if (isColdLoad && alwaysToday) {
+        nextActive = MAIN_JOURNAL_ID;
+        nextPageId = null;
+      } else {
+        const currentActive = get().activeJournalId;
+        nextActive = validJournalIds.has(currentActive)
+          ? currentActive
+          : validJournalIds.has(savedActiveId)
+            ? savedActiveId
+            : MAIN_JOURNAL_ID;
+
+        const candidatePageId = get().activePageId ?? savedActivePageId;
+        nextPageId =
+          candidatePageId &&
+          pages.some((p) => p.id === candidatePageId && p.journal_id === nextActive)
+            ? candidatePageId
+            : null;
+      }
 
       set({
         journals,
@@ -624,6 +703,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       segments: nextSegments,
     });
     void setLastActiveJournalId(nextId, dbRef);
+    void setLastActivePageId(null, dbRef);
   },
 
   setActivePage: (pageId) => {
@@ -639,19 +719,22 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
 
     if (!pageId) {
       set({ activePageId: null, pages: nextPages, segments: nextSegments });
+      void setLastActivePageId(null, dbRef);
       return;
     }
     const match = nextPages.find(
       (p) => p.id === pageId && p.journal_id === activeJournalId
     );
+    const resolvedId = match ? match.id : null;
     set({
-      activePageId: match ? match.id : null,
+      activePageId: resolvedId,
       pages: nextPages,
       segments: nextSegments,
     });
+    void setLastActivePageId(resolvedId, dbRef);
   },
 
-  createJournal: async (rawName, layoutMode = 'stream') => {
+  createJournal: async (rawName, layoutMode = 'stream', appearance) => {
     const name = rawName.trim();
     if (!name) {
       throw new Error('Journal name cannot be empty.');
@@ -666,6 +749,8 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       layout_mode: layoutMode === 'binder' ? 'binder' : 'stream',
       archived_at: null,
       sort_order: maxSort + 1,
+      accent_color: appearance?.accent_color ?? null,
+      icon: appearance?.icon ?? null,
       created_at: now,
       updated_at: now,
     };
@@ -783,7 +868,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     notifyFlushListeners();
   },
 
-  createSection: async (journalId, rawName) => {
+  createSection: async (journalId, rawName, parentSectionId = null) => {
     const name = rawName.trim();
     if (!name) {
       throw new Error('Section name cannot be empty.');
@@ -798,6 +883,8 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       journal_id: journalId,
       name,
       sort_order: maxSort + 1,
+      parent_section_id: parentSectionId ?? null,
+      deleted_at: null,
       created_at: now,
       updated_at: now,
     };
@@ -812,6 +899,356 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       }));
       throw err;
     }
+  },
+
+  updateJournalAppearance: async (journalId, patch) => {
+    const now = Date.now();
+    const prev = get().journals;
+    set({
+      journals: prev.map((j) =>
+        j.id === journalId
+          ? {
+              ...j,
+              accent_color:
+                patch.accent_color !== undefined ? patch.accent_color : j.accent_color,
+              icon: patch.icon !== undefined ? patch.icon : j.icon,
+              updated_at: now,
+            }
+          : j
+      ),
+    });
+    try {
+      await updateJournalAppearanceRow(journalId, patch, now, dbRef);
+      notifyFlushListeners();
+    } catch (err) {
+      set({ journals: prev });
+      throw err;
+    }
+  },
+
+  reorderJournals: async (orderedIds) => {
+    const now = Date.now();
+    const rank = new Map<string, number>();
+    let idx = 1;
+    for (const id of orderedIds) {
+      if (id === MAIN_JOURNAL_ID) continue;
+      rank.set(id, idx);
+      idx += 1;
+    }
+    const prev = get().journals;
+    set({
+      journals: prev.map((j) => {
+        if (j.is_main || j.id === MAIN_JOURNAL_ID) return j;
+        const r = rank.get(j.id);
+        return r !== undefined ? { ...j, sort_order: r, updated_at: now } : j;
+      }),
+    });
+    try {
+      await updateJournalSortOrders(orderedIds, now, dbRef);
+      notifyFlushListeners();
+    } catch (err) {
+      set({ journals: prev });
+      throw err;
+    }
+  },
+
+  toggleSegmentStar: async (segmentId) => {
+    const now = Date.now();
+    let nextVal = false;
+    const prev = get().segments;
+    const next = prev.map((s) => {
+      if (s.id !== segmentId) return s;
+      nextVal = !Boolean(s.starred);
+      return { ...s, starred: nextVal, updated_at: now };
+    });
+    set({ segments: next });
+    await setSegmentStarred(segmentId, nextVal, now, dbRef);
+    notifyFlushListeners();
+    return nextVal;
+  },
+
+  togglePagePin: async (pageId) => {
+    const now = Date.now();
+    let nextVal = false;
+    const prev = get().pages;
+    const next = prev.map((p) => {
+      if (p.id !== pageId) return p;
+      nextVal = !Boolean(p.pinned);
+      return { ...p, pinned: nextVal, updated_at: now };
+    });
+    set({ pages: next });
+    await setPagePinned(pageId, nextVal, now, dbRef);
+    notifyFlushListeners();
+    return nextVal;
+  },
+
+  softDeleteSegments: async (segmentIds) => {
+    const idSet = new Set(segmentIds);
+    const snapshot = get().segments.filter((s) => idSet.has(s.id));
+    if (snapshot.length === 0) return [];
+    const now = Date.now();
+    for (const id of idSet) pendingUpserts.delete(id);
+    applyStructure(
+      get().segments.filter((s) => !idSet.has(s.id)),
+      []
+    );
+    await softDeleteSegmentRows(Array.from(idSet), now, dbRef);
+    notifyFlushListeners();
+    return snapshot;
+  },
+
+  restoreSegments: async (snapshot) => {
+    if (snapshot.length === 0) return;
+    const now = Date.now();
+    const ids = snapshot.map((s) => s.id);
+    await restoreTrashedSegments(ids, now, dbRef);
+    const restored = snapshot.map((s) => ({
+      ...s,
+      deleted_at: null,
+      updated_at: now,
+    }));
+    const existingIds = new Set(get().segments.map((s) => s.id));
+    const combined = sortAllSegments([
+      ...get().segments,
+      ...restored.filter((s) => !existingIds.has(s.id)),
+    ]);
+    applyStructure(combined, ids);
+  },
+
+  softDeletePage: async (pageId) => {
+    const page = get().pages.find((p) => p.id === pageId);
+    if (!page) return null;
+    const segs = get().segments.filter((s) => getSegmentPageId(s) === pageId);
+    const now = Date.now();
+    for (const s of segs) pendingUpserts.delete(s.id);
+    await softDeletePageRow(pageId, now, dbRef);
+    set((st) => ({
+      pages: st.pages.filter((p) => p.id !== pageId),
+      segments: st.segments.filter((s) => getSegmentPageId(s) !== pageId),
+      activePageId: st.activePageId === pageId ? null : st.activePageId,
+      lastSavedAt: now,
+    }));
+    if (get().activePageId === null) void setLastActivePageId(null, dbRef);
+    notifyFlushListeners();
+    return { page, segments: segs };
+  },
+
+  restorePage: async (snapshot) => {
+    const now = Date.now();
+    await restoreTrashedPage(snapshot.page.id, now, dbRef);
+    const restoredPage: JournalPage = {
+      ...snapshot.page,
+      deleted_at: null,
+      updated_at: now,
+    };
+    const restoredSegs = snapshot.segments.map((s) => ({
+      ...s,
+      deleted_at: null,
+      updated_at: now,
+    }));
+    set((st) => {
+      const hasPage = st.pages.some((p) => p.id === restoredPage.id);
+      const existingSegIds = new Set(st.segments.map((s) => s.id));
+      return {
+        pages: hasPage ? st.pages : [...st.pages, restoredPage],
+        segments: sortAllSegments([
+          ...st.segments,
+          ...restoredSegs.filter((s) => !existingSegIds.has(s.id)),
+        ]),
+        lastSavedAt: now,
+      };
+    });
+    notifyFlushListeners();
+  },
+
+  moveSegmentsToDate: (segmentIds, targetDate) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate) || segmentIds.length === 0) return;
+    const idSet = new Set(segmentIds);
+    const now = Date.now();
+    const updated = get().segments.map((s) =>
+      idSet.has(s.id) ? { ...s, parent_date: targetDate, updated_at: now } : s
+    );
+    const [y, m, d] = targetDate.split('-').map(Number);
+    const fallbackSortTs = new Date(y, (m ?? 1) - 1, d ?? 1).getTime();
+    const sorted = [...updated].sort((a, b) => {
+      const jA = getSegmentJournalId(a);
+      const jB = getSegmentJournalId(b);
+      if (jA !== jB) return jA.localeCompare(jB);
+      const dayA = a.parent_date ?? '';
+      const dayB = b.parent_date ?? '';
+      if (dayA !== dayB) return dayA.localeCompare(dayB);
+      const tA = a.created_at || fallbackSortTs;
+      const tB = b.created_at || fallbackSortTs;
+      if (tA !== tB) return tA - tB;
+      return a.position_index - b.position_index;
+    });
+    applyStructure(sorted, Array.from(idSet));
+  },
+
+  moveSegmentWithinGroup: (segmentId, direction) => {
+    const segs = get().segments;
+    const target = segs.find((s) => s.id === segmentId);
+    if (!target) return false;
+    const jid = getSegmentJournalId(target);
+    const pid = getSegmentPageId(target);
+    const pdate = target.parent_date;
+
+    const siblingIndices: number[] = [];
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (getSegmentJournalId(s) !== jid) continue;
+      if (getSegmentPageId(s) !== pid) continue;
+      if (pid === null && s.parent_date !== pdate) continue;
+      siblingIndices.push(i);
+    }
+    const posInGroup = siblingIndices.findIndex((idx) => segs[idx].id === segmentId);
+    if (posInGroup < 0) return false;
+    const swapPos = direction === 'up' ? posInGroup - 1 : posInGroup + 1;
+    if (swapPos < 0 || swapPos >= siblingIndices.length) return false;
+
+    const idxA = siblingIndices[posInGroup];
+    const idxB = siblingIndices[swapPos];
+    const now = Date.now();
+    const next = [...segs];
+    const segA = { ...next[idxA], updated_at: now };
+    const segB = { ...next[idxB], updated_at: now };
+    next[idxA] = segB;
+    next[idxB] = segA;
+    applyStructure(next, [segA.id, segB.id]);
+    return true;
+  },
+
+  duplicateSegment: (segmentId) => {
+    const segs = get().segments;
+    const idx = segs.findIndex((s) => s.id === segmentId);
+    if (idx < 0) return null;
+    const orig = segs[idx];
+    const now = Date.now();
+    const clone = createSegment(orig.segment_type, orig.text, idx + 1, orig.parent_date, {
+      journal_id: getSegmentJournalId(orig),
+      page_id: getSegmentPageId(orig),
+      created_at: now,
+      updated_at: now,
+      starred: Boolean(orig.starred),
+      deleted_at: null,
+    });
+    const next = [...segs.slice(0, idx + 1), clone, ...segs.slice(idx + 1)];
+    applyStructure(next, [clone.id]);
+    return clone;
+  },
+
+  duplicatePage: async (pageId) => {
+    const orig = get().pages.find((p) => p.id === pageId);
+    if (!orig) return null;
+    const now = Date.now();
+    const clonePage: JournalPage = {
+      id: generatePageId(),
+      journal_id: orig.journal_id,
+      section_id: orig.section_id,
+      title: `${orig.title} (Copy)`,
+      sort_order: orig.sort_order + 1,
+      pinned: false,
+      deleted_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    const origSegs = get().segments.filter((s) => getSegmentPageId(s) === pageId);
+    const clonedSegs = origSegs.map((s, i) =>
+      createSegment(s.segment_type, s.text, i, s.parent_date, {
+        journal_id: orig.journal_id,
+        page_id: clonePage.id,
+        created_at: now + i,
+        updated_at: now + i,
+        starred: Boolean(s.starred),
+        deleted_at: null,
+      })
+    );
+    set((st) => ({ pages: [...st.pages, clonePage] }));
+    await upsertJournalPage(clonePage, dbRef);
+    if (clonedSegs.length > 0) {
+      applyStructure(
+        [...get().segments, ...clonedSegs],
+        clonedSegs.map((s) => s.id)
+      );
+    }
+    notifyFlushListeners();
+    return clonePage;
+  },
+
+  splitSegmentAtText: (segmentId, beforeText, afterText) => {
+    const segs = get().segments;
+    const idx = segs.findIndex((s) => s.id === segmentId);
+    if (idx < 0) return null;
+    const orig = segs[idx];
+    const now = Date.now();
+    const updatedOrig: JournalSegment = {
+      ...orig,
+      text: beforeText,
+      updated_at: now,
+    };
+    const second = createSegment('text', afterText, idx + 1, orig.parent_date, {
+      journal_id: getSegmentJournalId(orig),
+      page_id: getSegmentPageId(orig),
+      created_at: now + 1,
+      updated_at: now + 1,
+    });
+    const next = [...segs.slice(0, idx), updatedOrig, second, ...segs.slice(idx + 1)];
+    applyStructure(next, [updatedOrig.id, second.id]);
+    return second;
+  },
+
+  mergeTextSegments: async (segmentIds) => {
+    const idSet = new Set(segmentIds);
+    const selected = get().segments.filter(
+      (s) => idSet.has(s.id) && isTextSegment(s)
+    );
+    if (selected.length < 2) return null;
+    const first = selected[0];
+    const rest = selected.slice(1);
+    const combinedText = selected
+      .map((s) => (s.text ?? '').trim())
+      .filter((t) => t.length > 0)
+      .join('\n\n');
+    const now = Date.now();
+    const removedIds = new Set(rest.map((s) => s.id));
+    for (const id of removedIds) pendingUpserts.delete(id);
+    const next = get()
+      .segments.filter((s) => !removedIds.has(s.id))
+      .map((s) =>
+        s.id === first.id ? { ...s, text: combinedText, updated_at: now } : s
+      );
+    applyStructure(next, [first.id]);
+    await softDeleteSegmentRows(Array.from(removedIds), now, dbRef);
+    notifyFlushListeners();
+    return {
+      targetId: first.id,
+      previousTargetText: first.text ?? '',
+      removed: rest,
+    };
+  },
+
+  restoreMergedSegments: async (targetId, previousTargetText, removed) => {
+    get().updateSegmentText(targetId, previousTargetText);
+    if (removed.length > 0) {
+      await get().restoreSegments(removed);
+    }
+  },
+
+  insertTextSegmentAfter: (afterSegmentId, text) => {
+    const segs = get().segments;
+    const idx = segs.findIndex((s) => s.id === afterSegmentId);
+    if (idx < 0) return null;
+    const anchor = segs[idx];
+    const now = Date.now();
+    const seg = createSegment('text', text, idx + 1, anchor.parent_date, {
+      journal_id: getSegmentJournalId(anchor),
+      page_id: getSegmentPageId(anchor),
+      created_at: now,
+      updated_at: now,
+    });
+    const next = [...segs.slice(0, idx + 1), seg, ...segs.slice(idx + 1)];
+    applyStructure(next, [seg.id]);
+    return seg;
   },
 
   renameSection: async (sectionId, rawName) => {

@@ -54,6 +54,8 @@ export interface JournalSegment {
   position_index: number;
   /** Calendar day `YYYY-MM-DD` this segment belongs to (for dividers/cards). */
   parent_date: string | null;
+  starred?: boolean;
+  deleted_at?: number | null;
 }
 
 /** Raw SQLite row — `segment_type` is a plain string until narrowed. */
@@ -67,6 +69,8 @@ export interface SegmentRow {
   text: string | null;
   position_index: number;
   parent_date: string | null;
+  starred?: number | boolean | null;
+  deleted_at?: number | null;
 }
 
 /** Narrow a raw DB row into a typed segment (validates `segment_type`). */
@@ -81,6 +85,8 @@ export function rowToSegment(row: SegmentRow): JournalSegment {
     text: row.text,
     position_index: row.position_index,
     parent_date: row.parent_date,
+    starred: Boolean(row.starred),
+    deleted_at: row.deleted_at ?? null,
   };
 }
 
