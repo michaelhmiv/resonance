@@ -479,7 +479,105 @@ export class WebDataLayer implements DataLayer {
     return data.refs;
   }
 
-  async findResonance(journalText: string, segmentId?: string): Promise<ResonanceResult | null> {
+  async getAllHighlights(options?: {
+    color?: string;
+    tag?: string;
+    bookId?: string;
+    hasNote?: boolean;
+    query?: string;
+  }): Promise<Highlight[]> {
+    try {
+      const data = await api<{ highlights?: Highlight[] }>('/api/reading/highlights');
+      let list = Array.isArray(data?.highlights) ? data.highlights : [];
+      if (options?.color) {
+        list = list.filter((h) => h.color === options.color);
+      }
+      if (options?.bookId) {
+        const target = options.bookId.toLowerCase();
+        list = list.filter(
+          (h) =>
+            (h.book_id ?? '').toLowerCase() === target ||
+            h.verse_ref.toLowerCase().startsWith(`${target} `)
+        );
+      }
+      if (options?.hasNote) {
+        list = list.filter((h) => Boolean(h.note_text && h.note_text.trim().length > 0));
+      }
+      if (options?.tag) {
+        const targetTag = options.tag.toLowerCase();
+        list = list.filter((h) =>
+          (h.tags ?? []).some((t) => t.toLowerCase() === targetTag)
+        );
+      }
+      if (options?.query && options.query.trim().length > 0) {
+        const q = options.query.trim().toLowerCase();
+        list = list.filter(
+          (h) =>
+            (h.selected_text ?? '').toLowerCase().includes(q) ||
+            (h.note_text ?? '').toLowerCase().includes(q) ||
+            h.verse_ref.toLowerCase().includes(q) ||
+            (h.tags ?? []).some((t) => t.toLowerCase().includes(q))
+        );
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  async searchInBook(
+    bookId: string,
+    query: string,
+    _mode: 'keyword' | 'semantic' = 'keyword'
+  ) {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    try {
+      const { reconstructBookDocument, searchBlocksKeyword } = await import('@resonance/core');
+      const passages = await this.getLibraryPassages(bookId);
+      if (passages.length > 0) {
+        const doc = reconstructBookDocument(bookId, passages);
+        return searchBlocksKeyword(doc.blocks, doc.chapters, trimmed);
+      }
+      const hits = await this.searchPassages(trimmed, 'scripture');
+      const targetNorm = bookId.toLowerCase();
+      return hits
+        .filter((h) => h.book_id.toLowerCase() === targetNorm || h.book_id.toLowerCase().endsWith(`_${targetNorm.replace(/\s+/g, '_')}`))
+        .slice(0, 40)
+        .map((h) => {
+          const ch = h.chapter ?? 1;
+          const v = h.verse_start ?? 1;
+          const idx = h.text.toLowerCase().indexOf(trimmed.toLowerCase());
+          return {
+            blockId: `v:${h.id}`,
+            anchorRef: h.source,
+            passageId: h.id,
+            chapterIndex: ch - 1,
+            chapterTitle: `${bookId.replace(/^[A-Z]+_/, '').replace(/_/g, ' ')} ${ch}`,
+            blockIndex: Math.max(0, v - 1),
+            snippet: h.text.slice(0, 140) + (h.text.length > 140 ? '…' : ''),
+            matchStart: Math.max(0, idx),
+            matchEnd: idx >= 0 ? Math.min(140, idx + trimmed.length) : 0,
+            score: h.score ?? 1,
+            mode: 'keyword' as const,
+          };
+        });
+    } catch {
+      return [];
+    }
+  }
+
+  findResonance(journalText: string, segmentId?: string): Promise<ResonanceResult | null>;
+  findResonance(
+    journalText: string,
+    segmentId?: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<ResonanceResult | null>;
+  async findResonance(
+    journalText: string,
+    segmentId?: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<ResonanceResult | null> {
     if (journalText.trim().length < 3) return null;
 
     // ── Single-request resonance: server handles cache + embed + search ──
@@ -491,6 +589,7 @@ export class WebDataLayer implements DataLayer {
     const data = await api<ResonanceResult>('/api/resonance', {
       method: 'POST',
       body: JSON.stringify(body),
+      ...(options?.signal ? { signal: options.signal } : {}),
     });
     return data;
   }

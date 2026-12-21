@@ -245,10 +245,12 @@ export function buildMarkdownVaultFiles(
 
   const sectionsById = new Map<string, BackupJournalSection>();
   for (const sec of state.journalSections ?? []) {
+    if (sec.deleted_at != null) continue;
     sectionsById.set(sec.id, sec);
   }
   const pagesByJournalId = new Map<string, BackupJournalPage[]>();
   for (const p of state.journalPages ?? []) {
+    if (p.deleted_at != null) continue;
     const arr = pagesByJournalId.get(p.journal_id) ?? [];
     arr.push(p);
     pagesByJournalId.set(p.journal_id, arr);
@@ -260,6 +262,7 @@ export function buildMarkdownVaultFiles(
   for (const journal of journals) {
     const jSegs = (state.journalSegments ?? [])
       .filter((s) => (s.journal_id || MAIN_JOURNAL_ID) === journal.id)
+      .filter((s) => s.deleted_at == null)
       .filter(
         (s) =>
           (s.segment_type === 'text' && (s.text ?? '').trim().length > 0) ||
@@ -311,31 +314,44 @@ export function buildMarkdownVaultFiles(
       }
 
       const usedPaths = new Set<string>();
+      const resolveSectionParts = (sectionId: string | null): string[] => {
+        if (!sectionId) return [];
+        const parts: string[] = [];
+        const seen = new Set<string>();
+        let curId: string | null = sectionId;
+        while (curId && parts.length < 3 && !seen.has(curId)) {
+          seen.add(curId);
+          const sec = sectionsById.get(curId);
+          if (!sec || sec.journal_id !== journal.id) break;
+          parts.unshift(sec.name);
+          curId = sec.parent_section_id ?? null;
+        }
+        return parts;
+      };
+
       const emitBinderPage = (
         title: string,
         pageId: string,
-        sectionName: string | null,
+        sectionParts: string[],
         segs: BackupJournalSegment[]
       ) => {
         const safeTitle = sanitizeVaultPathSegment(title, 'Untitled page');
-        const safeSec = sectionName ? sanitizeVaultPathSegment(sectionName, 'Section') : null;
-        const relMediaPrefix = safeSec ? '../../../Media/' : '../../Media/';
-        let baseRelPath = safeSec
-          ? `Journals/${folderName}/${safeSec}/${safeTitle}.md`
-          : `Journals/${folderName}/${safeTitle}.md`;
+        const safeSecParts = sectionParts.map((part) => sanitizeVaultPathSegment(part, 'Section'));
+        const relMediaPrefix = '../'.repeat(2 + safeSecParts.length) + 'Media/';
+        const secFolder = safeSecParts.length > 0 ? `${safeSecParts.join('/')}/` : '';
+        let baseRelPath = `Journals/${folderName}/${secFolder}${safeTitle}.md`;
         if (usedPaths.has(baseRelPath.toLowerCase())) {
           const disambig = `${safeTitle} (${pageId.slice(-4)})`;
-          baseRelPath = safeSec
-            ? `Journals/${folderName}/${safeSec}/${disambig}.md`
-            : `Journals/${folderName}/${disambig}.md`;
+          baseRelPath = `Journals/${folderName}/${secFolder}${disambig}.md`;
         }
         usedPaths.add(baseRelPath.toLowerCase());
 
+        const sectionLabel = sectionParts.length > 0 ? sectionParts.join(' / ') : null;
         const lines: string[] = [
           '---',
           `journal: ${escapeYamlString(rawLabel)}`,
           'layout: binder',
-          ...(sectionName ? [`section: ${escapeYamlString(sectionName)}`] : []),
+          ...(sectionLabel ? [`section: ${escapeYamlString(sectionLabel)}`] : []),
           `title: ${escapeYamlString(title)}`,
           `archived: ${journal.archived_at != null ? 'true' : 'false'}`,
           'source: Resonance',
@@ -394,15 +410,12 @@ export function buildMarkdownVaultFiles(
 
       for (const page of jPages) {
         const pSegs = segsByPageId.get(page.id) ?? [];
-        const sec =
-          page.section_id && sectionsById.get(page.section_id)?.journal_id === journal.id
-            ? sectionsById.get(page.section_id)!
-            : null;
-        emitBinderPage(page.title || 'Untitled page', page.id, sec?.name ?? null, pSegs);
+        const sectionParts = resolveSectionParts(page.section_id);
+        emitBinderPage(page.title || 'Untitled page', page.id, sectionParts, pSegs);
       }
 
       if (unpagedSegs.length > 0) {
-        emitBinderPage('Unfiled Notes', `${journal.id}_unfiled`, null, unpagedSegs);
+        emitBinderPage('Unfiled Notes', `${journal.id}_unfiled`, [], unpagedSegs);
       }
       continue;
     }

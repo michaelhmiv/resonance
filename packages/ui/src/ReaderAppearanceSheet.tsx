@@ -8,9 +8,11 @@
 import { type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useThemeColors,
   type ReaderThemePalette,
 } from '@resonance/theme';
@@ -68,8 +70,14 @@ export function ReaderAppearanceSheet({
   bottomInset = 0,
 }: ReaderAppearanceSheetProps): ReactNode {
   const themeColors = useThemeColors();
+  const reducedMotion = useReducedMotion();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType={reducedMotion ? 'none' : 'fade'}
+      onRequestClose={onClose}
+    >
       <View style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}>
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Close typography settings" />
         <View
@@ -349,6 +357,60 @@ export function ReaderAppearanceSheet({
                 </View>
               </View>
             ) : null}
+
+            {/* Reading Comfort */}
+            <View style={styles.section}>
+              <Text
+                style={[styles.label, { color: theme.textTertiary }]}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
+                Reading Comfort
+              </Text>
+              <View style={styles.pillRow}>
+                {(
+                  [
+                    {
+                      label: 'Keep screen awake',
+                      active: prefs.keepAwake ?? true,
+                      onPress: () => onChange({ keepAwake: !(prefs.keepAwake ?? true) }),
+                    },
+                    {
+                      label: 'Tap edges to turn',
+                      active: prefs.edgeTapNavigation ?? false,
+                      onPress: () =>
+                        onChange({ edgeTapNavigation: !(prefs.edgeTapNavigation ?? false) }),
+                    },
+                  ]
+                ).map((opt) => (
+                  <Pressable
+                    key={opt.label}
+                    onPress={opt.onPress}
+                    style={({ pressed }) => [
+                      styles.pill,
+                      {
+                        backgroundColor: opt.active ? theme.accent : theme.background,
+                        borderColor: opt.active ? theme.accent : theme.border,
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: opt.active }}
+                  >
+                    <Text
+                      style={[
+                        styles.pillText,
+                        { color: opt.active ? theme.surface : theme.textPrimary },
+                      ]}
+                      numberOfLines={2}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                    >
+                      {opt.active ? '✓ ' : ''}
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
           </ScrollView>
         </View>
       </View>

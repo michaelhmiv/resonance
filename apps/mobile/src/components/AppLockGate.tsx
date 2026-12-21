@@ -23,6 +23,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
@@ -39,7 +40,6 @@ import {
   type AppLockCapabilities,
 } from '../security/appLockService';
 
-const RELOCK_GRACE_MS = 5_000;
 const KEYPAD_ROWS = [
   ['1', '2', '3'],
   ['4', '5', '6'],
@@ -119,7 +119,10 @@ function NumericKeypad({
               accessibilityRole="button"
               accessibilityLabel={digit}
             >
-              <Text style={[staticStyles.keyText, { color: colors.textPrimary }]}>
+              <Text
+                style={[staticStyles.keyText, { color: colors.textPrimary }]}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
                 {digit}
               </Text>
             </Pressable>
@@ -142,7 +145,12 @@ function NumericKeypad({
           accessibilityRole="button"
           accessibilityLabel="0"
         >
-          <Text style={[staticStyles.keyText, { color: colors.textPrimary }]}>0</Text>
+          <Text
+            style={[staticStyles.keyText, { color: colors.textPrimary }]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            0
+          </Text>
         </Pressable>
         <Pressable
           onPress={onBackspace}
@@ -170,6 +178,8 @@ export function AppLockGate(): ReactNode {
 
   const settingsLoaded = useSettingsStore((s) => s.loaded);
   const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
+  const appLockGraceMs = useSettingsStore((s) => s.appLockGraceMs);
+  const privacyScreenEnabled = useSettingsStore((s) => s.privacyScreenEnabled);
   const setAppLockEnabled = useSettingsStore((s) => s.setAppLockEnabled);
 
   const locked = useAppLockStore((s) => s.locked);
@@ -209,16 +219,16 @@ export function AppLockGate(): ReactNode {
     }
   }, [appLockEnabled, locked, unlock]);
 
-  // Track backgrounding for privacy veil and grace-period re-lock.
+  // Track backgrounding for privacy veil and configurable grace-period re-lock.
   useEffect(() => {
-    if (!appLockEnabled) {
+    if (!appLockEnabled && !privacyScreenEnabled) {
       setPrivacyVeil(false);
       backgroundedAtRef.current = null;
       return;
     }
 
     const sub = AppState.addEventListener('change', (nextState) => {
-      const promptInFlight = useAppLockStore.getState().promptInFlight;
+      const { promptInFlight, locked: currentlyLocked } = useAppLockStore.getState();
       if (nextState === 'background') {
         if (!promptInFlight) {
           backgroundedAtRef.current = Date.now();
@@ -232,13 +242,15 @@ export function AppLockGate(): ReactNode {
         setPrivacyVeil(false);
         const bgAt = backgroundedAtRef.current;
         backgroundedAtRef.current = null;
-        if (!promptInFlight && bgAt !== null && Date.now() - bgAt >= RELOCK_GRACE_MS) {
-          lockNow();
+        if (!promptInFlight && appLockEnabled && bgAt !== null) {
+          if (currentlyLocked || Date.now() - bgAt >= appLockGraceMs) {
+            lockNow();
+          }
         }
       }
     });
     return () => sub.remove();
-  }, [appLockEnabled, lockNow]);
+  }, [appLockEnabled, appLockGraceMs, privacyScreenEnabled, lockNow]);
 
   const tryBiometricUnlock = useCallback(async () => {
     setErrorText(null);
@@ -312,8 +324,8 @@ export function AppLockGate(): ReactNode {
     settingsLoaded && appLockEnabled && !coldLaunchCheckedRef.current;
   const isEffectivelyLocked = locked || pendingColdLock;
 
-  // Background privacy shield (when unlocked, just obscuring task-switcher snapshot)
-  if (!isEffectivelyLocked && privacyVeil && appLockEnabled) {
+  // Background privacy shield (when unlocked, obscuring task-switcher snapshot)
+  if (!isEffectivelyLocked && privacyVeil && (appLockEnabled || privacyScreenEnabled)) {
     return (
       <View
         style={[

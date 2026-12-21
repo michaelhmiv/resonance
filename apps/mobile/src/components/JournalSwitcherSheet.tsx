@@ -1,22 +1,8 @@
 /**
  * JournalSwitcherSheet — calm BottomSheetModal for switching between and
- * managing Journals (Option A, locked spec §3).
- *
- * Layout & posture:
- *  - Unmounts completely when `visible={false}` so closed sheets never recompute
- *    journal counts or sorting while typing.
- *  - Uses the app's real `BottomSheetModal` and `@resonance/theme` tokens only.
- *  - `Main Journal` is pinned first, followed by active user journals ordered
- *    by most-recently-written (`sortJournalsForSwitcher`).
- *  - Each row shows a quiet muted entry count and an accent checkmark on the
- *    active journal. No timestamps, previews, or unread badges.
- *  - Inline `+ New journal` input with Daily Stream / Quiet Binder toggle,
- *    auto-scroll into view above the keyboard, loading indicator, and inline
- *    error reporting.
- *  - Per-journal `···` actions for non-main journals: Rename, Archive, Delete
- *    (non-destructive delete with `"Archive instead"` option when non-empty).
- *  - Collapsible `Archived (N)` disclosure section at the bottom (rendered only
- *    when ≥1 archived journal exists).
+ * managing Journals (Option A + Wave 5 power-ups: custom ordering #51, accent
+ * color & Feather icon picker #52, polished Archived count badge #59, and
+ * Recently Deleted recovery entry #47).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -42,8 +28,17 @@ import {
   type JournalLayoutMode,
   type JournalSegment,
 } from '@resonance/core';
-import { fontFamilies, radii, spacing, useTheme, type ThemeColors } from '@resonance/theme';
+import {
+  FONT_SCALE_CAPS,
+  fontFamilies,
+  radii,
+  spacing,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
+import { hapticSelection } from '@resonance/ui';
 import { BottomSheetModal } from './BottomSheetModal';
+import { JOURNAL_ACCENT_PALETTE, JOURNAL_ICON_OPTIONS } from './journalAppearance';
 
 export interface JournalSwitcherSheetProps {
   visible: boolean;
@@ -51,12 +46,25 @@ export interface JournalSwitcherSheetProps {
   journals: Journal[];
   segments: JournalSegment[];
   activeJournalId: string;
+  useCustomOrder?: boolean;
+  trashedCount?: number;
   onSelectJournal: (journalId: string) => void;
-  onCreateJournal: (name: string, layoutMode?: JournalLayoutMode) => Promise<Journal>;
+  onCreateJournal: (
+    name: string,
+    layoutMode?: JournalLayoutMode,
+    appearance?: { accent_color?: string | null; icon?: string | null }
+  ) => Promise<Journal>;
   onRenameJournal: (journalId: string, name: string) => Promise<void>;
   onArchiveJournal: (journalId: string) => Promise<void>;
   onUnarchiveJournal: (journalId: string) => Promise<void>;
   onDeleteJournal: (journalId: string) => Promise<void>;
+  onReorderJournals?: (orderedIds: string[]) => Promise<void>;
+  onResetJournalOrder?: () => Promise<void>;
+  onUpdateAppearance?: (
+    journalId: string,
+    patch: { accent_color?: string | null; icon?: string | null }
+  ) => Promise<void>;
+  onOpenTrash?: () => void;
 }
 
 const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
@@ -74,18 +82,59 @@ export function JournalSwitcherSheet(props: JournalSwitcherSheetProps): ReactNod
   return <JournalSwitcherSheetInner {...props} />;
 }
 
+function AppearanceGlyph({
+  journal,
+  colors,
+}: {
+  journal: Journal;
+  colors: ThemeColors;
+}): ReactNode {
+  const accent = journal.accent_color || null;
+  const icon = journal.icon as keyof typeof Feather.glyphMap | null;
+  if (icon) {
+    return (
+      <Feather
+        name={icon}
+        size={14}
+        color={accent || colors.textSecondary}
+        style={{ width: 18 }}
+      />
+    );
+  }
+  if (accent) {
+    return (
+      <View
+        style={{
+          width: 10,
+          height: 10,
+          borderRadius: 5,
+          backgroundColor: accent,
+          marginHorizontal: 4,
+        }}
+      />
+    );
+  }
+  return null;
+}
+
 function JournalSwitcherSheetInner({
   visible,
   onClose,
   journals,
   segments,
   activeJournalId,
+  useCustomOrder = false,
+  trashedCount = 0,
   onSelectJournal,
   onCreateJournal,
   onRenameJournal,
   onArchiveJournal,
   onUnarchiveJournal,
   onDeleteJournal,
+  onReorderJournals,
+  onResetJournalOrder,
+  onUpdateAppearance,
+  onOpenTrash,
 }: JournalSwitcherSheetProps): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
@@ -94,16 +143,19 @@ function JournalSwitcherSheetInner({
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newLayoutMode, setNewLayoutMode] = useState<JournalLayoutMode>('stream');
+  const [newColor, setNewColor] = useState<string | null>(null);
+  const [newIcon, setNewIcon] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [appearanceId, setAppearanceId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
 
   const [menuJournalId, setMenuJournalId] = useState<string | null>(null);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
 
-  // Keep the inline "+ New journal" form + Create button scrolled above the keyboard
   useEffect(() => {
     if (!creating) return;
     const scrollToBottom = () => {
@@ -122,18 +174,38 @@ function JournalSwitcherSheetInner({
   const { activeJournals, archivedJournals, entryCounts } = useMemo(() => {
     const active = sortJournalsForSwitcher(
       journals.filter((j) => j.is_main || j.id === MAIN_JOURNAL_ID || j.archived_at == null),
-      segments
+      segments,
+      useCustomOrder
     );
     const archived = sortJournalsForSwitcher(
       journals.filter((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID && j.archived_at != null),
-      segments
+      segments,
+      useCustomOrder
     );
     const counts = new Map<string, number>();
     for (const j of journals) {
       counts.set(j.id, countJournalEntries(segments, j.id));
     }
     return { activeJournals: active, archivedJournals: archived, entryCounts: counts };
-  }, [journals, segments]);
+  }, [journals, segments, useCustomOrder]);
+
+  const handleMoveOrder = useCallback(
+    (journalId: string, direction: 'up' | 'down') => {
+      if (!onReorderJournals) return;
+      const nonMain = activeJournals.filter((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID);
+      const idx = nonMain.findIndex((j) => j.id === journalId);
+      if (idx < 0) return;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= nonMain.length) return;
+      hapticSelection();
+      const next = [...nonMain];
+      const temp = next[idx];
+      next[idx] = next[swapIdx];
+      next[swapIdx] = temp;
+      void onReorderJournals(next.map((j) => j.id));
+    },
+    [activeJournals, onReorderJournals]
+  );
 
   const handleCreate = useCallback(async () => {
     const trimmed = newName.trim();
@@ -141,14 +213,17 @@ function JournalSwitcherSheetInner({
     setSubmitting(true);
     setErrorText(null);
     try {
-      const created = await onCreateJournal(trimmed, newLayoutMode);
+      const created = await onCreateJournal(trimmed, newLayoutMode, {
+        accent_color: newColor,
+        icon: newIcon,
+      });
       setNewName('');
       setNewLayoutMode('stream');
+      setNewColor(null);
+      setNewIcon(null);
       setCreating(false);
       Keyboard.dismiss();
       onClose();
-      // Defer switching until the modal teardown completes so Android doesn't
-      // swallow the new journal's initial TextInput.focus().
       InteractionManager.runAfterInteractions(() => {
         onSelectJournal(created.id);
       });
@@ -159,7 +234,7 @@ function JournalSwitcherSheetInner({
     } finally {
       setSubmitting(false);
     }
-  }, [newName, newLayoutMode, submitting, onCreateJournal, onSelectJournal, onClose]);
+  }, [newName, newLayoutMode, newColor, newIcon, submitting, onCreateJournal, onSelectJournal, onClose]);
 
   const handleConfirmRename = useCallback(async () => {
     if (!renamingId || submitting) return;
@@ -201,11 +276,7 @@ function JournalSwitcherSheetInner({
           'This journal has no entries.',
           [
             { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete',
-              style: 'destructive',
-              onPress: runDelete,
-            },
+            { text: 'Delete', style: 'destructive', onPress: runDelete },
           ]
         );
         return;
@@ -216,11 +287,7 @@ function JournalSwitcherSheetInner({
       const buttons = isAlreadyArchived
         ? [
             { text: 'Cancel', style: 'cancel' as const },
-            {
-              text: 'Delete & move entries',
-              style: 'destructive' as const,
-              onPress: runDelete,
-            },
+            { text: 'Delete & move entries', style: 'destructive' as const, onPress: runDelete },
           ]
         : [
             { text: 'Cancel', style: 'cancel' as const },
@@ -235,11 +302,7 @@ function JournalSwitcherSheetInner({
                 });
               },
             },
-            {
-              text: 'Delete & move entries',
-              style: 'destructive' as const,
-              onPress: runDelete,
-            },
+            { text: 'Delete & move entries', style: 'destructive' as const, onPress: runDelete },
           ];
 
       Alert.alert(
@@ -251,12 +314,99 @@ function JournalSwitcherSheetInner({
     [entryCounts, onArchiveJournal, onDeleteJournal]
   );
 
-  const renderJournalRow = (journal: Journal, isArchivedRow: boolean) => {
+  const renderAppearancePicker = (
+    selectedColor: string | null,
+    selectedIcon: string | null,
+    onPickColor: (c: string | null) => void,
+    onPickIcon: (i: string | null) => void
+  ) => (
+    <View style={styles.appearanceWrap}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.swatchRow}
+      >
+        <Pressable
+          onPress={() => {
+            hapticSelection();
+            onPickColor(null);
+          }}
+          style={[styles.swatchCircle, styles.swatchNone, !selectedColor && styles.swatchActive]}
+          accessibilityRole="button"
+          accessibilityLabel="Default color"
+        >
+          <Feather name="slash" size={11} color={colors.textTertiary} />
+        </Pressable>
+        {JOURNAL_ACCENT_PALETTE.map((hex) => (
+          <Pressable
+            key={hex}
+            onPress={() => {
+              hapticSelection();
+              onPickColor(hex);
+            }}
+            style={[
+              styles.swatchCircle,
+              { backgroundColor: hex },
+              selectedColor === hex && styles.swatchActive,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Color ${hex}`}
+          />
+        ))}
+      </ScrollView>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.swatchRow}
+      >
+        <Pressable
+          onPress={() => {
+            hapticSelection();
+            onPickIcon(null);
+          }}
+          style={[styles.iconChip, !selectedIcon && styles.iconChipActive]}
+          accessibilityRole="button"
+          accessibilityLabel="No icon"
+        >
+          <Text style={styles.iconChipNone}>Dot</Text>
+        </Pressable>
+        {JOURNAL_ICON_OPTIONS.map((ic) => (
+          <Pressable
+            key={ic}
+            onPress={() => {
+              hapticSelection();
+              onPickIcon(ic);
+            }}
+            style={[styles.iconChip, selectedIcon === ic && styles.iconChipActive]}
+            accessibilityRole="button"
+            accessibilityLabel={`Icon ${ic}`}
+          >
+            <Feather
+              name={ic}
+              size={14}
+              color={
+                selectedIcon === ic
+                  ? selectedColor || colors.accent
+                  : colors.textSecondary
+              }
+            />
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
+  );
+
+  const nonMainActiveCount = activeJournals.filter(
+    (j) => !j.is_main && j.id !== MAIN_JOURNAL_ID
+  ).length;
+
+  const renderJournalRow = (journal: Journal, isArchivedRow: boolean, nonMainIdx: number) => {
     const isMain = journal.is_main || journal.id === MAIN_JOURNAL_ID;
     const isActive = journal.id === activeJournalId;
     const count = entryCounts.get(journal.id) ?? 0;
     const isRenaming = renamingId === journal.id;
     const menuOpen = menuJournalId === journal.id;
+    const appearanceOpen = appearanceId === journal.id;
     const displayName = isMain ? 'Main Journal' : journal.name;
 
     if (isRenaming) {
@@ -311,14 +461,16 @@ function JournalSwitcherSheetInner({
       <View key={journal.id} style={styles.rowContainer}>
         <Pressable
           onPress={() => {
+            if (reordering) return;
             setMenuJournalId(null);
+            setAppearanceId(null);
             onSelectJournal(journal.id);
             onClose();
           }}
           style={({ pressed }) => [
             styles.journalRow,
             isActive && styles.journalRowActive,
-            pressed && styles.rowPressed,
+            pressed && !reordering && styles.rowPressed,
           ]}
           accessibilityRole="button"
           accessibilityLabel={`${displayName}, ${count} ${count === 1 ? 'entry' : 'entries'}`}
@@ -326,10 +478,11 @@ function JournalSwitcherSheetInner({
         >
           <View style={styles.rowLeft}>
             <View style={styles.checkSlot}>
-              {isActive ? (
+              {isActive && !reordering ? (
                 <Feather name="check" size={16} color={colors.accent} />
               ) : null}
             </View>
+            <AppearanceGlyph journal={journal} colors={colors} />
             <Text
               style={[
                 styles.journalName,
@@ -342,41 +495,100 @@ function JournalSwitcherSheetInner({
             </Text>
             {!isMain && getJournalLayoutMode(journal) === 'binder' ? (
               <View style={styles.binderBadge}>
-                <Text style={styles.binderBadgeText}>Binder</Text>
+                <Text style={styles.binderBadgeText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                  Binder
+                </Text>
               </View>
             ) : null}
           </View>
 
           <View style={styles.rowRight}>
-            <Text style={styles.countText}>{count}</Text>
-            {!isMain ? (
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  setMenuJournalId((cur) => (cur === journal.id ? null : journal.id));
-                }}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.moreBtn,
-                  menuOpen && styles.moreBtnOpen,
-                  pressed && styles.rowPressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`Actions for ${displayName}`}
-              >
-                <Feather
-                  name="more-horizontal"
-                  size={18}
-                  color={menuOpen ? colors.accent : colors.textTertiary}
-                />
-              </Pressable>
+            {reordering && !isMain && !isArchivedRow ? (
+              <View style={styles.reorderBtns}>
+                <Pressable
+                  disabled={nonMainIdx <= 0}
+                  onPress={() => handleMoveOrder(journal.id, 'up')}
+                  style={({ pressed }) => [
+                    styles.reorderBtn,
+                    nonMainIdx <= 0 && styles.reorderDisabled,
+                    pressed && styles.rowPressed,
+                  ]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Move ${displayName} up`}
+                >
+                  <Feather name="chevron-up" size={17} color={colors.textSecondary} />
+                </Pressable>
+                <Pressable
+                  disabled={nonMainIdx >= nonMainActiveCount - 1}
+                  onPress={() => handleMoveOrder(journal.id, 'down')}
+                  style={({ pressed }) => [
+                    styles.reorderBtn,
+                    nonMainIdx >= nonMainActiveCount - 1 && styles.reorderDisabled,
+                    pressed && styles.rowPressed,
+                  ]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Move ${displayName} down`}
+                >
+                  <Feather name="chevron-down" size={17} color={colors.textSecondary} />
+                </Pressable>
+              </View>
             ) : (
-              <View style={styles.moreBtnSpacer} />
+              <>
+                <Text style={styles.countText}>{count}</Text>
+                {!isMain ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      setAppearanceId(null);
+                      setMenuJournalId((cur) => (cur === journal.id ? null : journal.id));
+                    }}
+                    hitSlop={8}
+                    style={({ pressed }) => [
+                      styles.moreBtn,
+                      menuOpen && styles.moreBtnOpen,
+                      pressed && styles.rowPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Actions for ${displayName}`}
+                  >
+                    <Feather
+                      name="more-horizontal"
+                      size={18}
+                      color={menuOpen ? colors.accent : colors.textTertiary}
+                    />
+                  </Pressable>
+                ) : onUpdateAppearance ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      setAppearanceId((cur) => (cur === journal.id ? null : journal.id));
+                    }}
+                    hitSlop={8}
+                    style={({ pressed }) => [
+                      styles.moreBtn,
+                      appearanceOpen && styles.moreBtnOpen,
+                      pressed && styles.rowPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Customize Main Journal appearance"
+                  >
+                    <Feather
+                      name="droplet"
+                      size={15}
+                      color={appearanceOpen ? colors.accent : colors.textTertiary}
+                    />
+                  </Pressable>
+                ) : (
+                  <View style={styles.moreBtnSpacer} />
+                )}
+              </>
             )}
           </View>
         </Pressable>
 
-        {menuOpen && !isMain ? (
+        {menuOpen && !isMain && !reordering ? (
           <View style={styles.actionTray}>
             <Pressable
               onPress={() => {
@@ -392,6 +604,21 @@ function JournalSwitcherSheetInner({
               <Feather name="edit-2" size={14} color={colors.textSecondary} />
               <Text style={styles.trayBtnText}>Rename</Text>
             </Pressable>
+
+            {onUpdateAppearance ? (
+              <Pressable
+                onPress={() => {
+                  setMenuJournalId(null);
+                  setAppearanceId((cur) => (cur === journal.id ? null : journal.id));
+                }}
+                style={({ pressed }) => [styles.trayBtn, pressed && styles.rowPressed]}
+                accessibilityRole="button"
+                accessibilityLabel={`Style ${displayName}`}
+              >
+                <Feather name="droplet" size={14} color={colors.textSecondary} />
+                <Text style={styles.trayBtnText}>Style</Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               onPress={() => {
@@ -431,28 +658,60 @@ function JournalSwitcherSheetInner({
             </Pressable>
           </View>
         ) : null}
+
+        {appearanceOpen && onUpdateAppearance
+          ? renderAppearancePicker(
+              journal.accent_color ?? null,
+              journal.icon ?? null,
+              (c) => void onUpdateAppearance(journal.id, { accent_color: c }),
+              (ic) => void onUpdateAppearance(journal.id, { icon: ic })
+            )
+          : null}
       </View>
     );
   };
+
+  let nonMainCursor = 0;
 
   return (
     <BottomSheetModal
       visible={visible}
       onClose={onClose}
       height={undefined}
-      maxHeight="82%"
+      maxHeight="84%"
       header={
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>Journals</Text>
-          <Pressable
-            onPress={onClose}
-            hitSlop={10}
-            style={({ pressed }) => [styles.closeBtn, pressed && styles.rowPressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Close journals"
-          >
-            <Feather name="x" size={20} color={colors.textSecondary} />
-          </Pressable>
+          <Text style={styles.headerTitle} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+            Journals
+          </Text>
+          <View style={styles.headerRight}>
+            {activeJournals.length > 2 && onReorderJournals ? (
+              <Pressable
+                onPress={() => {
+                  hapticSelection();
+                  setMenuJournalId(null);
+                  setAppearanceId(null);
+                  setReordering((v) => !v);
+                }}
+                hitSlop={8}
+                style={({ pressed }) => [styles.reorderToggle, pressed && styles.rowPressed]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.reorderToggleText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+                  {reordering ? 'Done' : 'Reorder'}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              style={({ pressed }) => [styles.closeBtn, pressed && styles.rowPressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Close journals"
+            >
+              <Feather name="x" size={20} color={colors.textSecondary} />
+            </Pressable>
+          </View>
         </View>
       }
     >
@@ -469,13 +728,32 @@ function JournalSwitcherSheetInner({
           </View>
         ) : null}
 
+        {reordering && useCustomOrder && onResetJournalOrder ? (
+          <Pressable
+            onPress={() => {
+              hapticSelection();
+              void onResetJournalOrder();
+              setReordering(false);
+            }}
+            style={styles.resetOrderBtn}
+            accessibilityRole="button"
+          >
+            <Feather name="rotate-ccw" size={13} color={colors.accent} />
+            <Text style={styles.resetOrderText}>Reset to most recently written</Text>
+          </Pressable>
+        ) : null}
+
         <View style={styles.listCard}>
-          {activeJournals.map((j, idx) => (
-            <View key={j.id}>
-              {idx > 0 ? <View style={styles.rowDivider} /> : null}
-              {renderJournalRow(j, false)}
-            </View>
-          ))}
+          {activeJournals.map((j, idx) => {
+            const isMain = j.is_main || j.id === MAIN_JOURNAL_ID;
+            const currentNonMainIdx = isMain ? -1 : nonMainCursor++;
+            return (
+              <View key={j.id}>
+                {idx > 0 ? <View style={styles.rowDivider} /> : null}
+                {renderJournalRow(j, false, currentNonMainIdx)}
+              </View>
+            );
+          })}
         </View>
 
         {/* ── Inline + New journal ─────────────────────────────────────── */}
@@ -519,6 +797,8 @@ function JournalSwitcherSheetInner({
                   setCreating(false);
                   setNewName('');
                   setNewLayoutMode('stream');
+                  setNewColor(null);
+                  setNewIcon(null);
                   setErrorText(null);
                 }}
                 hitSlop={8}
@@ -569,11 +849,14 @@ function JournalSwitcherSheetInner({
                 </Text>
               </Pressable>
             </View>
+            {renderAppearancePicker(newColor, newIcon, setNewColor, setNewIcon)}
           </View>
         ) : (
           <Pressable
             onPress={() => {
               setMenuJournalId(null);
+              setAppearanceId(null);
+              setReordering(false);
               setErrorText(null);
               setCreating(true);
             }}
@@ -586,7 +869,7 @@ function JournalSwitcherSheetInner({
           </Pressable>
         )}
 
-        {/* ── Collapsible Archived (N) section ─────────────────────────── */}
+        {/* ── Collapsible Archived section (#59) ───────────────────────── */}
         {archivedJournals.length > 0 ? (
           <View style={styles.archivedSection}>
             <Pressable
@@ -600,9 +883,14 @@ function JournalSwitcherSheetInner({
                 size={15}
                 color={colors.textTertiary}
               />
-              <Text style={styles.archivedHeaderText}>
-                Archived ({archivedJournals.length})
+              <Text style={styles.archivedHeaderText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                Archived
               </Text>
+              <View style={styles.countBadge}>
+                <Text style={styles.countBadgeText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                  {archivedJournals.length}
+                </Text>
+              </View>
             </Pressable>
 
             {archivedExpanded ? (
@@ -610,12 +898,40 @@ function JournalSwitcherSheetInner({
                 {archivedJournals.map((j, idx) => (
                   <View key={j.id}>
                     {idx > 0 ? <View style={styles.rowDivider} /> : null}
-                    {renderJournalRow(j, true)}
+                    {renderJournalRow(j, true, -1)}
                   </View>
                 ))}
               </View>
             ) : null}
           </View>
+        ) : null}
+
+        {/* ── Recently Deleted (30-day Trash bin #47) ──────────────────── */}
+        {onOpenTrash ? (
+          <Pressable
+            onPress={() => {
+              hapticSelection();
+              onClose();
+              InteractionManager.runAfterInteractions(() => {
+                onOpenTrash();
+              });
+            }}
+            style={({ pressed }) => [styles.trashRow, pressed && styles.rowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Open Recently Deleted"
+          >
+            <Feather name="trash-2" size={15} color={colors.textTertiary} />
+            <Text style={styles.trashRowText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+              Recently Deleted
+            </Text>
+            {trashedCount > 0 ? (
+              <View style={styles.countBadge}>
+                <Text style={styles.countBadgeText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                  {trashedCount}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
         ) : null}
       </ScrollView>
     </BottomSheetModal>
@@ -638,6 +954,25 @@ function createStyles(colors: ThemeColors) {
       color: colors.textPrimary,
       letterSpacing: 0.3,
     },
+    headerRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    reorderToggle: {
+      minHeight: 34,
+      paddingHorizontal: 10,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      justifyContent: 'center',
+    },
+    reorderToggleText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12.5,
+      color: colors.accent,
+    },
     closeBtn: {
       width: 44,
       height: 44,
@@ -649,6 +984,21 @@ function createStyles(colors: ThemeColors) {
       paddingTop: spacing.md,
       paddingBottom: spacing.lg,
       gap: spacing.md,
+    },
+    resetOrderBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radii.pill,
+      backgroundColor: colors.accentSoft,
+    },
+    resetOrderText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 12,
+      color: colors.accent,
     },
     errorBox: {
       flexDirection: 'row',
@@ -704,7 +1054,7 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       flex: 1,
       minWidth: 0,
-      gap: spacing.sm,
+      gap: spacing.xs + 2,
       paddingRight: spacing.sm,
     },
     checkSlot: {
@@ -730,6 +1080,22 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: spacing.xs,
     },
+    reorderBtns: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    reorderBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    reorderDisabled: {
+      opacity: 0.3,
+    },
     countText: {
       fontFamily: fontFamilies.sans,
       fontSize: 13,
@@ -754,7 +1120,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       flexWrap: 'wrap',
       alignItems: 'center',
-      gap: spacing.xs + 2,
+      gap: spacing.xs,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.xs,
       backgroundColor: colors.background,
@@ -764,15 +1130,66 @@ function createStyles(colors: ThemeColors) {
     trayBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      minHeight: 44,
-      paddingVertical: 6,
+      gap: 5,
+      minHeight: 40,
+      paddingVertical: 5,
       paddingHorizontal: 8,
       borderRadius: radii.sm,
     },
     trayBtnText: {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
+      color: colors.textSecondary,
+    },
+    appearanceWrap: {
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs + 2,
+      gap: spacing.xs + 2,
+      backgroundColor: colors.background,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    swatchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 4,
+    },
+    swatchCircle: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      borderWidth: 2,
+      borderColor: 'transparent',
+    },
+    swatchNone: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    swatchActive: {
+      borderColor: colors.textPrimary,
+      transform: [{ scale: 1.1 }],
+    },
+    iconChip: {
+      minWidth: 34,
+      height: 30,
+      paddingHorizontal: 8,
+      borderRadius: radii.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iconChipActive: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentSoft,
+    },
+    iconChipNone: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
       color: colors.textSecondary,
     },
     newJournalBtn: {
@@ -793,7 +1210,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.accent,
     },
     binderBadge: {
-      marginLeft: 6,
+      marginLeft: 4,
       paddingHorizontal: 6,
       paddingVertical: 1.5,
       borderRadius: radii.pill,
@@ -907,6 +1324,35 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sansMedium,
       fontSize: 13,
       color: colors.textTertiary,
+    },
+    countBadge: {
+      paddingHorizontal: 7,
+      paddingVertical: 1,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    countBadgeText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11,
+      color: colors.textSecondary,
+    },
+    trashRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: 42,
+      paddingHorizontal: spacing.xs,
+      paddingTop: spacing.xs,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    trashRowText: {
+      flex: 1,
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13.5,
+      color: colors.textSecondary,
     },
   });
 }

@@ -26,6 +26,7 @@
     "verify:online-echo-router": "node scripts/verify-online-echo-router.mjs",
     "verify:backup-sync": "node scripts/verify-backup-sync.mjs",
     "verify:persistence-and-portability": "node scripts/verify-persistence-and-portability.mjs",
+    "verify:ux-roadmap": "node scripts/verify-ux-roadmap.mjs",
     "simulate:adaptive-resonance": "node scripts/simulate-adaptive-resonance-live.mjs"
   },
   "version": "2.0.0",

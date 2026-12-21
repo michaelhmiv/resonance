@@ -8,8 +8,8 @@
  * See design spec §2.1.
  */
 
-export type ThemePreference = 'auto' | 'light' | 'dark';
-export type ResolvedTheme = 'light' | 'dark';
+export type ThemePreference = 'auto' | 'light' | 'dark' | 'warm_night';
+export type ResolvedTheme = 'light' | 'dark' | 'warm_night';
 
 export interface ThemeColors {
   /** Primary page canvas. */
@@ -112,6 +112,35 @@ export const darkColors: ThemeColors = {
   overlayBackdrop: 'rgba(8, 7, 6, 0.68)',
 };
 
+export const warmNightColors: ThemeColors = {
+  background: '#130F0B',
+  surface: '#1C1611',
+  surfaceElevated: '#251D16',
+  border: '#34291E',
+  accent: '#D4A56A',
+  accentMuted: '#9A784E',
+  accentSoft: '#2A2016',
+  textPrimary: '#E4D5BC',
+  textSecondary: '#B39F82',
+  textTertiary: '#85735B',
+  placeholder: '#665743',
+
+  highlightGold: '#D4A56A',
+  highlightSage: '#8F9B74',
+  highlightRose: '#BC8478',
+  highlightSlate: '#808B9A',
+
+  resonance: '#E2B46E',
+
+  danger: '#CF7A6B',
+  dangerSoft: '#2C1C18',
+  dangerBorder: '#50302A',
+  success: '#7BA072',
+  successSoft: '#1E271C',
+  successBorder: '#344430',
+  overlayBackdrop: 'rgba(8, 5, 3, 0.74)',
+};
+
 /** Default static light palette kept for backwards compatibility with legacy consumers. */
 export const colors = lightColors;
 
@@ -191,6 +220,23 @@ export const darkReaderPalette: ReaderThemePalette = {
   searchMatchActiveBg: 'rgba(223, 185, 115, 0.52)',
   selectionBg: 'rgba(201, 169, 124, 0.26)',
   highlightAlpha: 0.26,
+};
+
+export const warmNightReaderPalette: ReaderThemePalette = {
+  background: '#130F0B',
+  surface: '#1C1611',
+  surfaceElevated: '#251D16',
+  border: '#34291E',
+  textPrimary: '#E4D5BC',
+  textSecondary: '#B39F82',
+  textTertiary: '#85735B',
+  accent: '#D4A56A',
+  accentMuted: '#9A784E',
+  quoteBar: '#4E3C2A',
+  searchMatchBg: 'rgba(212, 165, 106, 0.26)',
+  searchMatchActiveBg: 'rgba(226, 180, 110, 0.50)',
+  selectionBg: 'rgba(212, 165, 106, 0.24)',
+  highlightAlpha: 0.24,
 };
 
 export const readerPalette: ReaderThemePalette = lightReaderPalette;

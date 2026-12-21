@@ -10,7 +10,7 @@
  *    full-screen photo lightbox, inline `expo-video` playback, and `✦ Echoes`.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -24,6 +24,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderEvent,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useKeyboardHeight } from '../utils/useKeyboardHeight';
@@ -36,12 +37,19 @@ import {
 import { VideoView, useVideoPlayer } from 'expo-video';
 import type { DiaryMediaItem, DiaryPerson } from '@resonance/core';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
+import {
+  copyTextToClipboard,
+  hapticLight,
+  hapticSelection,
+  showToast,
+} from '@resonance/ui';
 import {
   buildDiarySearchableText,
   useDiaryMediaStore,
@@ -54,6 +62,32 @@ interface Props {
   onLongPress?: () => void;
   selectionMode?: boolean;
   onToggleSelect?: () => void;
+  onOpenPhotoGallery?: (item: DiaryMediaItem) => void;
+  onInsertTextBelow?: (text: string) => void;
+}
+
+const PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
+
+function buildWaveformBars(seed: string, peaks?: number[] | null, targetCount = 32): number[] {
+  if (peaks && peaks.length >= 4) {
+    if (peaks.length <= 36) return peaks.map((p) => Math.max(0.12, Math.min(1, p)));
+    const step = peaks.length / 36;
+    return Array.from({ length: 36 }, (_, i) => {
+      const v = peaks[Math.min(peaks.length - 1, Math.floor(i * step))] ?? 0.25;
+      return Math.max(0.12, Math.min(1, v));
+    });
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Array.from({ length: targetCount }, (_, i) => {
+    const wave = 0.34 + 0.24 * Math.sin((i / targetCount) * Math.PI * 3.1 + (hash & 7));
+    hash = Math.imul(hash ^ (i + 17), 16777619);
+    const jitter = ((hash >>> 0) % 100) / 100 * 0.24 - 0.12;
+    return Math.max(0.14, Math.min(0.88, wave + jitter));
+  });
 }
 
 function formatDurationSec(ms: number | null): string {
@@ -76,19 +110,48 @@ function formatTimeShort(ts: number): string {
 function VoicePlayerStrip({
   uri,
   durationMs,
+  waveformPeaks,
 }: {
   uri: string;
   durationMs: number | null;
+  waveformPeaks?: number[] | null;
 }): ReactNode {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const player = useAudioPlayer(uri);
+  const player = useAudioPlayer(uri, { updateInterval: 120 });
   const status = useAudioPlayerStatus(player);
-  const [trackWidth, setTrackWidth] = useState(0);
+  const trackWidthRef = useRef(0);
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const playbackRate = PLAYBACK_SPEEDS[speedIdx];
+  const [scrubPct, setScrubPct] = useState<number | null>(null);
+
+  const bars = useMemo(
+    () => buildWaveformBars(uri, waveformPeaks, 32),
+    [uri, waveformPeaks]
+  );
 
   const totalSec = status.duration > 0 ? status.duration : (durationMs ?? 0) / 1000;
-  const currentSec = status.currentTime ?? 0;
-  const pct = totalSec > 0 ? Math.min(100, Math.round((currentSec / totalSec) * 100)) : 0;
+  const currentSec = scrubPct != null ? scrubPct * totalSec : (status.currentTime ?? 0);
+  const pct = totalSec > 0 ? Math.min(1, Math.max(0, currentSec / totalSec)) : 0;
+
+  const applyPlaybackRate = useCallback(
+    (rate: number) => {
+      try {
+        player.shouldCorrectPitch = true;
+        player.setPlaybackRate(rate);
+      } catch {
+        // Best-effort on older Android media decoders
+      }
+    },
+    [player]
+  );
+
+  const cycleSpeed = useCallback(() => {
+    hapticSelection();
+    const nextIdx = (speedIdx + 1) % PLAYBACK_SPEEDS.length;
+    setSpeedIdx(nextIdx);
+    applyPlaybackRate(PLAYBACK_SPEEDS[nextIdx]);
+  }, [speedIdx, applyPlaybackRate]);
 
   const togglePlay = useCallback(() => {
     if (status.playing) {
@@ -128,17 +191,26 @@ function VoicePlayerStrip({
       if (totalSec > 0 && currentSec >= totalSec - 0.2) {
         await player.seekTo(0);
       }
+      applyPlaybackRate(playbackRate);
       player.play();
     })();
-  }, [player, status.playing, currentSec, totalSec]);
+  }, [player, status.playing, currentSec, totalSec, applyPlaybackRate, playbackRate]);
 
-  const handleSeek = useCallback(
-    (locationX: number) => {
-      if (trackWidth <= 0 || totalSec <= 0) return;
-      const frac = Math.max(0, Math.min(1, locationX / trackWidth));
-      void player.seekTo(frac * totalSec);
+  const ratioFromEvent = useCallback((e: GestureResponderEvent) => {
+    const w = trackWidthRef.current;
+    if (w <= 0) return null;
+    return Math.max(0, Math.min(1, e.nativeEvent.locationX / w));
+  }, []);
+
+  const handleScrubRelease = useCallback(
+    (e: GestureResponderEvent) => {
+      const frac = ratioFromEvent(e) ?? scrubPct;
+      setScrubPct(null);
+      if (frac != null && totalSec > 0) {
+        void player.seekTo(frac * totalSec);
+      }
     },
-    [trackWidth, totalSec, player]
+    [ratioFromEvent, scrubPct, totalSec, player]
   );
 
   return (
@@ -157,48 +229,213 @@ function VoicePlayerStrip({
         />
       </Pressable>
       <View style={styles.audioTrackWrap}>
-        <Pressable
-          onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
-          onPress={(e) => handleSeek(e.nativeEvent.locationX)}
-          style={styles.audioTrackHitArea}
+        <View
+          onLayout={(e) => {
+            trackWidthRef.current = e.nativeEvent.layout.width;
+          }}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderGrant={(e) => {
+            const frac = ratioFromEvent(e);
+            if (frac != null) setScrubPct(frac);
+          }}
+          onResponderMove={(e) => {
+            const frac = ratioFromEvent(e);
+            if (frac != null) setScrubPct(frac);
+          }}
+          onResponderRelease={handleScrubRelease}
+          onResponderTerminate={() => setScrubPct(null)}
+          style={styles.waveformScrubArea}
           accessibilityRole="adjustable"
-          accessibilityLabel="Seek voice note"
+          accessibilityLabel="Scrub voice note waveform"
         >
-          <View style={styles.audioTrack}>
-            <View style={[styles.audioFill, { width: `${pct}%` }]} />
+          <View style={styles.waveformRow}>
+            {bars.map((amp, i) => {
+              const barFrac = (i + 0.5) / bars.length;
+              const active = barFrac <= pct;
+              return (
+                <View
+                  key={i}
+                  style={[
+                    styles.waveformBar,
+                    {
+                      height: Math.max(4, Math.round(amp * 28)),
+                      backgroundColor: active ? colors.accent : colors.border,
+                    },
+                  ]}
+                />
+              );
+            })}
           </View>
-        </Pressable>
+        </View>
         <View style={styles.audioTimeRow}>
-          <Text style={styles.audioTime}>
+          <Text style={styles.audioTime} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
             {formatDurationSec(currentSec * 1000)}
           </Text>
-          <Text style={styles.audioTime}>
+          <Text style={styles.audioTime} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
             {formatDurationSec(totalSec * 1000)}
           </Text>
         </View>
       </View>
+      <Pressable
+        onPress={cycleSpeed}
+        hitSlop={6}
+        style={({ pressed }) => [styles.speedPill, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityLabel={`Playback speed ${playbackRate}x. Tap to change.`}
+      >
+        <Text style={styles.speedPillText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          {playbackRate}x
+        </Text>
+      </Pressable>
     </View>
   );
 }
 
 // ── Inline Video Player ─────────────────────────────────────────────────────
 
-function InlineVideoPlayer({ uri }: { uri: string }): ReactNode {
+function InlineVideoPlayer({
+  uri,
+  durationMs,
+}: {
+  uri: string;
+  durationMs?: number | null;
+}): ReactNode {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
+    p.timeUpdateEventInterval = 0.25;
     p.play();
   });
 
+  const [muted, setMuted] = useState(false);
+  const [currentSec, setCurrentSec] = useState(0);
+  const [scrubSec, setScrubSec] = useState<number | null>(null);
+  const trackWidthRef = useRef(0);
+
+  const durationSec = player.duration > 0 ? player.duration : (durationMs ?? 0) / 1000;
+  const shownSec = scrubSec ?? currentSec;
+  const progressPct = durationSec > 0 ? Math.min(100, Math.max(0, (shownSec / durationSec) * 100)) : 0;
+
+  useEffect(() => {
+    const timeSub = player.addListener?.('timeUpdate', (payload) => {
+      if (typeof payload?.currentTime === 'number') {
+        setCurrentSec(payload.currentTime);
+      }
+    });
+    const muteSub = player.addListener?.('mutedChange', (payload) => {
+      if (typeof payload?.muted === 'boolean') {
+        setMuted(payload.muted);
+      }
+    });
+    return () => {
+      timeSub?.remove?.();
+      muteSub?.remove?.();
+    };
+  }, [player]);
+
+  const toggleMute = useCallback(() => {
+    hapticSelection();
+    const next = !muted;
+    setMuted(next);
+    try {
+      player.muted = next;
+    } catch {
+      // Best-effort
+    }
+  }, [muted, player]);
+
+  const secFromEvent = useCallback(
+    (e: GestureResponderEvent) => {
+      const w = trackWidthRef.current;
+      if (w <= 0 || durationSec <= 0) return null;
+      const frac = Math.max(0, Math.min(1, e.nativeEvent.locationX / w));
+      return frac * durationSec;
+    },
+    [durationSec]
+  );
+
+  const handleVideoScrubEnd = useCallback(
+    (e: GestureResponderEvent) => {
+      const target = secFromEvent(e) ?? scrubSec;
+      setScrubSec(null);
+      if (target != null && durationSec > 0) {
+        const delta = target - currentSec;
+        try {
+          player.seekBy(delta);
+          setCurrentSec(target);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [secFromEvent, scrubSec, durationSec, currentSec, player]
+  );
+
   return (
-    <View style={styles.videoPlayerBox}>
-      <VideoView
-        player={player}
-        style={styles.videoView}
-        nativeControls
-        contentFit="contain"
-      />
+    <View style={styles.videoPlayerOuter}>
+      <View style={styles.videoPlayerBox}>
+        <VideoView
+          player={player}
+          style={styles.videoView}
+          nativeControls
+          contentFit="contain"
+        />
+      </View>
+      <View style={styles.videoControlsRow}>
+        <Pressable
+          onPress={toggleMute}
+          hitSlop={6}
+          style={({ pressed }) => [styles.videoMuteBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+        >
+          <Feather
+            name={muted ? 'volume-x' : 'volume-2'}
+            size={15}
+            color={muted ? colors.danger : colors.textPrimary}
+          />
+        </Pressable>
+
+        <View style={styles.videoScrubWrap}>
+          {scrubSec != null ? (
+            <View style={styles.videoPreviewPill}>
+              <Text style={styles.videoPreviewText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+                {formatDurationSec(scrubSec * 1000)}
+              </Text>
+            </View>
+          ) : null}
+          <View
+            onLayout={(e) => {
+              trackWidthRef.current = e.nativeEvent.layout.width;
+            }}
+            onStartShouldSetResponder={() => true}
+            onMoveShouldSetResponder={() => true}
+            onResponderGrant={(e) => {
+              const s = secFromEvent(e);
+              if (s != null) setScrubSec(s);
+            }}
+            onResponderMove={(e) => {
+              const s = secFromEvent(e);
+              if (s != null) setScrubSec(s);
+            }}
+            onResponderRelease={handleVideoScrubEnd}
+            onResponderTerminate={() => setScrubSec(null)}
+            style={styles.audioTrackHitArea}
+            accessibilityRole="adjustable"
+            accessibilityLabel="Scrub video position"
+          >
+            <View style={styles.audioTrack}>
+              <View style={[styles.audioFill, { width: `${progressPct}%` }]} />
+            </View>
+          </View>
+        </View>
+
+        <Text style={styles.videoTimeReadout} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          {formatDurationSec(shownSec * 1000)} / {formatDurationSec(durationSec * 1000)}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -212,6 +449,8 @@ export function DiaryMediaCard({
   onLongPress,
   selectionMode = false,
   onToggleSelect,
+  onOpenPhotoGallery,
+  onInsertTextBelow,
 }: Props): ReactNode {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -248,6 +487,7 @@ export function DiaryMediaCard({
     const trimmed = captionDraft.trim();
     if (trimmed !== (item.caption ?? '')) {
       void updateMediaFields(item.id, { caption: trimmed || null });
+      showToast({ message: 'Caption saved', tone: 'success' });
     }
   }, [captionDraft, item.caption, item.id, updateMediaFields]);
 
@@ -255,8 +495,20 @@ export function DiaryMediaCard({
     const trimmed = transcriptDraft.trim();
     if (trimmed !== (item.transcript ?? '')) {
       void updateMediaFields(item.id, { transcript: trimmed || null });
+      showToast({ message: 'Transcript saved & re-indexed', tone: 'success' });
     }
   }, [transcriptDraft, item.transcript, item.id, updateMediaFields]);
+
+  const handleCopyOcr = useCallback(async (text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    hapticLight();
+    const ok = await copyTextToClipboard(cleaned);
+    showToast({
+      message: ok ? 'OCR text copied' : 'Could not copy text',
+      tone: ok ? 'success' : 'warning',
+    });
+  }, []);
 
   const handleSaveMemoryDetails = useCallback(() => {
     void updateMediaFields(item.id, {
@@ -392,7 +644,11 @@ export function DiaryMediaCard({
         {/* Modality body */}
         {item.kind === 'voice' ? (
           <>
-            <VoicePlayerStrip uri={item.localUri} durationMs={item.durationMs} />
+            <VoicePlayerStrip
+              uri={item.localUri}
+              durationMs={item.durationMs}
+              waveformPeaks={item.waveformPeaks}
+            />
             <TextInput
               value={transcriptDraft}
               onChangeText={setTranscriptDraft}
@@ -408,12 +664,34 @@ export function DiaryMediaCard({
               placeholderTextColor={colors.placeholder}
               style={styles.transcriptInput}
             />
+            {transcriptDraft.trim().length > 0 && onInsertTextBelow ? (
+              <View style={styles.inlineActionRow}>
+                <Pressable
+                  onPress={() => {
+                    hapticLight();
+                    onInsertTextBelow(transcriptDraft.trim());
+                  }}
+                  style={({ pressed }) => [styles.inlineActionPill, pressed && styles.pressed]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Insert transcript as editable text"
+                >
+                  <Feather name="corner-down-right" size={12} color={colors.accent} />
+                  <Text
+                    style={styles.inlineActionText}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    Insert transcript as text
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </>
         ) : null}
 
         {item.kind === 'photo' ? (
           <Pressable
-            onPress={() => setLightboxOpen(true)}
+            onPress={() => (onOpenPhotoGallery ? onOpenPhotoGallery(item) : setLightboxOpen(true))}
             style={({ pressed }) => [pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="View photo full screen"
@@ -428,7 +706,7 @@ export function DiaryMediaCard({
 
         {item.kind === 'video' ? (
           playingVideo ? (
-            <InlineVideoPlayer uri={item.localUri} />
+            <InlineVideoPlayer uri={item.localUri} durationMs={item.durationMs} />
           ) : (
             <Pressable
               onPress={() => setPlayingVideo(true)}
@@ -542,6 +820,47 @@ export function DiaryMediaCard({
           </View>
         ) : null}
 
+        {/* Collapsed 1-line OCR quick-action bar when scanned text is available */}
+        {item.kind !== 'voice' && item.ocrText?.trim() ? (
+          <View style={styles.inlineActionRow}>
+            <Pressable
+              onPress={() => void handleCopyOcr(item.ocrText!)}
+              style={({ pressed }) => [styles.inlineActionPill, pressed && styles.pressed]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Copy OCR text"
+            >
+              <Feather name="copy" size={12} color={colors.accent} />
+              <Text
+                style={styles.inlineActionText}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+              >
+                Copy OCR
+              </Text>
+            </Pressable>
+            {onInsertTextBelow ? (
+              <Pressable
+                onPress={() => {
+                  hapticLight();
+                  onInsertTextBelow(item.ocrText!.trim());
+                }}
+                style={({ pressed }) => [styles.inlineActionPill, pressed && styles.pressed]}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Insert OCR text into journal"
+              >
+                <Feather name="corner-down-right" size={12} color={colors.accent} />
+                <Text
+                  style={styles.inlineActionText}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
+                  Insert OCR
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* Collapsible, editable "Memory details" drawer (AI summary / OCR / video transcript / place) */}
         {item.kind !== 'voice' && (hasMemoryDetails || item.processingStatus === 'ready') ? (
           <View style={styles.detailsWrap}>
@@ -610,6 +929,43 @@ export function DiaryMediaCard({
                   placeholderTextColor={colors.placeholder}
                   style={styles.detailInput}
                 />
+                {ocrDraft.trim().length > 0 ? (
+                  <View style={styles.inlineActionRow}>
+                    <Pressable
+                      onPress={() => void handleCopyOcr(ocrDraft)}
+                      style={({ pressed }) => [styles.inlineActionPill, pressed && styles.pressed]}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                    >
+                      <Feather name="copy" size={12} color={colors.accent} />
+                      <Text
+                        style={styles.inlineActionText}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                      >
+                        Copy OCR
+                      </Text>
+                    </Pressable>
+                    {onInsertTextBelow ? (
+                      <Pressable
+                        onPress={() => {
+                          hapticLight();
+                          onInsertTextBelow(ocrDraft.trim());
+                        }}
+                        style={({ pressed }) => [styles.inlineActionPill, pressed && styles.pressed]}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                      >
+                        <Feather name="corner-down-right" size={12} color={colors.accent} />
+                        <Text
+                          style={styles.inlineActionText}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                        >
+                          Insert OCR
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </View>
@@ -684,6 +1040,7 @@ export function DiaryMediaCard({
                   placeholderTextColor={colors.placeholder}
                   style={styles.personInput}
                   autoFocus
+                  returnKeyType="done"
                   onSubmitEditing={() => void handleAddPerson(personQuery)}
                 />
                 <Pressable
@@ -820,6 +1177,61 @@ function createStyles(colors: ThemeColors) {
       flex: 1,
       gap: 2,
     },
+    waveformScrubArea: {
+      paddingVertical: 6,
+      justifyContent: 'center',
+    },
+    waveformRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      height: 30,
+      gap: 2,
+    },
+    waveformBar: {
+      flex: 1,
+      maxWidth: 4,
+      minWidth: 2,
+      borderRadius: 2,
+    },
+    speedPill: {
+      minWidth: 40,
+      height: 30,
+      paddingHorizontal: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    speedPillText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.accent,
+      fontVariant: ['tabular-nums'],
+    },
+    inlineActionRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    inlineActionPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: colors.accentSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    inlineActionText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 11.5,
+      color: colors.accent,
+    },
     audioTrackHitArea: {
       paddingVertical: 8,
       justifyContent: 'center',
@@ -842,6 +1254,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fontFamilies.sans,
       fontSize: 11,
       color: colors.textTertiary,
+      fontVariant: ['tabular-nums'],
     },
     transcriptInput: {
       fontFamily: fontFamilies.serif,
@@ -897,16 +1310,69 @@ function createStyles(colors: ThemeColors) {
       fontSize: 11,
       color: '#ffffff',
     },
+    videoPlayerOuter: {
+      borderRadius: radii.sm,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
     videoPlayerBox: {
       width: '100%',
       height: 240,
-      borderRadius: radii.sm,
       overflow: 'hidden',
       backgroundColor: '#1a1816',
     },
     videoView: {
       width: '100%',
       height: '100%',
+    },
+    videoControlsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      backgroundColor: colors.background,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    videoMuteBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    videoScrubWrap: {
+      flex: 1,
+      position: 'relative',
+      justifyContent: 'center',
+    },
+    videoPreviewPill: {
+      position: 'absolute',
+      top: -22,
+      alignSelf: 'center',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: colors.textPrimary,
+      zIndex: 5,
+    },
+    videoPreviewText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 10,
+      color: colors.surface,
+      fontVariant: ['tabular-nums'],
+    },
+    videoTimeReadout: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11,
+      color: colors.textTertiary,
+      fontVariant: ['tabular-nums'],
     },
     captionInput: {
       fontFamily: fontFamilies.serif,

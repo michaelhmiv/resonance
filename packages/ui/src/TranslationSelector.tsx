@@ -14,6 +14,7 @@ import { Modal, Pressable, Text, View, StyleSheet } from 'react-native';
 import { ChevronDownIcon, CheckIcon } from './icons';
 
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   spacing,
@@ -51,7 +52,13 @@ export function TranslationSelector({
         accessibilityRole="button"
         accessibilityLabel={`Translation: ${value}. Tap to change.`}
       >
-        <Text style={[styles.label, { color: resolvedTint }]} numberOfLines={1}>{value}</Text>
+        <Text
+          style={[styles.label, { color: resolvedTint }]}
+          numberOfLines={1}
+          maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+        >
+          {value}
+        </Text>
         <ChevronDownIcon size={14} color={resolvedTint} />
       </Pressable>
 

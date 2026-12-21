@@ -48,3 +48,7 @@ export * from './markdown-export';
 
 // ── Online Echo Architecture v2 (DeepSeek F3 + Gemini Decision 2 Multimodal) ─
 export * from './online-echo-router';
+
+// ── Editor, rich-token, streak/heatmap, and Echo explain-why helpers ────────
+export * from './editor-helpers';
+

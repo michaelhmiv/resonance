@@ -12,7 +12,8 @@ export type DurableChangeReason =
   | 'reading_progress'
   | 'diary_media'
   | 'personal_library'
-  | 'settings';
+  | 'settings'
+  | 'pinned_echoes';
 
 export type DurableDataChangeListener = (reason: DurableChangeReason) => void;
 

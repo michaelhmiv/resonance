@@ -1389,7 +1389,9 @@ export function OpenRouterSettingsSection({
                         </Text>
                       </View>
                       <Text style={styles.costCol}>
-                        {formatCostDisplay(s.estimatedCostUsd)}
+                        {s.estimatedCostUsd > 0
+                          ? `~${formatCredits(estimateCreditsFromRawUsd(s.estimatedCostUsd))} (${formatUsd(s.estimatedCostUsd)})`
+                          : '0 cr'}
                       </Text>
                     </Pressable>
                   );
@@ -1397,11 +1399,14 @@ export function OpenRouterSettingsSection({
 
                 <View style={styles.estimateBox}>
                   <Text style={styles.label}>
-                    Estimated remaining: {selectedPlanSummary.items.toLocaleString()} chunks
+                    Estimated remaining: {selectedPlanSummary.items.toLocaleString()} chunks across{' '}
+                    {selectedScopes.length} {selectedScopes.length === 1 ? 'library' : 'libraries'}
                   </Text>
                   <Text style={styles.hint}>
-                    ~{Math.round(selectedPlanSummary.tokens / 1000).toLocaleString()}k tokens ·
-                    est. {formatCostDisplay(selectedPlanSummary.cost)}
+                    ~{Math.round(selectedPlanSummary.tokens / 1000).toLocaleString()}k tokens ·{' '}
+                    {selectedPlanSummary.cost > 0
+                      ? `~${formatCredits(estimateCreditsFromRawUsd(selectedPlanSummary.cost))} (${formatUsd(selectedPlanSummary.cost)})`
+                      : '0 credits ($0.00)'}
                   </Text>
                 </View>
 

@@ -9,7 +9,7 @@
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { fontFamilies, spacing, useThemeColors } from '@resonance/theme';
+import { FONT_SCALE_CAPS, fontFamilies, spacing, useThemeColors } from '@resonance/theme';
 import { useBackupStore } from '../backup/backupStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 
@@ -38,7 +38,10 @@ export function HeaderEngineDownloadPill(): ReactNode {
       accessibilityRole="button"
       accessibilityLabel={`Offline engine download ${pct}%`}
     >
-      <Text style={[styles.downloadPillText, { color: colors.accent }]}>
+      <Text
+        style={[styles.downloadPillText, { color: colors.accent }]}
+        maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+      >
         {enginePhase === 'paused' ? `❚❚ ${pct}%` : `↓ ${pct}%`}
       </Text>
     </Pressable>

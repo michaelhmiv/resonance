@@ -12,17 +12,18 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { ChevronDownIcon, ChevronRightIcon } from '@resonance/ui';
+import { ChevronDownIcon, ChevronRightIcon, ReaderSkeleton } from '@resonance/ui';
 
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   layout,
   listContentContainer,
@@ -198,8 +199,8 @@ export function LibraryBrowser({
 
   if (packages === null) {
     return (
-      <View style={[styles.container, styles.center]}>
-        <ActivityIndicator color={colors.accentMuted} />
+      <View style={[styles.container, styles.skeletonWrap]}>
+        <ReaderSkeleton />
       </View>
     );
   }
@@ -351,15 +352,51 @@ export function LibraryBrowser({
                           accessibilityRole="button"
                           accessibilityLabel={book.title ?? book.id}
                         >
+                          {book.coverUri ? (
+                            <Image
+                              source={{ uri: book.coverUri }}
+                              style={styles.bookCoverImg}
+                              resizeMode="cover"
+                            />
+                          ) : book.coverColor || book.isPersonal ? (
+                            <View
+                              style={[
+                                styles.bookCoverSpine,
+                                { backgroundColor: book.coverColor || colors.accent },
+                              ]}
+                            >
+                              <Text
+                                style={styles.bookCoverMonogram}
+                                numberOfLines={1}
+                                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                              >
+                                {(book.title ?? book.id).trim().slice(0, 1).toUpperCase()}
+                              </Text>
+                            </View>
+                          ) : null}
                           <View style={styles.bookMetaCol}>
-                            <Text style={styles.bookTitle} numberOfLines={2}>
+                            <Text
+                              style={styles.bookTitle}
+                              numberOfLines={2}
+                              maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+                            >
                               {book.title ?? book.id}
                             </Text>
                             {book.author ? (
-                              <Text style={styles.bookAuthor} numberOfLines={1}>{book.author}</Text>
+                              <Text
+                                style={styles.bookAuthor}
+                                numberOfLines={1}
+                                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                              >
+                                {book.author}
+                              </Text>
                             ) : null}
                             {statusText ? (
-                              <Text style={styles.bookPersonalMeta} numberOfLines={1}>
+                              <Text
+                                style={styles.bookPersonalMeta}
+                                numberOfLines={1}
+                                maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                              >
                                 {statusText}
                               </Text>
                             ) : null}
@@ -379,7 +416,12 @@ export function LibraryBrowser({
                                 accessibilityRole="button"
                                 accessibilityLabel={`Edit metadata for ${book.title ?? book.id}`}
                               >
-                                <Text style={styles.editMetaBtnText}>Edit</Text>
+                                <Text
+                                  style={styles.editMetaBtnText}
+                                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                                >
+                                  Edit
+                                </Text>
                               </Pressable>
                             ) : null}
                             <ChevronRightIcon
@@ -414,6 +456,10 @@ const createStyles = (colors: ThemeColors) =>
     center: {
       justifyContent: 'center',
       alignItems: 'center',
+    },
+    skeletonWrap: {
+      paddingHorizontal: layout.screenPaddingX,
+      paddingTop: spacing.lg,
     },
     emptyScrollContent: {
       flexGrow: 1,
@@ -663,5 +709,27 @@ const createStyles = (colors: ThemeColors) =>
       fontFamily: fontFamilies.sansMedium,
       fontSize: 12,
       color: colors.accent,
+    },
+    bookCoverImg: {
+      width: 34,
+      height: 48,
+      borderRadius: 4,
+      marginRight: spacing.sm + 2,
+      flexShrink: 0,
+      backgroundColor: colors.surface,
+    },
+    bookCoverSpine: {
+      width: 34,
+      height: 48,
+      borderRadius: 4,
+      marginRight: spacing.sm + 2,
+      flexShrink: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    bookCoverMonogram: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 18,
+      color: colors.surface,
     },
   });

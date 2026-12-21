@@ -142,13 +142,13 @@ function main() {
     assert.equal(movedToBinder[0].journal_id, 'j_binder');
     assert.equal(movedToBinder[0].page_id, 'pg_new', 'Moving into binder stamps target page_id');
 
-    // 2. Backup Format v3 constants & version guard
-    assert.equal(backupTypes.BACKUP_FORMAT_VERSION, 3);
-    assert.equal(backupTypes.SUPPORTED_BACKUP_FORMAT_VERSION, 3);
+    // 2. Backup Format v4 constants & version guard
+    assert.equal(backupTypes.BACKUP_FORMAT_VERSION, 4);
+    assert.equal(backupTypes.SUPPORTED_BACKUP_FORMAT_VERSION, 4);
     assert.throws(
-      () => backupMerge.assertSupportedBackupFormat(4),
-      /format v4/,
-      'Must hard-reject formatVersion > 3'
+      () => backupMerge.assertSupportedBackupFormat(5),
+      /format v5/,
+      'Must hard-reject formatVersion > 4'
     );
 
     // 3. v2 -> v3 backward-compatible import
@@ -307,7 +307,7 @@ function main() {
     assert.match(mdSrc, /layout: binder/, 'Markdown export must tag binder pages');
     assert.match(
       mdSrc,
-      /Journals\/\$\{folderName\}\/\$\{safeSec\}\/\$\{safeTitle\}\.md/,
+      /Journals\/\$\{folderName\}\/\$\{secFolder\}\$\{safeTitle\}\.md/,
       'Markdown export must emit section subfolder paths for binder pages'
     );
 

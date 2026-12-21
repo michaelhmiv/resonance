@@ -149,6 +149,15 @@ export function WordScreen(): ReactNode {
     setLocalDeepLink(null);
   }, []);
 
+  const handleOpenJournalSegment = useCallback(
+    (segmentId: string) => {
+      (navigation as unknown as {
+        navigate: (screen: string, params?: Record<string, unknown>) => void;
+      }).navigate('Journal', { focusSegmentId: segmentId });
+    },
+    [navigation]
+  );
+
   return (
     <DataLayerProvider layer={dataLayer}>
       <SharedWordScreen
@@ -157,6 +166,7 @@ export function WordScreen(): ReactNode {
         onOpenCatalog={handleOpenCatalog}
         onOpenImport={handleOpenImport}
         onEditBookMetadata={handleEditBookMetadata}
+        onOpenJournalSegment={handleOpenJournalSegment}
         libraryRevision={personalRevision + catalogRevision}
         resetSignal={resetSignal}
         backgroundStatus={backgroundStatus}

@@ -35,6 +35,7 @@ export interface RichBlockTextProps {
   baseTextStyle: object;
   onPressHighlight?: (highlight: Highlight) => void;
   onPressScriptureRef?: (ref: string) => void;
+  onPressFootnoteRef?: (target: string, label: string) => void;
   /** Optional leading inline element (e.g. superscript verse number in Flow mode). */
   leadingInline?: ReactNode;
 }
@@ -95,6 +96,7 @@ export const RichBlockText = memo(function RichBlockText({
   baseTextStyle,
   onPressHighlight,
   onPressScriptureRef,
+  onPressFootnoteRef,
   leadingInline,
 }: RichBlockTextProps): ReactNode {
   const segments = useMemo<FlatSegment[]>(() => {
@@ -279,9 +281,11 @@ export const RichBlockText = memo(function RichBlockText({
         const handlePress =
           seg.inlineSpan?.kind === 'scripture_ref' && seg.inlineSpan.target && onPressScriptureRef
             ? () => onPressScriptureRef(seg.inlineSpan!.target!)
-            : seg.highlight && onPressHighlight
-              ? () => onPressHighlight(seg.highlight!)
-              : undefined;
+            : seg.inlineSpan?.kind === 'footnote_ref' && onPressFootnoteRef
+              ? () => onPressFootnoteRef(seg.inlineSpan!.target || seg.text, seg.text)
+              : seg.highlight && onPressHighlight
+                ? () => onPressHighlight(seg.highlight!)
+                : undefined;
 
         return (
           <Text key={`${seg.start}-${i}`} style={inlineStyles} onPress={handlePress}>

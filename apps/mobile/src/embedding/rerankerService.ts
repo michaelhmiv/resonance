@@ -255,13 +255,17 @@ export interface RerankPoolScore {
 export async function rerankCandidatePool(
   query: string,
   candidates: RerankPoolInput[],
-  localInstalled: boolean
+  localInstalled: boolean,
+  options?: { signal?: AbortSignal }
 ): Promise<Map<string, RerankPoolScore>> {
   const scores = new Map<string, RerankPoolScore>();
-  if (candidates.length === 0) return scores;
+  if (candidates.length === 0 || options?.signal?.aborted) return scores;
+
+  const { useNetworkStore } = await import('../utils/networkStore');
+  const isOffline = useNetworkStore.getState().isOffline;
 
   const { isOpenRouterEnabledForFeature } = await import('../openrouter/openrouterStore');
-  if (isOpenRouterEnabledForFeature('reranking', 'journal')) {
+  if (!isOffline && isOpenRouterEnabledForFeature('reranking', 'journal')) {
     try {
       const { rerankViaOpenRouter } = await import('../openrouter/openrouterClient');
       const docs = candidates.map((c) =>
@@ -269,6 +273,7 @@ export async function rerankCandidatePool(
       );
       const cloudResults = await rerankViaOpenRouter(query, docs, {
         topN: candidates.length,
+        signal: options?.signal,
       });
       for (const r of cloudResults) {
         const item = candidates[r.index];
@@ -279,15 +284,18 @@ export async function rerankCandidatePool(
       }
       if (scores.size > 0) return scores;
     } catch (err) {
+      if (options?.signal?.aborted) return scores;
       console.warn('[rerankerService] OpenRouter rerank fallback to local:', err);
     }
   }
 
+  if (options?.signal?.aborted) return scores;
   const canLocal =
     isRerankerReady() || (localInstalled && (await ensureRerankerReady()));
   if (!canLocal) return scores;
 
   for (const c of candidates) {
+    if (options?.signal?.aborted) break;
     const scored = await scoreCandidatePair(query, c.text, c.source);
     if (scored) {
       scores.set(c.id, { ...scored, source: 'local' });

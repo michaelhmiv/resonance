@@ -38,6 +38,8 @@ export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   align: 'left',
   scriptureMode: 'study',
   showMarginEchoes: true,
+  edgeTapNavigation: false,
+  keepAwake: true,
 };
 
 export function parseReaderPreferences(
@@ -80,6 +82,21 @@ export function parseReaderPreferences(
     if (typeof parsed.showMarginEchoes === 'boolean') {
       base.showMarginEchoes = parsed.showMarginEchoes;
     }
+    if (
+      typeof parsed.lastHighlightColor === 'string' &&
+      parsed.lastHighlightColor.trim().length > 0
+    ) {
+      base.lastHighlightColor = parsed.lastHighlightColor.trim();
+    }
+    if (parsed.lastHighlightStyle === 'fill' || parsed.lastHighlightStyle === 'underline') {
+      base.lastHighlightStyle = parsed.lastHighlightStyle;
+    }
+    if (typeof parsed.edgeTapNavigation === 'boolean') {
+      base.edgeTapNavigation = parsed.edgeTapNavigation;
+    }
+    if (typeof parsed.keepAwake === 'boolean') {
+      base.keepAwake = parsed.keepAwake;
+    }
   } catch {
     // ignore malformed preference JSON
   }
@@ -101,6 +118,32 @@ export function countReadingWords(text: string): number {
 export function estimateReadingMinutes(wordCount: number, wpm = 210): number {
   if (wordCount <= 0) return 0;
   return Math.max(1, Math.ceil(wordCount / wpm));
+}
+
+export function estimateChapterRemainingMinutes(
+  blocks: ReadingBlock[],
+  chapters: BookChapter[],
+  currentBlockIdx: number,
+  currentChapterIdx: number,
+  isScripture: boolean,
+  wpm = 210
+): number {
+  if (blocks.length === 0) return 1;
+  const start = Math.max(0, Math.min(currentBlockIdx, blocks.length - 1));
+  const chapterEnd = isScripture
+    ? blocks.length - 1
+    : Math.min(
+        blocks.length - 1,
+        chapters[currentChapterIdx]?.endBlockIndex ?? blocks.length - 1
+      );
+  const end = Math.max(start, chapterEnd);
+  let remainingWords = 0;
+  for (let i = start; i <= end; i++) {
+    const blk = blocks[i];
+    if (!blk || blk.kind === 'divider') continue;
+    remainingWords += countReadingWords(blk.text);
+  }
+  return Math.max(1, Math.ceil(remainingWords / Math.max(1, wpm)));
 }
 
 // ── Smart Scripture Reference Parser ("Rom 8:28", "ps 23", "1 cor 13:4-7") ──

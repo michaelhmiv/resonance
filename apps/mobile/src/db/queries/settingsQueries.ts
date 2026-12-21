@@ -14,6 +14,7 @@ import { getDatabase, DATABASE_NAME } from '../database';
 import { recordTombstone } from './tombstoneQueries';
 import { EMBEDDING_DIM, MAIN_JOURNAL_ID } from '@resonance/core';
 import { useJournalStore } from '../../journal/journalStore';
+import { getDiaryStorageStats } from '../../diary/diaryMediaService';
 
 // ── Storage accounting ────────────────────────────────────────────────────
 
@@ -26,12 +27,25 @@ export interface PackageStorage {
   bytes: number;
 }
 
+export interface MediaStorageBreakdown {
+  voiceCount: number;
+  voiceBytes: number;
+  photoCount: number;
+  photoBytes: number;
+  videoCount: number;
+  videoBytes: number;
+  modelBytes: number;
+  cacheBytes: number;
+  totalMediaBytes: number;
+}
+
 export interface StorageInfo {
   /** On-disk size of the SQLite database file, if known. */
   dbFileSizeBytes: number;
   /** Sum of the per-package estimates (used when file size is unknown). */
   estimatedTotalBytes: number;
   packages: PackageStorage[];
+  mediaBreakdown: MediaStorageBreakdown;
 }
 
 interface CountRow {
@@ -64,6 +78,7 @@ export async function getStorageInfo(): Promise<StorageInfo> {
   const db = getDatabase();
   const packages: PackageStorage[] = [];
   let estimatedTotal = 0;
+  let modelBytes = 0;
 
   if (db) {
     try {
@@ -143,6 +158,7 @@ export async function getStorageInfo(): Promise<StorageInfo> {
       );
       if (dl && (dl.chars ?? 0) > 0) {
         const dlBytes = dl.chars ?? 0;
+        modelBytes = dlBytes;
         packages.push({
           label: 'Offline Resonance Engine & packs',
           count: dl.n,
@@ -154,6 +170,31 @@ export async function getStorageInfo(): Promise<StorageInfo> {
       // ignore — fall through with whatever we gathered
     }
   }
+
+  const diaryStats = await getDiaryStorageStats().catch(() => ({
+    totalFiles: 0,
+    voiceCount: 0,
+    photoCount: 0,
+    videoCount: 0,
+    totalBytes: 0,
+    voiceBytes: 0,
+    photoBytes: 0,
+    videoBytes: 0,
+    thumbBytes: 0,
+    cacheBytes: 0,
+  }));
+
+  const mediaBreakdown: MediaStorageBreakdown = {
+    voiceCount: diaryStats.voiceCount,
+    voiceBytes: diaryStats.voiceBytes,
+    photoCount: diaryStats.photoCount,
+    photoBytes: diaryStats.photoBytes,
+    videoCount: diaryStats.videoCount,
+    videoBytes: diaryStats.videoBytes,
+    modelBytes,
+    cacheBytes: diaryStats.cacheBytes,
+    totalMediaBytes: diaryStats.voiceBytes + diaryStats.photoBytes + diaryStats.videoBytes + diaryStats.thumbBytes,
+  };
 
   // ── On-disk database file size (the headline figure) ───────────────────
   let dbFileSizeBytes = 0;
@@ -173,6 +214,7 @@ export async function getStorageInfo(): Promise<StorageInfo> {
     dbFileSizeBytes,
     estimatedTotalBytes: estimatedTotal,
     packages,
+    mediaBreakdown,
   };
 }
 

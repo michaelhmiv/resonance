@@ -98,6 +98,11 @@ export interface DiaryStorageStats {
   photoCount: number;
   videoCount: number;
   totalBytes: number;
+  voiceBytes: number;
+  photoBytes: number;
+  videoBytes: number;
+  thumbBytes: number;
+  cacheBytes: number;
 }
 
 interface DiaryMediaStoreState {
@@ -113,6 +118,7 @@ interface DiaryMediaStoreState {
     durationMs: number;
     mimeType?: string;
     parentDate?: string;
+    waveformPeaks?: number[] | null;
   }) => Promise<DiaryMediaItem | null>;
   addPhotos: (params: {
     assets: Array<{
@@ -148,13 +154,22 @@ interface DiaryMediaStoreState {
     name: string,
     relationship?: string | null
   ) => Promise<DiaryPerson | null>;
+  linkPersonToSegment: (
+    segmentId: string,
+    name: string,
+    relationship?: string | null
+  ) => Promise<DiaryPerson | null>;
   removePersonFromMedia: (mediaId: string, personId: string) => Promise<void>;
   deleteMediaMemory: (mediaId: string) => Promise<void>;
   retryMediaProcessing: (mediaId: string) => Promise<void>;
   processPendingMediaQueue: (options?: { retryErrors?: boolean }) => Promise<void>;
+  processingPaused: boolean;
+  pauseMediaQueue: () => void;
+  resumeMediaQueue: () => void;
 }
 
 let queueInFlight = false;
+let mediaQueuePaused = false;
 
 async function queryAllDiaryMediaAndPeople(): Promise<{
   items: DiaryMediaItem[];
@@ -183,6 +198,7 @@ async function queryAllDiaryMediaAndPeople(): Promise<{
         ocr_text: string | null;
         moment_type: string | null;
         location_label: string | null;
+        waveform_json?: string | null;
         captured_at: number;
         processing_status: DiaryProcessingStatus;
         processing_error: string | null;
@@ -229,6 +245,17 @@ async function queryAllDiaryMediaAndPeople(): Promise<{
     const items: DiaryMediaItem[] = [];
     const bySeg: Record<string, DiaryMediaItem> = {};
     for (const r of mediaRows) {
+      let waveformPeaks: number[] | null = null;
+      if (r.waveform_json) {
+        try {
+          const parsed = JSON.parse(r.waveform_json);
+          if (Array.isArray(parsed)) {
+            waveformPeaks = parsed.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+          }
+        } catch {
+          waveformPeaks = null;
+        }
+      }
       const item: DiaryMediaItem = {
         id: r.id,
         segmentId: r.segment_id,
@@ -246,6 +273,7 @@ async function queryAllDiaryMediaAndPeople(): Promise<{
         ocrText: r.ocr_text,
         momentType: r.moment_type,
         locationLabel: r.location_label,
+        waveformPeaks,
         capturedAt: r.captured_at,
         processingStatus: r.processing_status,
         processingError: r.processing_error,
@@ -308,11 +336,43 @@ async function extractVideoKeyframeDataUris(
   return uris;
 }
 
-export async function getDiaryStorageStats(): Promise<DiaryStorageStats> {
-  const db = getDatabase();
-  if (!db) {
-    return { totalFiles: 0, voiceCount: 0, photoCount: 0, videoCount: 0, totalBytes: 0 };
+async function getDirectoryBytes(dirUri: string): Promise<number> {
+  try {
+    const info = await FileSystem.getInfoAsync(dirUri);
+    if (!info.exists || !info.isDirectory) return 0;
+    const entries = await FileSystem.readDirectoryAsync(dirUri);
+    let total = 0;
+    for (const name of entries) {
+      const childUri = dirUri.endsWith('/') ? `${dirUri}${name}` : `${dirUri}/${name}`;
+      const child = await FileSystem.getInfoAsync(childUri);
+      if (!child.exists) continue;
+      if (child.isDirectory) {
+        total += await getDirectoryBytes(childUri);
+      } else if ('size' in child && typeof child.size === 'number') {
+        total += child.size;
+      }
+    }
+    return total;
+  } catch {
+    return 0;
   }
+}
+
+export async function getDiaryStorageStats(): Promise<DiaryStorageStats> {
+  const empty: DiaryStorageStats = {
+    totalFiles: 0,
+    voiceCount: 0,
+    photoCount: 0,
+    videoCount: 0,
+    totalBytes: 0,
+    voiceBytes: 0,
+    photoBytes: 0,
+    videoBytes: 0,
+    thumbBytes: 0,
+    cacheBytes: 0,
+  };
+  const db = getDatabase();
+  if (!db) return empty;
   try {
     const rows = await db.getAllAsync<{
       kind: DiaryMediaKind;
@@ -325,23 +385,114 @@ export async function getDiaryStorageStats(): Promise<DiaryStorageStats> {
     let voiceCount = 0;
     let photoCount = 0;
     let videoCount = 0;
-    let totalBytes = 0;
+    let voiceBytes = 0;
+    let photoBytes = 0;
+    let videoBytes = 0;
     for (const r of rows) {
-      if (r.kind === 'voice') voiceCount = r.cnt;
-      else if (r.kind === 'photo') photoCount = r.cnt;
-      else if (r.kind === 'video') videoCount = r.cnt;
-      totalBytes += r.bytes ?? 0;
+      const bytes = r.bytes ?? 0;
+      if (r.kind === 'voice') {
+        voiceCount = r.cnt;
+        voiceBytes = bytes;
+      } else if (r.kind === 'photo') {
+        photoCount = r.cnt;
+        photoBytes = bytes;
+      } else if (r.kind === 'video') {
+        videoCount = r.cnt;
+        videoBytes = bytes;
+      }
     }
+    const [thumbBytes, cacheBytes] = await Promise.all([
+      getDirectoryBytes(`${DIARY_MEDIA_ROOT}/thumbs`),
+      FileSystem.cacheDirectory ? getDirectoryBytes(FileSystem.cacheDirectory) : Promise.resolve(0),
+    ]);
     return {
       totalFiles: voiceCount + photoCount + videoCount,
       voiceCount,
       photoCount,
       videoCount,
-      totalBytes,
+      totalBytes: voiceBytes + photoBytes + videoBytes,
+      voiceBytes,
+      photoBytes,
+      videoBytes,
+      thumbBytes,
+      cacheBytes,
     };
   } catch {
-    return { totalFiles: 0, voiceCount: 0, photoCount: 0, videoCount: 0, totalBytes: 0 };
+    return empty;
   }
+}
+
+/**
+ * Safely clear temporary app cache files and orphaned video thumbnails ONLY.
+ * Never touches durable voice, photo, or video files under `DIARY_MEDIA_ROOT`.
+ */
+export async function clearDiaryCaches(): Promise<{ freedBytes: number }> {
+  let freedBytes = 0;
+
+  if (FileSystem.cacheDirectory) {
+    try {
+      const entries = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
+      for (const name of entries) {
+        const uri = FileSystem.cacheDirectory.endsWith('/')
+          ? `${FileSystem.cacheDirectory}${name}`
+          : `${FileSystem.cacheDirectory}/${name}`;
+        try {
+          const info = await FileSystem.getInfoAsync(uri);
+          if (!info.exists) continue;
+          const size = info.isDirectory
+            ? await getDirectoryBytes(uri)
+            : 'size' in info && typeof info.size === 'number'
+              ? info.size
+              : 0;
+          await FileSystem.deleteAsync(uri, { idempotent: true });
+          freedBytes += size;
+        } catch {
+          // Skip locked cache entry
+        }
+      }
+    } catch {
+      // Cache directory unreadable
+    }
+  }
+
+  // Delete orphaned thumbnails under DIARY_MEDIA_ROOT/thumbs only
+  const db = getDatabase();
+  if (db) {
+    try {
+      const thumbsDir = `${DIARY_MEDIA_ROOT}/thumbs`;
+      const thumbsInfo = await FileSystem.getInfoAsync(thumbsDir);
+      if (thumbsInfo.exists && thumbsInfo.isDirectory) {
+        const rows = await db.getAllAsync<{ thumb_uri: string | null }>(
+          `SELECT thumb_uri FROM diary_media WHERE thumb_uri IS NOT NULL;`
+        );
+        const liveNames = new Set<string>();
+        for (const r of rows) {
+          if (!r.thumb_uri) continue;
+          const parts = r.thumb_uri.split('/');
+          const base = parts[parts.length - 1];
+          if (base) liveNames.add(base);
+        }
+        const entries = await FileSystem.readDirectoryAsync(thumbsDir);
+        for (const name of entries) {
+          if (liveNames.has(name)) continue;
+          const uri = `${thumbsDir}/${name}`;
+          try {
+            const info = await FileSystem.getInfoAsync(uri);
+            if (!info.exists) continue;
+            const size = 'size' in info && typeof info.size === 'number' ? info.size : 0;
+            await FileSystem.deleteAsync(uri, { idempotent: true });
+            freedBytes += size;
+          } catch {
+            // Skip locked thumb
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return { freedBytes };
 }
 
 async function persistSegmentRowImmediately(seg: {
@@ -403,6 +554,18 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
   allMedia: [],
   people: [],
   processingQueueRunning: false,
+  processingPaused: false,
+
+  pauseMediaQueue() {
+    mediaQueuePaused = true;
+    set({ processingPaused: true });
+  },
+
+  resumeMediaQueue() {
+    mediaQueuePaused = false;
+    set({ processingPaused: false });
+    void get().processPendingMediaQueue();
+  },
 
   async loadAll() {
     const { items, bySeg, people } = await queryAllDiaryMediaAndPeople();
@@ -414,7 +577,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     });
   },
 
-  async addVoiceNote({ sourceUri, durationMs, mimeType = 'audio/m4a', parentDate }) {
+  async addVoiceNote({ sourceUri, durationMs, mimeType = 'audio/m4a', parentDate, waveformPeaks = null }) {
     const db = getDatabase();
     if (!db) return null;
     await ensureMediaDirs();
@@ -442,17 +605,41 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     // Flush segment row immediately so diary_media FK constraint succeeds under PRAGMA foreign_keys = ON
     await persistSegmentRowImmediately(seg);
 
+    const orState = useOpenRouterStore.getState();
+    const cloudVoiceReady =
+      orState.hasKey &&
+      orState.routingMode === 'cloud_with_fallback' &&
+      !orState.creditsExhausted &&
+      isOpenRouterEnabledForFeature('voice', 'journal');
+    const initialStatus: DiaryProcessingStatus = cloudVoiceReady ? 'queued' : 'ready';
+    const waveformJson =
+      waveformPeaks && waveformPeaks.length > 0 ? JSON.stringify(waveformPeaks) : null;
+
     await db.runAsync(
       `INSERT INTO diary_media (
          id, segment_id, kind, local_uri, thumb_uri, mime_type, byte_size,
-         duration_ms, captured_at, processing_status, created_at, updated_at
-       ) VALUES (?, ?, 'voice', ?, NULL, ?, ?, ?, ?, 'queued', ?, ?);`,
-      [mediaId, seg.id, destUri, mimeType, byteSize, Math.round(durationMs), now, now, now]
+         duration_ms, waveform_json, captured_at, processing_status, created_at, updated_at
+       ) VALUES (?, ?, 'voice', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [
+        mediaId,
+        seg.id,
+        destUri,
+        mimeType,
+        byteSize,
+        Math.round(durationMs),
+        waveformJson,
+        now,
+        initialStatus,
+        now,
+        now,
+      ]
     );
 
     await get().loadAll();
     notifyDurableDataChanged('diary_media');
-    void get().processPendingMediaQueue();
+    if (cloudVoiceReady) {
+      void get().processPendingMediaQueue();
+    }
     return get().mediaBySegmentId[seg.id] ?? null;
   },
 
@@ -460,6 +647,14 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     const db = getDatabase();
     if (!db || assets.length === 0) return [];
     await ensureMediaDirs();
+
+    const orState = useOpenRouterStore.getState();
+    const cloudVisualReady =
+      orState.hasKey &&
+      orState.routingMode === 'cloud_with_fallback' &&
+      !orState.creditsExhausted &&
+      isOpenRouterEnabledForFeature('photosAndVideos', 'journal');
+    const initialStatus: DiaryProcessingStatus = cloudVisualReady ? 'queued' : 'ready';
 
     const created: DiaryMediaItem[] = [];
     for (const asset of assets) {
@@ -493,7 +688,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         `INSERT INTO diary_media (
            id, segment_id, kind, local_uri, thumb_uri, mime_type, byte_size,
            width, height, captured_at, processing_status, created_at, updated_at
-         ) VALUES (?, ?, 'photo', ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?);`,
+         ) VALUES (?, ?, 'photo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           mediaId,
           seg.id,
@@ -504,6 +699,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
           asset.width ?? null,
           asset.height ?? null,
           now,
+          initialStatus,
           now,
           now,
         ]
@@ -516,7 +712,9 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     if (created.length > 0) {
       notifyDurableDataChanged('diary_media');
     }
-    void get().processPendingMediaQueue();
+    if (cloudVisualReady) {
+      void get().processPendingMediaQueue();
+    }
     return created;
   },
 
@@ -572,11 +770,19 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     journalState.insertSegment(seg);
     await persistSegmentRowImmediately(seg);
 
+    const orState = useOpenRouterStore.getState();
+    const cloudVisualReady =
+      orState.hasKey &&
+      orState.routingMode === 'cloud_with_fallback' &&
+      !orState.creditsExhausted &&
+      isOpenRouterEnabledForFeature('photosAndVideos', 'journal');
+    const initialStatus: DiaryProcessingStatus = cloudVisualReady ? 'queued' : 'ready';
+
     await db.runAsync(
       `INSERT INTO diary_media (
          id, segment_id, kind, local_uri, thumb_uri, mime_type, byte_size,
          duration_ms, width, height, captured_at, processing_status, created_at, updated_at
-       ) VALUES (?, ?, 'video', ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?);`,
+       ) VALUES (?, ?, 'video', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         mediaId,
         seg.id,
@@ -588,6 +794,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         width,
         height,
         now,
+        initialStatus,
         now,
         now,
       ]
@@ -595,7 +802,9 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
 
     await get().loadAll();
     notifyDurableDataChanged('diary_media');
-    void get().processPendingMediaQueue();
+    if (cloudVisualReady) {
+      void get().processPendingMediaQueue();
+    }
     return get().mediaBySegmentId[seg.id] ?? null;
   },
 
@@ -705,6 +914,50 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     };
   },
 
+  async linkPersonToSegment(segmentId, name, relationship = null) {
+    const db = getDatabase();
+    if (!db) return null;
+    const cleaned = name.trim();
+    if (!cleaned) return null;
+
+    let person = await db.getFirstAsync<{
+      id: string;
+      name: string;
+      relationship: string | null;
+      created_at: number;
+    }>(`SELECT * FROM diary_people WHERE LOWER(name) = LOWER(?);`, [cleaned]);
+
+    if (!person) {
+      const id = generateId('per');
+      const now = Date.now();
+      await db.runAsync(
+        `INSERT INTO diary_people (id, name, relationship, created_at)
+         VALUES (?, ?, ?, ?);`,
+        [id, cleaned, relationship?.trim() || null, now]
+      );
+      person = {
+        id,
+        name: cleaned,
+        relationship: relationship?.trim() || null,
+        created_at: now,
+      };
+    }
+
+    await db.runAsync(
+      `INSERT OR IGNORE INTO journal_segment_people (segment_id, person_id) VALUES (?, ?);`,
+      [segmentId, person.id]
+    );
+    await get().loadAll();
+    notifyDurableDataChanged('diary_media');
+
+    return {
+      id: person.id,
+      name: person.name,
+      relationship: person.relationship,
+      createdAt: person.created_at,
+    };
+  },
+
   async removePersonFromMedia(mediaId, personId) {
     const db = getDatabase();
     if (!db) return;
@@ -762,7 +1015,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
   },
 
   async processPendingMediaQueue(options) {
-    if (queueInFlight) return;
+    if (queueInFlight || mediaQueuePaused) return;
     const db = getDatabase();
     if (!db) return;
 
@@ -784,6 +1037,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       });
 
       for (const item of pending) {
+        if (mediaQueuePaused) break;
         // Respect per-feature OpenRouter toggles
         if (item.kind === 'voice' && !isOpenRouterEnabledForFeature('voice', 'journal')) {
           continue;

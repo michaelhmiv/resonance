@@ -24,6 +24,7 @@ import type {
   Highlight,
   HighlightStyle,
   Bookmark,
+  PinnedEcho,
   ResonanceResult,
   EntryCluster,
   WeeklyRoundup,
@@ -50,13 +51,14 @@ export interface DataLayer {
     query: string,
     scope: SearchScope,
     mode?: SearchMode,
-    options?: { bookId?: string; limit?: number }
+    options?: { bookId?: string; limit?: number; signal?: AbortSignal }
   ): Promise<PassageHit[]>;
   /** Reader v2: In-book exact or semantic concept search. */
   searchInBook?(
     bookId: string,
     query: string,
-    mode?: 'keyword' | 'semantic'
+    mode?: 'keyword' | 'semantic',
+    options?: { translation?: Translation; signal?: AbortSignal }
   ): Promise<InBookSearchHit[]>;
 
   // ── Library ────────────────────────────────────────────────────────────
@@ -128,7 +130,13 @@ export interface DataLayer {
   /** Reader v2: All highlights for a specific book (for the Book Drawer Highlights tab). */
   getBookHighlights?(bookId: string): Promise<Highlight[]>;
   /** Reader v2: All user highlights across Scripture and Library (for Commonplace Hub). */
-  getAllHighlights?(options?: { color?: string; tag?: string; query?: string }): Promise<Highlight[]>;
+  getAllHighlights?(options?: {
+    color?: string;
+    tag?: string;
+    bookId?: string;
+    hasNote?: boolean;
+    query?: string;
+  }): Promise<Highlight[]>;
   saveHighlight(input: SaveHighlightInput): Promise<Highlight>;
   updateHighlight(id: string, patch: UpdateHighlightPatch): Promise<Highlight>;
   deleteHighlight(id: string): Promise<void>;
@@ -149,15 +157,28 @@ export interface DataLayer {
   saveReadingProgress?(progress: ReadingProgress): Promise<void>;
 
   // ── Resonance ──────────────────────────────────────────────────────────
-  findResonance(journalText: string, segmentId?: string): Promise<ResonanceResult | null>;
+  findResonance(
+    journalText: string,
+    segmentId?: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<ResonanceResult | null>;
   /** Reader v2: Bidirectional resonance from a passage or highlight being read. */
   findPassageEchoes?(
     passageText: string,
     sourceRef: string,
-    options?: { bookId?: string; excludePassageId?: number | null }
+    options?: { bookId?: string; excludePassageId?: number | null; signal?: AbortSignal }
   ): Promise<ResonanceResult | null>;
   storeSegmentVector(segmentId: string, text: string): Promise<void>;
   appendQuoteToJournal(quote: string, source: string): Promise<void>;
+  /** Pinned / saved favorite Echo connections. */
+  getPinnedEchoes?(): Promise<PinnedEcho[]>;
+  pinEcho?(
+    echo: Omit<PinnedEcho, 'created_at' | 'updated_at'> & {
+      created_at?: number;
+      updated_at?: number;
+    }
+  ): Promise<PinnedEcho>;
+  unpinEcho?(id: string): Promise<void>;
   /**
    * How many of the user's past entries share a concept with the given
    * verse text. Returns matching entry ids and the shared concept names

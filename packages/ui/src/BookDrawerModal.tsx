@@ -24,15 +24,22 @@ import {
   View,
 } from 'react-native';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   highlightColorMeta,
   radii,
   spacing,
+  useReducedMotion,
   useThemeColors,
   withAlpha,
   type ReaderThemePalette,
 } from '@resonance/theme';
-import type { BookChapter, Bookmark, Highlight } from '@resonance/core';
+import {
+  BIBLE_BOOKS,
+  type BookChapter,
+  type Bookmark,
+  type Highlight,
+} from '@resonance/core';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -42,6 +49,14 @@ import {
 
 export type BookDrawerTab = 'contents' | 'highlights' | 'bookmarks';
 
+export interface RecentReadingEntry {
+  label: string;
+  bookId: string;
+  chapter: number;
+  verse?: number;
+  timestamp: number;
+}
+
 export interface BookDrawerModalProps {
   visible: boolean;
   initialTab?: BookDrawerTab;
@@ -49,18 +64,28 @@ export interface BookDrawerModalProps {
   bookTitle: string;
   bookAuthor?: string | null;
   isScripture: boolean;
-  /** Scripture mode: total chapters + active 1-indexed chapter. */
+  /** Scripture mode: active canonical book name, total chapters + active 1-indexed chapter. */
+  currentBookName?: string;
   totalChapters?: number;
   currentChapterNumber?: number;
   onSelectScriptureChapter?: (chapter: number) => void;
+  onSelectScriptureBookChapterVerse?: (
+    bookName: string,
+    chapter: number,
+    verse?: number
+  ) => void;
+  onLoadBookChapters?: (bookName: string) => Promise<number>;
+  onLoadChapterVerses?: (bookName: string, chapter: number) => Promise<number>;
   /** Library mode: structured hierarchical chapters + active 0-indexed chapter. */
   chapters?: BookChapter[];
   currentChapterIndex?: number;
   highlightCountsByChapter?: Record<number, number>;
   onSelectLibraryChapter?: (chapterIndex: number) => void;
-  /** Highlights & Bookmarks in this book. */
+  /** Highlights, Bookmarks, and Recently Read trail. */
   highlights: Highlight[];
   bookmarks: Bookmark[];
+  recentHistory?: RecentReadingEntry[];
+  onSelectRecent?: (entry: RecentReadingEntry) => void;
   onJumpToHighlight: (highlight: Highlight) => void;
   onJumpToBookmark?: (bookmark: Bookmark) => void;
   onRemoveBookmark?: (verseRef: string) => void;
@@ -76,15 +101,21 @@ export function BookDrawerModal({
   bookTitle,
   bookAuthor,
   isScripture,
+  currentBookName,
   totalChapters = 1,
   currentChapterNumber = 1,
   onSelectScriptureChapter,
+  onSelectScriptureBookChapterVerse,
+  onLoadBookChapters,
+  onLoadChapterVerses,
   chapters = [],
   currentChapterIndex = 0,
   highlightCountsByChapter = {},
   onSelectLibraryChapter,
   highlights,
   bookmarks,
+  recentHistory = [],
+  onSelectRecent,
   onJumpToHighlight,
   onJumpToBookmark,
   onRemoveBookmark,
@@ -92,18 +123,34 @@ export function BookDrawerModal({
   bottomInset = 0,
 }: BookDrawerModalProps): ReactNode {
   const themeColors = useThemeColors();
+  const reducedMotion = useReducedMotion();
   const [tab, setTab] = useState<BookDrawerTab>(initialTab);
   const [tocQuery, setTocQuery] = useState('');
   const [androidKbHeight, setAndroidKbHeight] = useState(0);
   const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [collapsedParents, setCollapsedParents] = useState<Set<string>>(new Set());
 
+  // 3-step Scripture scrubber state (Book › Chapter › Verse)
+  const [scrubberStep, setScrubberStep] = useState<'book' | 'chapter' | 'verse'>('chapter');
+  const [testamentFilter, setTestamentFilter] = useState<'all' | 'OT' | 'NT'>('all');
+  const [pickedBook, setPickedBook] = useState<string>(currentBookName || bookTitle);
+  const [pickedBookChapters, setPickedBookChapters] = useState<number>(totalChapters);
+  const [pickedChapter, setPickedChapter] = useState<number>(currentChapterNumber);
+  const [pickedChapterVerses, setPickedChapterVerses] = useState<number>(0);
+  const [loadingPicker, setLoadingPicker] = useState(false);
+
   useEffect(() => {
     if (visible) {
       setTab(initialTab);
       setTocQuery('');
+      setScrubberStep('chapter');
+      setPickedBook(currentBookName || bookTitle);
+      setPickedBookChapters(totalChapters);
+      setPickedChapter(currentChapterNumber);
+      setPickedChapterVerses(0);
+      setLoadingPicker(false);
     }
-  }, [visible, initialTab]);
+  }, [visible, initialTab, currentBookName, bookTitle, totalChapters, currentChapterNumber]);
 
   const toggleParent = (parentId: string) => {
     setCollapsedParents((prev) => {
@@ -136,10 +183,69 @@ export function BookDrawerModal({
     return highlights.filter((h) => h.color === colorFilter);
   }, [highlights, colorFilter]);
 
+  const effectiveBook = pickedBook || currentBookName || bookTitle;
+  const isSameAsCurrentBook = effectiveBook === (currentBookName || bookTitle);
+  const effectiveChapterCount =
+    onSelectScriptureBookChapterVerse && pickedBookChapters > 0
+      ? pickedBookChapters
+      : Math.max(1, totalChapters);
+
   const scriptureChapters = useMemo(
-    () => Array.from({ length: Math.max(1, totalChapters) }, (_, i) => i + 1),
-    [totalChapters]
+    () => Array.from({ length: Math.max(1, effectiveChapterCount) }, (_, i) => i + 1),
+    [effectiveChapterCount]
   );
+
+  const filteredBibleBooks = useMemo(() => {
+    if (testamentFilter === 'all') return BIBLE_BOOKS;
+    return BIBLE_BOOKS.filter((b) => b.testament === testamentFilter);
+  }, [testamentFilter]);
+
+  const handlePickBook = async (bookName: string) => {
+    setPickedBook(bookName);
+    setPickedChapter(1);
+    setPickedChapterVerses(0);
+    if (onLoadBookChapters) {
+      setLoadingPicker(true);
+      try {
+        const count = await onLoadBookChapters(bookName);
+        setPickedBookChapters(Math.max(1, count));
+      } finally {
+        setLoadingPicker(false);
+      }
+    } else if (bookName === (currentBookName || bookTitle)) {
+      setPickedBookChapters(totalChapters);
+    } else {
+      setPickedBookChapters(1);
+    }
+    setScrubberStep('chapter');
+  };
+
+  const handlePickChapter = async (ch: number) => {
+    if (!onSelectScriptureBookChapterVerse) {
+      onSelectScriptureChapter?.(ch);
+      onClose();
+      return;
+    }
+    if (!onLoadChapterVerses) {
+      onSelectScriptureBookChapterVerse(effectiveBook, ch);
+      onClose();
+      return;
+    }
+    setPickedChapter(ch);
+    setLoadingPicker(true);
+    try {
+      const verseCount = await onLoadChapterVerses(effectiveBook, ch);
+      if (verseCount > 0) {
+        setPickedChapterVerses(verseCount);
+        setScrubberStep('verse');
+      } else {
+        onSelectScriptureBookChapterVerse(effectiveBook, ch);
+        onClose();
+      }
+    } finally {
+      setLoadingPicker(false);
+    }
+  };
 
   useEffect(() => {
     if (!visible || Platform.OS !== 'android') {
@@ -161,7 +267,12 @@ export function BookDrawerModal({
   const listBottomPad = spacing.xxl + Math.max(0, bottomInset);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType={reducedMotion ? 'none' : 'fade'}
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[
@@ -182,11 +293,19 @@ export function BookDrawerModal({
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={styles.headerText}>
-              <Text style={[styles.title, { color: theme.textPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.title, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+              >
                 {bookTitle}
               </Text>
               {bookAuthor ? (
-                <Text style={[styles.subtitle, { color: theme.textTertiary }]} numberOfLines={1}>
+                <Text
+                  style={[styles.subtitle, { color: theme.textTertiary }]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                >
                   {bookAuthor}
                 </Text>
               ) : null}
@@ -232,6 +351,7 @@ export function BookDrawerModal({
                     numberOfLines={1}
                     adjustsFontSizeToFit
                     minimumFontScale={0.82}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
                   >
                     {t.label}
                   </Text>
@@ -243,44 +363,239 @@ export function BookDrawerModal({
           {/* Tab 1: Contents */}
           {tab === 'contents' ? (
             isScripture ? (
-              <ScrollView
-                contentContainerStyle={[styles.chapterGrid, { paddingBottom: listBottomPad }]}
-              >
-                {scriptureChapters.map((ch) => {
-                  const isCurrent = ch === currentChapterNumber;
-                  return (
+              <View style={styles.tabBody}>
+                {onSelectScriptureBookChapterVerse ? (
+                  <View style={[styles.breadcrumbRow, { borderBottomColor: theme.border }]}>
                     <Pressable
-                      key={ch}
-                      onPress={() => {
-                        onSelectScriptureChapter?.(ch);
-                        onClose();
-                      }}
+                      onPress={() => setScrubberStep('book')}
                       style={({ pressed }) => [
-                        styles.chapterChip,
-                        {
-                          backgroundColor: isCurrent ? theme.accent : theme.background,
-                          borderColor: isCurrent ? theme.accent : theme.border,
-                        },
+                        styles.breadcrumbBtn,
+                        scrubberStep === 'book' && { backgroundColor: withAlpha(theme.accent, 0.14) },
                         pressed && styles.pressed,
                       ]}
                       accessibilityRole="button"
-                      accessibilityLabel={`Chapter ${ch}`}
+                      accessibilityLabel="Choose Bible book"
                     >
                       <Text
                         style={[
-                          styles.chapterChipText,
-                          { color: isCurrent ? theme.surface : theme.textPrimary },
+                          styles.breadcrumbText,
+                          { color: scrubberStep === 'book' ? theme.accent : theme.textPrimary },
                         ]}
                         numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.8}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
                       >
-                        {ch}
+                        {scrubberStep === 'book' ? 'Book' : effectiveBook}
                       </Text>
                     </Pressable>
-                  );
-                })}
-              </ScrollView>
+                    <Text style={[styles.breadcrumbSep, { color: theme.textTertiary }]}>›</Text>
+                    <Pressable
+                      onPress={() => setScrubberStep('chapter')}
+                      style={({ pressed }) => [
+                        styles.breadcrumbBtn,
+                        scrubberStep === 'chapter' && { backgroundColor: withAlpha(theme.accent, 0.14) },
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose chapter"
+                    >
+                      <Text
+                        style={[
+                          styles.breadcrumbText,
+                          { color: scrubberStep === 'chapter' ? theme.accent : theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                      >
+                        {scrubberStep === 'verse' ? `Ch. ${pickedChapter}` : 'Chapter'}
+                      </Text>
+                    </Pressable>
+                    {scrubberStep === 'verse' ? (
+                      <>
+                        <Text style={[styles.breadcrumbSep, { color: theme.textTertiary }]}>›</Text>
+                        <View
+                          style={[
+                            styles.breadcrumbBtn,
+                            { backgroundColor: withAlpha(theme.accent, 0.14) },
+                          ]}
+                        >
+                          <Text
+                            style={[styles.breadcrumbText, { color: theme.accent }]}
+                            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                          >
+                            Verse
+                          </Text>
+                        </View>
+                      </>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {loadingPicker ? (
+                  <Text style={[styles.emptyText, { color: theme.textTertiary }]}>Loading…</Text>
+                ) : scrubberStep === 'book' && onSelectScriptureBookChapterVerse ? (
+                  <View style={styles.tabBody}>
+                    <View style={styles.testamentRow}>
+                      {(['all', 'OT', 'NT'] as const).map((t) => {
+                        const active = testamentFilter === t;
+                        return (
+                          <Pressable
+                            key={t}
+                            onPress={() => setTestamentFilter(t)}
+                            style={({ pressed }) => [
+                              styles.filterChip,
+                              {
+                                borderColor: active ? theme.accent : theme.border,
+                                backgroundColor: active
+                                  ? withAlpha(theme.accent, 0.14)
+                                  : theme.background,
+                              },
+                              pressed && styles.pressed,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                          >
+                            <Text
+                              style={[
+                                styles.filterChipText,
+                                { color: active ? theme.accent : theme.textSecondary },
+                              ]}
+                              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                            >
+                              {t === 'all' ? 'All (66)' : t === 'OT' ? 'Old Testament' : 'New Testament'}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <ScrollView
+                      contentContainerStyle={[styles.bookGrid, { paddingBottom: listBottomPad }]}
+                    >
+                      {filteredBibleBooks.map((b) => {
+                        const active = b.name === effectiveBook;
+                        return (
+                          <Pressable
+                            key={b.name}
+                            onPress={() => {
+                              void handlePickBook(b.name);
+                            }}
+                            style={({ pressed }) => [
+                              styles.bookChip,
+                              {
+                                backgroundColor: active ? theme.accent : theme.background,
+                                borderColor: active ? theme.accent : theme.border,
+                              },
+                              pressed && styles.pressed,
+                            ]}
+                            accessibilityRole="button"
+                          >
+                            <Text
+                              style={[
+                                styles.bookChipText,
+                                { color: active ? theme.surface : theme.textPrimary },
+                              ]}
+                              numberOfLines={1}
+                              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                            >
+                              {b.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                ) : scrubberStep === 'verse' && onSelectScriptureBookChapterVerse ? (
+                  <ScrollView
+                    contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}
+                  >
+                    <Pressable
+                      onPress={() => {
+                        onSelectScriptureBookChapterVerse(effectiveBook, pickedChapter);
+                        onClose();
+                      }}
+                      style={({ pressed }) => [
+                        styles.startChapterBtn,
+                        { backgroundColor: withAlpha(theme.accent, 0.14), borderColor: theme.accent },
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[styles.startChapterText, { color: theme.accent }]}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+                      >
+                        Read {effectiveBook} {pickedChapter} from start →
+                      </Text>
+                    </Pressable>
+                    <View style={styles.verseGrid}>
+                      {Array.from({ length: Math.max(1, pickedChapterVerses) }, (_, i) => i + 1).map(
+                        (v) => (
+                          <Pressable
+                            key={v}
+                            onPress={() => {
+                              onSelectScriptureBookChapterVerse(effectiveBook, pickedChapter, v);
+                              onClose();
+                            }}
+                            style={({ pressed }) => [
+                              styles.chapterChip,
+                              { backgroundColor: theme.background, borderColor: theme.border },
+                              pressed && styles.pressed,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Verse ${v}`}
+                          >
+                            <Text
+                              style={[styles.chapterChipText, { color: theme.textPrimary }]}
+                              numberOfLines={1}
+                              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                            >
+                              {v}
+                            </Text>
+                          </Pressable>
+                        )
+                      )}
+                    </View>
+                  </ScrollView>
+                ) : (
+                  <ScrollView
+                    contentContainerStyle={[styles.chapterGrid, { paddingBottom: listBottomPad }]}
+                  >
+                    {scriptureChapters.map((ch) => {
+                      const isCurrent = isSameAsCurrentBook && ch === currentChapterNumber;
+                      return (
+                        <Pressable
+                          key={ch}
+                          onPress={() => {
+                            void handlePickChapter(ch);
+                          }}
+                          style={({ pressed }) => [
+                            styles.chapterChip,
+                            {
+                              backgroundColor: isCurrent ? theme.accent : theme.background,
+                              borderColor: isCurrent ? theme.accent : theme.border,
+                            },
+                            pressed && styles.pressed,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Chapter ${ch}`}
+                        >
+                          <Text
+                            style={[
+                              styles.chapterChipText,
+                              { color: isCurrent ? theme.surface : theme.textPrimary },
+                            ]}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.8}
+                            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                          >
+                            {ch}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+              </View>
             ) : (
               <View style={styles.tabBody}>
                 {chapters.length > 8 ? (
@@ -506,10 +821,18 @@ export function BookDrawerModal({
                     style={({ pressed }) => [styles.bookmarkMain, pressed && styles.pressed]}
                     accessibilityRole="button"
                   >
-                    <Text style={[styles.bookmarkTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+                    <Text
+                      style={[styles.bookmarkTitle, { color: theme.textPrimary }]}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+                    >
                       {bm.label || bm.verse_ref}
                     </Text>
-                    <Text style={[styles.bookmarkSub, { color: theme.textTertiary }]} numberOfLines={1}>
+                    <Text
+                      style={[styles.bookmarkSub, { color: theme.textTertiary }]}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                    >
                       {bm.verse_ref}
                     </Text>
                   </Pressable>
@@ -530,6 +853,49 @@ export function BookDrawerModal({
                 <Text style={[styles.emptyText, { color: theme.textTertiary }]}>
                   No bookmarks saved for this book yet.
                 </Text>
+              ) : null}
+
+              {recentHistory.length > 1 && onSelectRecent ? (
+                <View style={[styles.recentSection, { borderTopColor: theme.border }]}>
+                  <Text
+                    style={[styles.recentHeader, { color: theme.textTertiary }]}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    Recently Read
+                  </Text>
+                  {recentHistory
+                    .slice()
+                    .reverse()
+                    .map((entry, idx) => (
+                      <Pressable
+                        key={`${entry.bookId}-${entry.chapter}-${entry.timestamp}-${idx}`}
+                        onPress={() => {
+                          onSelectRecent(entry);
+                          onClose();
+                        }}
+                        style={({ pressed }) => [
+                          styles.bookmarkRow,
+                          { borderColor: theme.border, backgroundColor: theme.background },
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        <Text
+                          style={[styles.bookmarkTitle, { color: theme.textPrimary }]}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+                        >
+                          {entry.label}
+                        </Text>
+                        <Text
+                          style={[styles.bookmarkSub, { color: theme.accent }]}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                        >
+                          Jump →
+                        </Text>
+                      </Pressable>
+                    ))}
+                </View>
               ) : null}
             </ScrollView>
           ) : null}
@@ -795,5 +1161,83 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: spacing.xl,
     paddingHorizontal: spacing.lg,
+  },
+  breadcrumbRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  breadcrumbBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+  },
+  breadcrumbText: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 12.5,
+  },
+  breadcrumbSep: {
+    fontFamily: fontFamilies.sans,
+    fontSize: 14,
+  },
+  testamentRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+  },
+  bookGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs + 2,
+    padding: spacing.md,
+  },
+  bookChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    minHeight: 38,
+    borderRadius: radii.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bookChipText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 12.5,
+  },
+  startChapterBtn: {
+    paddingVertical: 11,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  startChapterText: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 13.5,
+  },
+  verseGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  recentSection: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  recentHeader: {
+    fontFamily: fontFamilies.sansSemibold,
+    fontSize: 11,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 2,
   },
 });

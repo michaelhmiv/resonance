@@ -224,6 +224,12 @@ export function RecoveryPassModal({
                 placeholderTextColor={colors.placeholder}
                 autoCapitalize="characters"
                 autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  if (!restoring && inputCode.trim().length >= 16) {
+                    void handleRestore();
+                  }
+                }}
                 style={styles.input}
               />
 

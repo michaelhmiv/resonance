@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +24,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import {
   fontFamilies,
   layout,
@@ -31,9 +33,15 @@ import {
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
-import type { PersonalSourceFormat, PersonalWorkMetadata } from '@resonance/core';
+import {
+  estimateCreditsFromRawUsd,
+  formatCredits,
+  type PersonalSourceFormat,
+  type PersonalWorkMetadata,
+} from '@resonance/core';
 import {
   PERSONAL_INBOX_DIR,
+  savePickedCoverImage,
   usePersonalLibraryStore,
   type DiscoveredFolderFile,
   type InspectedDocument,
@@ -49,6 +57,17 @@ import {
 import { formatBytes } from '../db/queries/settingsQueries';
 import { BottomSheetModal } from './BottomSheetModal';
 import { EmbeddingProgressCard } from './EmbeddingProgressCard';
+
+const COVER_COLOR_SWATCHES = [
+  '#8C5A3C',
+  '#4A6B5D',
+  '#455A75',
+  '#7D4F50',
+  '#9A7B4F',
+  '#5A536B',
+  '#3E464D',
+  '#6E6359',
+] as const;
 
 const ERA_PRESETS = [
   'Patristic',
@@ -193,6 +212,8 @@ function PersonalLibraryImportModalInner({
   const [tagsDraft, setTagsDraft] = useState('');
   const [notes, setNotes] = useState('');
   const [includeInResonance, setIncludeInResonance] = useState(true);
+  const [coverUri, setCoverUri] = useState<string | null>(null);
+  const [coverColor, setCoverColor] = useState<string | null>(null);
 
   const resetForm = useCallback((initial?: Partial<PersonalImportMetadataForm>) => {
     setTitle(initial?.title ?? '');
@@ -202,6 +223,8 @@ function PersonalLibraryImportModalInner({
     setTagsDraft((initial?.tags ?? []).join(', '));
     setNotes(initial?.notes ?? '');
     setIncludeInResonance(initial?.includeInResonance ?? true);
+    setCoverUri(initial?.coverUri ?? null);
+    setCoverColor(initial?.coverColor ?? null);
   }, []);
 
   // Closing the modal cancels any in-flight folder browse scan or preview inspection
@@ -255,6 +278,8 @@ function PersonalLibraryImportModalInner({
         tags: editingWork.tags,
         notes: editingWork.notes,
         includeInResonance: editingWork.includeInResonance,
+        coverUri: editingWork.coverUri ?? null,
+        coverColor: editingWork.coverColor ?? null,
       });
     } else {
       setStep('folder');
@@ -461,7 +486,31 @@ function PersonalLibraryImportModalInner({
     tags: parsedTags,
     notes: notes.trim(),
     includeInResonance,
+    coverUri,
+    coverColor,
   });
+
+  const handlePickCoverImage = useCallback(async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Photo access needed', 'Allow photo access to choose a book cover image.');
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [2, 3],
+        quality: 0.78,
+      });
+      if (res.canceled || !res.assets?.[0]?.uri) return;
+      const key = editingWork?.bookId || title.trim() || 'new_book';
+      const persisted = await savePickedCoverImage(key, res.assets[0].uri);
+      if (persisted) setCoverUri(persisted);
+    } catch {
+      Alert.alert('Could not pick image', 'Please try another photo.');
+    }
+  }, [editingWork?.bookId, title]);
 
   const handleInspectFile = async (file: DiscoveredFolderFile) => {
     inspectCancelRef.current = false;
@@ -1494,6 +1543,11 @@ function PersonalLibraryImportModalInner({
                   setNotes={setNotes}
                   includeInResonance={includeInResonance}
                   setIncludeInResonance={setIncludeInResonance}
+                  coverUri={coverUri}
+                  coverColor={coverColor}
+                  setCoverColor={setCoverColor}
+                  onPickCover={() => void handlePickCoverImage()}
+                  onRemoveCover={() => setCoverUri(null)}
                 />
 
                 <Pressable
@@ -1591,6 +1645,11 @@ function PersonalLibraryImportModalInner({
                   setNotes={setNotes}
                   includeInResonance={includeInResonance}
                   setIncludeInResonance={setIncludeInResonance}
+                  coverUri={coverUri}
+                  coverColor={coverColor}
+                  setCoverColor={setCoverColor}
+                  onPickCover={() => void handlePickCoverImage()}
+                  onRemoveCover={() => setCoverUri(null)}
                 />
 
                 {!embedderReady ? (
@@ -1716,9 +1775,13 @@ function PersonalLibraryImportModalInner({
                               est.estimatedCostUsd < 0.01
                                 ? `$${est.estimatedCostUsd.toFixed(4)}`
                                 : `$${est.estimatedCostUsd.toFixed(2)}`;
+                            const estCredits = formatCredits(
+                              estimateCreditsFromRawUsd(est.estimatedCostUsd)
+                            );
+                            const sizeLabel = formatBytes(liveEditingWork.fileSizeBytes);
                             Alert.alert(
                               'Transcribe Scanned PDF via OpenRouter?',
-                              `Model: ${est.modelId}\nEstimated ~${est.estimatedPages} pages · est. ${costStr}.\n\nExtracted text will save locally and auto-embed for Resonance.`,
+                              `Model: ${est.modelId}\nFile: 1 PDF (${sizeLabel}) · ~${est.estimatedPages} pages\nEstimated: ~${est.estimatedTokens.toLocaleString()} tokens · ~${estCredits} (${costStr})\n\nExtracted text will save locally and auto-embed for Resonance.`,
                               [
                                 { text: 'Cancel', style: 'cancel' },
                                 {
@@ -1850,6 +1913,11 @@ function PersonalLibraryImportModalInner({
                   setNotes={setNotes}
                   includeInResonance={includeInResonance}
                   setIncludeInResonance={setIncludeInResonance}
+                  coverUri={coverUri}
+                  coverColor={coverColor}
+                  setCoverColor={setCoverColor}
+                  onPickCover={() => void handlePickCoverImage()}
+                  onRemoveCover={() => setCoverUri(null)}
                 />
 
                 <View style={styles.actionStack}>
@@ -1896,12 +1964,90 @@ function MetadataFields(props: {
   setNotes: (v: string) => void;
   includeInResonance: boolean;
   setIncludeInResonance: (v: boolean) => void;
+  coverUri: string | null;
+  coverColor: string | null;
+  setCoverColor: (c: string | null) => void;
+  onPickCover: () => void;
+  onRemoveCover: () => void;
 }): ReactNode {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const authorRef = useRef<TextInput>(null);
+  const eraRef = useRef<TextInput>(null);
+  const collectionRef = useRef<TextInput>(null);
+  const tagsRef = useRef<TextInput>(null);
+  const notesRef = useRef<TextInput>(null);
   return (
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Work Metadata</Text>
+
+      <View style={styles.fieldGroup}>
+        <Text style={styles.fieldLabel}>Cover & Spine Color</Text>
+        <View style={styles.coverRow}>
+          {props.coverUri ? (
+            <Image
+              source={{ uri: props.coverUri }}
+              style={styles.coverPreviewImg}
+              resizeMode="cover"
+            />
+          ) : (
+            <View
+              style={[
+                styles.coverPreviewSpine,
+                { backgroundColor: props.coverColor || colors.accent },
+              ]}
+            >
+              <Text style={styles.coverPreviewMonogram}>
+                {(props.title || 'B').trim().slice(0, 1).toUpperCase()}
+              </Text>
+            </View>
+          )}
+          <View style={styles.coverControlsCol}>
+            <View style={styles.coverSwatchRow}>
+              {COVER_COLOR_SWATCHES.map((hex) => {
+                const active = props.coverColor === hex;
+                return (
+                  <Pressable
+                    key={hex}
+                    onPress={() => props.setCoverColor(active ? null : hex)}
+                    style={[
+                      styles.coverSwatch,
+                      { backgroundColor: hex },
+                      active && { borderWidth: 2, borderColor: colors.textPrimary },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select cover color ${hex}`}
+                  />
+                );
+              })}
+            </View>
+            <View style={styles.coverBtnRow}>
+              <Pressable
+                onPress={props.onPickCover}
+                style={({ pressed }) => [
+                  styles.chip,
+                  pressed && styles.closeBtnPressed,
+                ]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.chipText}>Choose Cover Image</Text>
+              </Pressable>
+              {props.coverUri ? (
+                <Pressable
+                  onPress={props.onRemoveCover}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    pressed && styles.closeBtnPressed,
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.chipText}>Remove Photo</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      </View>
 
       <View style={styles.fieldGroup}>
         <Text style={styles.fieldLabel}>Title</Text>
@@ -1911,17 +2057,24 @@ function MetadataFields(props: {
           onChangeText={props.setTitle}
           placeholder="Book or document title"
           placeholderTextColor={colors.placeholder}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => authorRef.current?.focus()}
         />
       </View>
 
       <View style={styles.fieldGroup}>
         <Text style={styles.fieldLabel}>Author</Text>
         <TextInput
+          ref={authorRef}
           style={styles.input}
           value={props.author}
           onChangeText={props.setAuthor}
           placeholder="Author, preacher, or speaker (optional)"
           placeholderTextColor={colors.placeholder}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => eraRef.current?.focus()}
         />
       </View>
 
@@ -1951,11 +2104,15 @@ function MetadataFields(props: {
           ))}
         </View>
         <TextInput
+          ref={eraRef}
           style={styles.input}
           value={props.era}
           onChangeText={props.setEra}
           placeholder="Custom era or tradition"
           placeholderTextColor={colors.placeholder}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => collectionRef.current?.focus()}
         />
       </View>
 
@@ -1985,22 +2142,30 @@ function MetadataFields(props: {
           ))}
         </View>
         <TextInput
+          ref={collectionRef}
           style={styles.input}
           value={props.collection}
           onChangeText={props.setCollection}
           placeholder="Shelf name in Word → Library"
           placeholderTextColor={colors.placeholder}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => tagsRef.current?.focus()}
         />
       </View>
 
       <View style={styles.fieldGroup}>
         <Text style={styles.fieldLabel}>Tags (comma-separated)</Text>
         <TextInput
+          ref={tagsRef}
           style={styles.input}
           value={props.tagsDraft}
           onChangeText={props.setTagsDraft}
           placeholder="prayer, grief, psalms, retreat"
           placeholderTextColor={colors.placeholder}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => notesRef.current?.focus()}
         />
         {props.parsedTags.length > 0 ? (
           <View style={styles.inlineChipRow}>
@@ -2016,6 +2181,7 @@ function MetadataFields(props: {
       <View style={styles.fieldGroup}>
         <Text style={styles.fieldLabel}>Notes / Provenance</Text>
         <TextInput
+          ref={notesRef}
           style={[styles.input, styles.notesInput]}
           value={props.notes}
           onChangeText={props.setNotes}
@@ -2833,6 +2999,52 @@ function createStyles(colors: ThemeColors) {
       fontSize: 14,
       color: colors.danger,
       textAlign: 'center',
+    },
+    coverRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    coverPreviewImg: {
+      width: 48,
+      height: 68,
+      borderRadius: 5,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    coverPreviewSpine: {
+      width: 48,
+      height: 68,
+      borderRadius: 5,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    coverPreviewMonogram: {
+      fontFamily: fontFamilies.serifSemibold,
+      fontSize: 22,
+      color: colors.surface,
+    },
+    coverControlsCol: {
+      flex: 1,
+      gap: spacing.xs,
+    },
+    coverSwatchRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    coverSwatch: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(0,0,0,0.12)',
+    },
+    coverBtnRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
     },
   });
 }

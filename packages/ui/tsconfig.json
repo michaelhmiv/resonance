@@ -17,6 +17,10 @@
       ],
       "@resonance/theme/*": [
         "../theme/src/*"
+      ],
+      "react-native-gesture-handler": [
+        "../../apps/mobile/node_modules/react-native-gesture-handler",
+        "../../node_modules/react-native-gesture-handler"
       ]
     },
     "ignoreDeprecations": "6.0"

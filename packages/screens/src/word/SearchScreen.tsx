@@ -84,6 +84,7 @@ export function SearchScreen({
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
 
   const renderSep = useCallback(() => <View style={styles.separator} />, [styles]);
@@ -93,6 +94,7 @@ export function SearchScreen({
   useEffect(() => {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
+      abortRef.current?.abort();
     };
   }, []);
 
@@ -105,8 +107,19 @@ export function SearchScreen({
     return () => sub.remove();
   }, [onCancel]);
 
+  const handleStopSearch = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    abortRef.current?.abort();
+    abortRef.current = null;
+    seqRef.current += 1;
+    setLoading(false);
+  }, []);
+
   const runSearch = useCallback(
     async (q: string, s: SearchScope, m: SearchMode) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       const seq = ++seqRef.current;
       const trimmed = q.trim();
       if (trimmed.length === 0) {
@@ -119,17 +132,19 @@ export function SearchScreen({
       try {
         let hits: PassageHit[];
         if (dataLayer.searchPassagesHybrid) {
-          hits = await dataLayer.searchPassagesHybrid(trimmed, s, m);
+          hits = await dataLayer.searchPassagesHybrid(trimmed, s, m, {
+            signal: controller.signal,
+          });
         } else {
           // Graceful fallback for implementations without searchPassagesHybrid
           const fallbackScope = s === 'library' ? 'library' : 'scripture';
           hits = await dataLayer.searchPassages(trimmed, fallbackScope);
         }
-        if (seq !== seqRef.current) return;
+        if (controller.signal.aborted || seq !== seqRef.current) return;
         setResults(hits);
         setSearched(true);
       } catch {
-        if (seq !== seqRef.current) return;
+        if (controller.signal.aborted || seq !== seqRef.current) return;
         setResults([]);
         setSearched(true);
       } finally {
@@ -146,6 +161,7 @@ export function SearchScreen({
       setQuery(text);
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (text.trim().length === 0) {
+        abortRef.current?.abort();
         seqRef.current += 1;
         setResults([]);
         setSearched(false);
@@ -161,6 +177,7 @@ export function SearchScreen({
 
   const handleClear = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    abortRef.current?.abort();
     seqRef.current += 1;
     setQuery('');
     setResults([]);
@@ -345,6 +362,14 @@ export function SearchScreen({
       {loading ? (
         <View style={styles.emptyWrap}>
           <ActivityIndicator color={colors.accentMuted} />
+          <Pressable
+            onPress={handleStopSearch}
+            style={({ pressed }) => [styles.stopBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Stop search"
+          >
+            <Text style={styles.stopBtnText}>Stop</Text>
+          </Pressable>
         </View>
       ) : searched && results.length === 0 ? (
         <View style={styles.emptyWrap}>
@@ -606,5 +631,21 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 16,
       color: colors.textTertiary,
       textAlign: 'center',
+    },
+    stopBtn: {
+      marginTop: spacing.md,
+      minHeight: 36,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: 7,
+      borderRadius: radii.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+    },
+    stopBtnText: {
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 13,
+      color: colors.textPrimary,
     },
   });

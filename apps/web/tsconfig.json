@@ -59,6 +59,10 @@
     "../../packages/screens/src/**/*.tsx"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "../../packages/ui/src/**/*.native.ts",
+    "../../packages/ui/src/**/*.native.tsx",
+    "../../packages/screens/src/**/*.native.ts",
+    "../../packages/screens/src/**/*.native.tsx"
   ]
 }
