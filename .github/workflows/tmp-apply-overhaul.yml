@@ -1,0 +1,29 @@
+name: Apply Text Entry & Touch Overhaul
+
+on:
+  push:
+    branches: [fix/mobile-text-entry-and-touch-overhaul]
+    paths:
+      - scripts/tmp-apply-overhaul.py
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/mobile-text-entry-and-touch-overhaul
+      - name: Apply overhaul edits
+        run: python3 scripts/tmp-apply-overhaul.py
+      - name: Remove temporary patcher & workflow
+        run: rm -f scripts/tmp-apply-overhaul.py .github/workflows/tmp-apply-overhaul.yml
+      - name: Commit and push clean changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(mobile): rebuild journal text entry, Android keyboard avoidance, and app-wide touch targets"
+          git push origin HEAD:fix/mobile-text-entry-and-touch-overhaul
