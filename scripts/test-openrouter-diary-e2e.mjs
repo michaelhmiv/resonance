@@ -43,8 +43,8 @@ function loadRealMigrations() {
   while ((m = regex.exec(src)) !== null) {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
-  assert.ok(migrations.length >= 10, `Expected >= 10 migrations, found ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 10, 'Latest schema version must be 10');
+  assert.ok(migrations.length >= 11, `Expected >= 11 migrations, found ${migrations.length}`);
+  assert.equal(migrations[migrations.length - 1].version, 11, 'Latest schema version must be 11');
   return migrations;
 }
 
@@ -72,7 +72,7 @@ function applyMigrations(db, fromExclusive, toInclusive) {
   }
 }
 
-function openFreshDb(maxVersion = 10) {
+function openFreshDb(maxVersion = 11) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
   applyMigrations(db, 0, maxVersion);
@@ -91,8 +91,8 @@ console.log('\n=== OpenRouter BYOK & Multimodal Life Diary — Real E2E Test Sui
 
 // ── 1. Real SQLite Schema Migrations ────────────────────────────────────────
 
-await test('SQLite fresh migration v1 -> v10 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
-  const db = openFreshDb(10);
+await test('SQLite fresh migration v1 -> v11 with PRAGMA foreign_keys = ON & foreign_key_check', () => {
+  const db = openFreshDb(11);
   const tables = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;`)
     .all()
@@ -145,7 +145,7 @@ await test('SQLite fresh migration v1 -> v10 with PRAGMA foreign_keys = ON & for
   db.close();
 });
 
-await test('SQLite upgrade v4 -> v10 preserves existing passages, vectors, journal, highlights & FK targets', () => {
+await test('SQLite upgrade v4 -> v11 preserves existing passages, vectors, journal, highlights & FK targets', () => {
   const db = openFreshDb(4);
   const now = Date.now();
 
@@ -191,8 +191,8 @@ await test('SQLite upgrade v4 -> v10 preserves existing passages, vectors, journ
      VALUES ('hl_v4_1:highlight', 'hl_v4_1', 'highlight', 'voyage-4-nano', 512, 0.01, ?, 'Psalm 23:1', ?);`
   ).run(makeInt8Vec(512, 9), now);
 
-  // Now run Migrations v5 -> v10!
-  applyMigrations(db, 4, 10);
+  // Now run Migrations v5 -> v11!
+  applyMigrations(db, 4, 11);
 
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM passage_vectors').get().c, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM journal_segments').get().c, 1);

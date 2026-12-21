@@ -312,8 +312,8 @@ try {
   assert.equal(fullMerged.merged.portableSettings.cross_references, undefined);
 
   // ── 4. Multiple journals v1->v2->v3 import, round-trip & offline-delete conflict
-  assert.equal(types.BACKUP_FORMAT_VERSION, 3, 'BACKUP_FORMAT_VERSION must be 3');
-  assert.equal(types.SUPPORTED_BACKUP_FORMAT_VERSION, 3, 'SUPPORTED_BACKUP_FORMAT_VERSION must be 3');
+  assert.equal(types.BACKUP_FORMAT_VERSION, 4, 'BACKUP_FORMAT_VERSION must be 4');
+  assert.equal(types.SUPPORTED_BACKUP_FORMAT_VERSION, 4, 'SUPPORTED_BACKUP_FORMAT_VERSION must be 4');
 
   // 4a. Legacy v1 backup (no `journals`, no `journal_id`) imports cleanly into v2
   const v1Remote = {
@@ -443,7 +443,7 @@ try {
 
   // ── 5. Forward-compatibility version gate (Q19) ────────────────────────────
   assert.throws(
-    () => merge.assertSupportedBackupFormat(4),
+    () => merge.assertSupportedBackupFormat(5),
     /newer than this version of Resonance supports/
   );
   assert.throws(

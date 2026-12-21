@@ -50,12 +50,15 @@ assert.match(orClient, /\/audio\/transcriptions/);
 assert.match(orClient, /NEVER guess people\\?'s real names/);
 assert.match(orClient, /NEVER generate ' \+\s*\n\s*'spiritual advice/);
 
-// 5. DiaryCaptureBar strictly gated behind OpenRouter (returns null when disabled)
+// 5. Local Voice/Photo/Video capture is unlocked for all users; cloud AI stays gated behind OpenRouter
 const captureBar = read('apps/mobile/src/components/DiaryCaptureBar.tsx');
-assert.match(captureBar, /if \(!voiceAllowed && !visualAllowed\) return null;/);
+assert.doesNotMatch(captureBar, /if \(!voiceAllowed && !visualAllowed\) return null;/);
+assert.match(captureBar, /showCreditsEmptyPill/);
 
-// 6. Smart two-tier video routing (<= 15 MB direct vs keyframe fallback)
+// 6. Smart two-tier video routing (<= 15 MB direct vs keyframe fallback) and OpenRouter cloud gating
 const diarySvc = read('apps/mobile/src/diary/diaryMediaService.ts');
+assert.match(diarySvc, /cloudVoiceReady[\s\S]*isOpenRouterEnabledForFeature\('voice'/);
+assert.match(diarySvc, /cloudVisualReady[\s\S]*isOpenRouterEnabledForFeature\('photosAndVideos'/);
 assert.match(diarySvc, /OPENROUTER_DIRECT_VIDEO_MAX_BYTES/);
 assert.match(diarySvc, /extractVideoKeyframeDataUris/);
 assert.match(diarySvc, /embedMultimodalMemory/);
