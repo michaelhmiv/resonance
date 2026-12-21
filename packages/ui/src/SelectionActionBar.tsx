@@ -10,6 +10,7 @@
 import { type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   highlightColorMeta,
   radii,
@@ -34,6 +35,7 @@ export interface SelectionActionBarProps {
   hasExistingHighlight: boolean;
   canAdjustPhrase: boolean;
   onSelectColor: (color: string) => void;
+  onQuickHighlight?: () => void;
   onToggleStyle: () => void;
   onStepStartLeft: () => void;
   onStepStartRight: () => void;
@@ -45,6 +47,9 @@ export interface SelectionActionBarProps {
   onEchoes: () => void;
   onSendToJournal: () => void;
   onCopyCitation: () => void;
+  onShareCitation?: () => void;
+  onCompareTranslation?: () => void;
+  compareLabel?: string;
   onDeleteHighlight?: () => void;
   onDismiss: () => void;
   copiedFeedback?: boolean;
@@ -61,6 +66,7 @@ export function SelectionActionBar({
   hasExistingHighlight,
   canAdjustPhrase,
   onSelectColor,
+  onQuickHighlight,
   onToggleStyle,
   onStepStartLeft,
   onStepStartRight,
@@ -72,6 +78,9 @@ export function SelectionActionBar({
   onEchoes,
   onSendToJournal,
   onCopyCitation,
+  onShareCitation,
+  onCompareTranslation,
+  compareLabel = 'Compare',
   onDeleteHighlight,
   onDismiss,
   copiedFeedback = false,
@@ -274,6 +283,27 @@ export function SelectionActionBar({
         style={styles.horizontalScroll}
         contentContainerStyle={styles.actionsRow}
       >
+        {!hasExistingHighlight && onQuickHighlight ? (
+          <Pressable
+            onPress={onQuickHighlight}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { borderColor: activeColor, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Quick highlight with last used color"
+          >
+            <View style={[styles.quickDot, { backgroundColor: activeColor }]} />
+            <Text
+              style={[styles.actionText, { color: theme.textPrimary }]}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              Highlight
+            </Text>
+          </Pressable>
+        ) : null}
+
         <Pressable
           onPress={onAnnotate}
           style={({ pressed }) => [
@@ -285,7 +315,12 @@ export function SelectionActionBar({
           accessibilityLabel="Add or edit margin note"
         >
           <NoteIcon size={15} color={theme.accent} />
-          <Text style={[styles.actionText, { color: theme.textPrimary }]}>Note</Text>
+          <Text
+            style={[styles.actionText, { color: theme.textPrimary }]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            Note
+          </Text>
         </Pressable>
 
         <Pressable
@@ -299,8 +334,33 @@ export function SelectionActionBar({
           accessibilityLabel="Find resonant passages and journal echoes"
         >
           <SparklesIcon size={15} color={theme.accent} />
-          <Text style={[styles.actionText, { color: theme.accent }]}>Echoes</Text>
+          <Text
+            style={[styles.actionText, { color: theme.accent }]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            Echoes
+          </Text>
         </Pressable>
+
+        {onCompareTranslation ? (
+          <Pressable
+            onPress={onCompareTranslation}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Compare translation: ${compareLabel}`}
+          >
+            <Text
+              style={[styles.actionText, { color: theme.textPrimary }]}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              ⇄ {compareLabel}
+            </Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           onPress={onSendToJournal}
@@ -313,7 +373,10 @@ export function SelectionActionBar({
           accessibilityLabel="Send passage to Journal"
         >
           <JournalIcon size={15} color={theme.textSecondary} />
-          <Text style={[styles.actionText, { color: theme.textPrimary }]}>
+          <Text
+            style={[styles.actionText, { color: theme.textPrimary }]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
             {journalSentFeedback ? 'Sent ✓' : 'Journal'}
           </Text>
         </Pressable>
@@ -329,10 +392,33 @@ export function SelectionActionBar({
           accessibilityLabel="Copy quote with citation"
         >
           <CopyIcon size={15} color={theme.textSecondary} />
-          <Text style={[styles.actionText, { color: theme.textPrimary }]}>
-            {copiedFeedback ? 'Copied ✓' : 'Cite'}
+          <Text
+            style={[styles.actionText, { color: theme.textPrimary }]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            {copiedFeedback ? 'Copied ✓' : 'Copy'}
           </Text>
         </Pressable>
+
+        {onShareCitation ? (
+          <Pressable
+            onPress={onShareCitation}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { borderColor: theme.border, backgroundColor: theme.background },
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Share quote"
+          >
+            <Text
+              style={[styles.actionText, { color: theme.textPrimary }]}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              ↗ Share
+            </Text>
+          </Pressable>
+        ) : null}
 
         {hasExistingHighlight && onDeleteHighlight ? (
           <Pressable
@@ -346,7 +432,12 @@ export function SelectionActionBar({
             accessibilityLabel="Remove highlight"
           >
             <TrashIcon size={15} color={theme.textSecondary} />
-            <Text style={[styles.actionText, { color: theme.textSecondary }]}>Remove</Text>
+            <Text
+              style={[styles.actionText, { color: theme.textSecondary }]}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              Remove
+            </Text>
           </Pressable>
         ) : null}
       </ScrollView>
@@ -498,5 +589,10 @@ const styles = StyleSheet.create({
   actionText: {
     fontFamily: fontFamilies.sansMedium,
     fontSize: 12.5,
+  },
+  quickDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
 });

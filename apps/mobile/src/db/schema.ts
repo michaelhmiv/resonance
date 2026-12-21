@@ -682,6 +682,53 @@ export const MIGRATIONS: Migration[] = [
         ON journal_segments (journal_id, page_id, position_index);
     `,
   },
+  {
+    version: 11,
+    description:
+      'UX roadmap durable fields: starred/deleted_at on segments, pinned/deleted_at on pages, parent_section_id/deleted_at on sections, accent_color/icon on journals, cover_uri/cover_color on personal_books, waveform_json on diary_media, and pinned_echoes table',
+    sql: `
+      ALTER TABLE journal_segments ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE journal_segments ADD COLUMN deleted_at INTEGER;
+
+      ALTER TABLE journal_pages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE journal_pages ADD COLUMN deleted_at INTEGER;
+
+      ALTER TABLE journal_sections ADD COLUMN parent_section_id TEXT REFERENCES journal_sections(id) ON DELETE SET NULL;
+      ALTER TABLE journal_sections ADD COLUMN deleted_at INTEGER;
+
+      ALTER TABLE journals ADD COLUMN accent_color TEXT;
+      ALTER TABLE journals ADD COLUMN icon TEXT;
+
+      ALTER TABLE personal_books ADD COLUMN cover_uri TEXT;
+      ALTER TABLE personal_books ADD COLUMN cover_color TEXT;
+
+      ALTER TABLE diary_media ADD COLUMN waveform_json TEXT;
+
+      CREATE TABLE IF NOT EXISTS pinned_echoes (
+        id                TEXT PRIMARY KEY,
+        source_kind       TEXT NOT NULL,
+        source_id         TEXT NOT NULL,
+        source_excerpt    TEXT NOT NULL,
+        target_kind       TEXT NOT NULL,
+        target_id         TEXT NOT NULL,
+        target_ref        TEXT NOT NULL,
+        target_book_id    TEXT,
+        target_chapter    INTEGER,
+        target_verse      INTEGER,
+        target_passage_id INTEGER,
+        target_text       TEXT NOT NULL,
+        why_summary       TEXT,
+        created_at        INTEGER NOT NULL,
+        updated_at        INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_segments_deleted ON journal_segments(deleted_at);
+      CREATE INDEX IF NOT EXISTS idx_segments_starred ON journal_segments(journal_id, starred) WHERE starred = 1;
+      CREATE INDEX IF NOT EXISTS idx_pages_deleted ON journal_pages(deleted_at);
+      CREATE INDEX IF NOT EXISTS idx_sections_parent ON journal_sections(journal_id, parent_section_id);
+      CREATE INDEX IF NOT EXISTS idx_pinned_echoes_created ON pinned_echoes(created_at DESC);
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

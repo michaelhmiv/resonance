@@ -29,6 +29,10 @@
       ],
       "@resonance/screens/*": [
         "../../packages/screens/src/*"
+      ],
+      "react-native-gesture-handler": [
+        "./node_modules/react-native-gesture-handler",
+        "../../node_modules/react-native-gesture-handler"
       ]
     },
     "baseUrl": ".",

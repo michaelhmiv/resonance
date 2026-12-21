@@ -11,8 +11,8 @@
  *  - Versioned format with hard reject on formatVersion > SUPPORTED (Q19).
  */
 
-export const BACKUP_FORMAT_VERSION = 3;
-export const SUPPORTED_BACKUP_FORMAT_VERSION = 3;
+export const BACKUP_FORMAT_VERSION = 4;
+export const SUPPORTED_BACKUP_FORMAT_VERSION = 4;
 
 /** Retain tombstones for 90 days before pruning (Q7). */
 export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -32,12 +32,24 @@ export const BACKUP_ERROR_BADGE_THRESHOLD_MS = 48 * 60 * 60 * 1000;
  *  - `personal_batch_queue_v1` / `openrouter_reembed_pending_job_v1` (transient job state)
  *  - `or_wallet_meta_json` & all `expo-secure-store` credentials
  *  - `backup_*` local sync cursors/device IDs
+ *  - device-local security/UI prefs (`privacy_screen_enabled`, `app_lock_grace_ms`, `reduce_motion`, `scroll_positions_json`, `recent_journal_searches_json`)
  */
 export const PORTABLE_SETTINGS_ALLOWLIST: readonly string[] = [
   'reading_font_size',
   'reading_translation',
   'theme',
+  'theme_schedule_enabled',
+  'theme_night_start',
+  'theme_night_end',
+  'theme_night_mode',
   'text_scale',
+  'smart_typography',
+  'show_word_count',
+  'collapse_long_entries',
+  'startup_behavior',
+  'binder_sort',
+  'binder_view_mode',
+  'reader_prefs_v2',
   'auto_embed_personal_files',
   'personal_auto_scan_frequency',
   'personal_auto_import_enabled',
@@ -78,7 +90,7 @@ export interface BackupCryptoHeader {
   recoverySlot: WrappedKeySlot;
 }
 
-// ── Durable table row shapes (mirroring SQLite schema v6–v8) ────────────────
+// ── Durable table row shapes (mirroring SQLite schema v6–v11) ───────────────
 
 export interface BackupJournal {
   id: string;
@@ -88,6 +100,9 @@ export interface BackupJournal {
   layout_mode?: 'stream' | 'binder';
   archived_at: number | null;
   sort_order: number;
+  /** Custom appearance (added in format v4). */
+  accent_color?: string | null;
+  icon?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -97,6 +112,9 @@ export interface BackupJournalSection {
   journal_id: string;
   name: string;
   sort_order: number;
+  /** Nested folder parent & soft-delete Trash timestamp (added in format v4). */
+  parent_section_id?: string | null;
+  deleted_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -107,6 +125,9 @@ export interface BackupJournalPage {
   section_id: string | null;
   title: string;
   sort_order: number;
+  /** Pin & soft-delete Trash timestamp (added in format v4). */
+  pinned?: number;
+  deleted_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -131,6 +152,9 @@ export interface BackupJournalSegment {
   text: string | null;
   position_index: number;
   parent_date: string | null;
+  /** Star & soft-delete Trash timestamp (added in format v4). */
+  starred?: number;
+  deleted_at?: number | null;
 }
 
 export interface BackupHighlight {
@@ -228,6 +252,8 @@ export interface BackupDiaryMedia {
   captured_at: number;
   processing_status: 'queued' | 'processing' | 'ready' | 'error';
   ai_model_used: string | null;
+  /** Downsampled waveform amplitude peaks JSON array (added in format v4). */
+  waveform_json?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -272,11 +298,32 @@ export interface BackupPersonalBook {
   warnings_json: string;
   imported_at: number;
   updated_at: number;
+  /** Personal library cover customization (added in format v4). */
+  cover_uri?: string | null;
+  cover_color?: string | null;
   /**
    * Preserved extracted passage text for `ocr_required = 1` scanned PDFs (Q3)
    * so users never pay twice for cloud OCR after restore.
    */
   ocr_passages?: BackupOcrPassage[];
+}
+
+export interface BackupPinnedEcho {
+  id: string;
+  source_kind: string;
+  source_id: string;
+  source_excerpt: string;
+  target_kind: string;
+  target_id: string;
+  target_ref: string;
+  target_book_id: string | null;
+  target_chapter: number | null;
+  target_verse: number | null;
+  target_passage_id: number | null;
+  target_text: string;
+  why_summary: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 export type TombstoneEntityType =
@@ -289,7 +336,8 @@ export type TombstoneEntityType =
   | 'bookmark'
   | 'personal_book'
   | 'diary_media'
-  | 'diary_person';
+  | 'diary_person'
+  | 'pinned_echo';
 
 export interface BackupTombstone {
   entity_type: TombstoneEntityType;
@@ -320,6 +368,8 @@ export interface BackupDurableState {
   diaryMediaPeople: BackupDiaryMediaPerson[];
   journalSegmentPeople: BackupJournalSegmentPerson[];
   personalBooks: BackupPersonalBook[];
+  /** Pinned / saved favorite Echo connections (added in format v4). */
+  pinnedEchoes?: BackupPinnedEcho[];
   portableSettings: Record<string, string>;
   tombstones: BackupTombstone[];
 }

@@ -361,7 +361,14 @@ export function resolveTimeframeWindow(
   if (timeframe === 'all') {
     return { start: '2000-01-01', end };
   }
-  const days = timeframe === '90d' ? 90 : 30;
+  const days =
+    timeframe === '7d'
+      ? 7
+      : timeframe === '90d'
+        ? 90
+        : timeframe === '1y'
+          ? 365
+          : 30;
   const startDate = new Date(now.getTime() - (days - 1) * DAY_MS);
   return { start: startDate.toISOString().slice(0, 10), end };
 }
@@ -1439,9 +1446,13 @@ function buildRecentlyText(
   const windowPhrase =
     timeframe === 'all'
       ? 'Across your stored traces'
-      : timeframe === '90d'
-        ? 'Over the last 90 days'
-        : 'Recently';
+      : timeframe === '1y'
+        ? 'Over the last year'
+        : timeframe === '90d'
+          ? 'Over the last 90 days'
+          : timeframe === '7d'
+            ? 'This week'
+            : 'Recently';
 
   if (findingYou.length > 0) {
     const names = findingYou

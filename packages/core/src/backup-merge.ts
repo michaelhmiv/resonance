@@ -29,6 +29,7 @@ import {
   type BackupJournalSegment,
   type BackupJournalSegmentPerson,
   type BackupPersonalBook,
+  type BackupPinnedEcho,
   type BackupReadingEvent,
   type BackupReadingProgress,
   type BackupResonanceEvent,
@@ -267,20 +268,49 @@ export function mergeJournalSections(
 
   const byId = new Map<string, BackupJournalSection>();
   for (const s of local) {
-    byId.set(s.id, { ...s });
+    byId.set(s.id, { ...s, parent_section_id: s.parent_section_id ?? null, deleted_at: s.deleted_at ?? null });
   }
   for (const r of remote) {
     const cur = byId.get(r.id);
     if (!cur || r.updated_at > cur.updated_at) {
-      byId.set(r.id, { ...r });
+      byId.set(r.id, { ...r, parent_section_id: r.parent_section_id ?? null, deleted_at: r.deleted_at ?? null });
     }
   }
 
-  const sections = Array.from(byId.values())
-    .filter((s) => {
-      if (validJournalIds && !validJournalIds.has(s.journal_id)) return false;
-      const deletedAt = tombMap.get(s.id);
-      return deletedAt === undefined || s.updated_at > deletedAt;
+  const surviving = Array.from(byId.values()).filter((s) => {
+    if (validJournalIds && !validJournalIds.has(s.journal_id)) return false;
+    const deletedAt = tombMap.get(s.id);
+    return deletedAt === undefined || s.updated_at > deletedAt;
+  });
+
+  const survivingById = new Map<string, BackupJournalSection>();
+  for (const s of surviving) survivingById.set(s.id, s);
+
+  // Orphan & cycle guard for nested parent_section_id links (v4)
+  const sections = surviving
+    .map((s) => {
+      const parentId = s.parent_section_id ?? null;
+      if (!parentId) return s;
+      if (parentId === s.id) return { ...s, parent_section_id: null };
+      const parent = survivingById.get(parentId);
+      if (!parent || parent.journal_id !== s.journal_id) {
+        return { ...s, parent_section_id: null };
+      }
+      // Walk up ancestors to detect any cycle
+      const seen = new Set<string>([s.id]);
+      let curId: string | null = parentId;
+      while (curId) {
+        if (seen.has(curId)) {
+          return { ...s, parent_section_id: null };
+        }
+        seen.add(curId);
+        const cur = survivingById.get(curId);
+        if (!cur || cur.journal_id !== s.journal_id) {
+          return { ...s, parent_section_id: null };
+        }
+        curId = cur.parent_section_id ?? null;
+      }
+      return s;
     })
     .sort((a, b) => {
       if (a.journal_id !== b.journal_id) return a.journal_id.localeCompare(b.journal_id);
@@ -402,6 +432,8 @@ export function mergeJournalSegments(
     ...seg,
     journal_id: seg.journal_id || MAIN_JOURNAL_ID,
     page_id: seg.page_id ?? null,
+    starred: seg.starred ? 1 : 0,
+    deleted_at: seg.deleted_at ?? null,
   });
 
   const byId = new Map<string, BackupJournalSegment>();
@@ -532,12 +564,14 @@ export function mergeJournalSegments(
     const jid = seg.journal_id || MAIN_JOURNAL_ID;
     const day = deriveParentDate(seg);
     const key = `${jid}::${day}`;
-    if (seg.segment_type === 'date_divider') {
-      if (seenDateDividers.has(key)) continue;
-      seenDateDividers.add(key);
-    } else if (seg.segment_type === 'verse_day') {
-      if (seenVerseDays.has(key)) continue;
-      seenVerseDays.add(key);
+    if (seg.deleted_at == null) {
+      if (seg.segment_type === 'date_divider') {
+        if (seenDateDividers.has(key)) continue;
+        seenDateDividers.add(key);
+      } else if (seg.segment_type === 'verse_day') {
+        if (seenVerseDays.has(key)) continue;
+        seenVerseDays.add(key);
+      }
     }
     deduped.push(seg);
   }
@@ -556,6 +590,32 @@ export function mergeJournalSegments(
   });
 
   return { segments: reindexed, added, updated, conflicts };
+}
+
+export function mergePinnedEchoes(
+  local: BackupPinnedEcho[] = [],
+  remote: BackupPinnedEcho[] = [],
+  tombstones: BackupTombstone[] = [],
+  honorTombstones = false
+): BackupPinnedEcho[] {
+  const tombMap = honorTombstones
+    ? buildTombstoneMap(tombstones, 'pinned_echo')
+    : new Map<string, number>();
+
+  const byId = new Map<string, BackupPinnedEcho>();
+  for (const e of local) byId.set(e.id, { ...e });
+  for (const r of remote) {
+    const cur = byId.get(r.id);
+    if (!cur || r.updated_at > cur.updated_at) {
+      byId.set(r.id, { ...r });
+    }
+  }
+  return Array.from(byId.values())
+    .filter((e) => {
+      const deletedAt = tombMap.get(e.id);
+      return deletedAt === undefined || e.updated_at > deletedAt;
+    })
+    .sort((a, b) => b.created_at - a.created_at);
 }
 
 export function mergeHighlights(
@@ -951,6 +1011,13 @@ export function mergeDurableState(
     options.honorTombstones
   );
 
+  const pinnedEchoes = mergePinnedEchoes(
+    local.pinnedEchoes ?? [],
+    remote.pinnedEchoes ?? [],
+    tombstones,
+    options.honorTombstones
+  );
+
   const localPortable = filterPortableSettings(local.portableSettings);
   const remotePortable = filterPortableSettings(remote.portableSettings);
   const portableSettings = options.applySettings
@@ -978,6 +1045,7 @@ export function mergeDurableState(
       diaryMediaPeople: filteredMediaPeople,
       journalSegmentPeople: filteredSegPeople,
       personalBooks: personalRes.books,
+      pinnedEchoes,
       portableSettings,
       tombstones,
     },

@@ -75,6 +75,8 @@ export interface LibraryBook {
   ocrRequired?: boolean;
   syncStatus?: PersonalSyncStatus | null;
   sourceOrigin?: PersonalSourceOrigin | null;
+  coverUri?: string | null;
+  coverColor?: string | null;
 }
 
 export interface LibraryPackage {
@@ -137,6 +139,8 @@ export interface PersonalWorkMetadata {
   ocrRequired: boolean;
   warnings: string[];
   importedAt: number;
+  coverUri?: string | null;
+  coverColor?: string | null;
   updatedAt: number;
 }
 
@@ -148,6 +152,8 @@ export interface PersonalWorkMetadataPatch {
   tags?: string[];
   notes?: string;
   includeInResonance?: boolean;
+  coverUri?: string | null;
+  coverColor?: string | null;
 }
 
 export type InlineSpanKind =
@@ -200,6 +206,8 @@ export interface RawDocumentExtraction {
   rawText: string;
   detectedMetadata: DetectedDocumentMetadata;
   detectedToc?: TocEntry[];
+  coverImage?: { base64: string; ext: 'jpg' | 'png' | 'webp' } | null;
+  footnotes?: Record<string, string>;
   ocrRequired: boolean;
   warnings: string[];
 }
@@ -236,6 +244,7 @@ export interface ProcessedPersonalDocument {
   divisions: string[];
   wordCount: number;
   quarantinedCount: number;
+  coverImage?: { base64: string; ext: 'jpg' | 'png' | 'webp' } | null;
   ocrRequired: boolean;
   warnings: string[];
 }
@@ -264,6 +273,8 @@ export interface Journal {
   layout_mode?: JournalLayoutMode;
   archived_at: number | null;
   sort_order: number;
+  accent_color?: string | null;
+  icon?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -273,6 +284,8 @@ export interface JournalSection {
   journal_id: string;
   name: string;
   sort_order: number;
+  parent_section_id?: string | null;
+  deleted_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -284,6 +297,8 @@ export interface JournalPage {
   section_id: string | null;
   title: string;
   sort_order: number;
+  pinned?: boolean;
+  deleted_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -300,6 +315,8 @@ export interface JournalSegment {
   text: string | null;
   position_index: number;
   parent_date: string | null;
+  starred?: boolean;
+  deleted_at?: number | null;
 }
 
 // ── Reading state ───────────────────────────────────────────────────────────
@@ -373,6 +390,30 @@ export interface ResonanceCard {
   noteText?: string | null;
   /** Optional highlight id when card comes from or aligns with a highlight. */
   highlightId?: string | null;
+  /** Quiet explain-why cue describing shared concepts/phrases. */
+  why?: string | null;
+  /** Extracted shared concepts/terms for explain-why tooltips. */
+  sharedTerms?: string[];
+  /** True when user pinned/saved this echo connection. */
+  pinned?: boolean;
+}
+
+export interface PinnedEcho {
+  id: string;
+  source_kind: string;
+  source_id: string;
+  source_excerpt: string;
+  target_kind: string;
+  target_id: string;
+  target_ref: string;
+  target_book_id: string | null;
+  target_chapter: number | null;
+  target_verse: number | null;
+  target_passage_id: number | null;
+  target_text: string;
+  why_summary: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface ResonanceResult {
@@ -413,7 +454,7 @@ export interface CalendarDay {
   entryCount: number;
 }
 
-export type PatternTimeframe = '30d' | '90d' | 'all';
+export type PatternTimeframe = '7d' | '30d' | '90d' | '1y' | 'all';
 
 export type PatternActivityType =
   | 'journal'
@@ -813,7 +854,7 @@ export interface LlmModelInfo {
 
 export type TextScale = 'small' | 'medium' | 'large' | 'extra_large';
 export type ReadingFontSize = 'small' | 'medium' | 'large';
-export type ThemeMode = 'auto' | 'light';
+export type ThemeMode = 'auto' | 'light' | 'dark' | 'warm_night';
 export type TranslationPref = 'WEB' | 'KJV';
 
 // ── Reader v2 (Rich Blocks, Chapters, Progress, Appearance, Search) ─────────
@@ -891,6 +932,10 @@ export interface ReaderPreferences {
   align: ReaderAlignId;
   scriptureMode: ScriptureDisplayMode;
   showMarginEchoes: boolean;
+  lastHighlightColor?: string;
+  lastHighlightStyle?: HighlightStyle;
+  edgeTapNavigation?: boolean;
+  keepAwake?: boolean;
 }
 
 export interface InBookSearchHit {
@@ -1062,6 +1107,7 @@ export interface DiaryMediaItem {
   processingStatus: DiaryProcessingStatus;
   processingError: string | null;
   aiModelUsed: string | null;
+  waveformPeaks?: number[] | null;
   createdAt: number;
   updatedAt: number;
   people: DiaryPerson[];

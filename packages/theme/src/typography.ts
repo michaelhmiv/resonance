@@ -85,3 +85,15 @@ export const headerTitle: TextStyle = {
   letterSpacing: 0.4,
   color: undefined,
 };
+
+/**
+ * Safe Dynamic Type caps for fixed-height chrome vs body copy.
+ * Prevents clipped tab labels, wrapped header pills, and broken PIN keypads
+ * when system font size is raised sharply.
+ */
+export const FONT_SCALE_CAPS = {
+  compact: 1.15, // tab labels, tiny badges, calendar day numbers, PIN digits
+  chrome: 1.25,  // headers, pills, chips, buttons, segmented controls, toasts
+  body: 1.6,     // modal copy, card previews, settings rows
+} as const;
+

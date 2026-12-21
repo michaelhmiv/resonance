@@ -740,6 +740,75 @@ function parseEpub2NcxToc(
   return entries;
 }
 
+// ── EPUB Cover & Footnote Helpers ───────────────────────────────────────────
+
+function extractEpubCoverImage(
+  zip: ZipArchive,
+  opfXml: string,
+  baseDir: string,
+  manifest: Map<string, { href: string; mediaType: string; properties: string }>
+): { base64: string; ext: 'jpg' | 'png' | 'webp' } | null {
+  try {
+    let coverItem: { href: string; mediaType: string; properties: string } | undefined;
+    for (const item of manifest.values()) {
+      const props = item.properties.split(/\s+/);
+      if (props.includes('cover-image')) {
+        coverItem = item;
+        break;
+      }
+    }
+    if (!coverItem) {
+      const metaMatch =
+        /<meta\b[^>]*\bname\s*=\s*["']cover["'][^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\/?>/i.exec(opfXml) ??
+        /<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']cover["'][^>]*\/?>/i.exec(opfXml);
+      if (metaMatch?.[1]) {
+        coverItem = manifest.get(metaMatch[1].trim());
+      }
+    }
+    if (!coverItem) return null;
+    const lowerHref = coverItem.href.toLowerCase();
+    const isImage =
+      coverItem.mediaType.startsWith('image/') ||
+      /\.(jpe?g|png|webp)$/i.test(lowerHref);
+    if (!isImage) return null;
+
+    const entryPath = joinZipPath(baseDir, coverItem.href);
+    const bytes = zip.readEntry(entryPath);
+    if (!bytes || bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
+      return null;
+    }
+
+    let ext: 'jpg' | 'png' | 'webp' = 'jpg';
+    if (coverItem.mediaType.includes('png') || lowerHref.endsWith('.png')) ext = 'png';
+    else if (coverItem.mediaType.includes('webp') || lowerHref.endsWith('.webp')) ext = 'webp';
+
+    return { base64: bytesToBase64(bytes), ext };
+  } catch {
+    return null;
+  }
+}
+
+function extractEpubAsideFootnotesMap(
+  html: string,
+  into: Record<string, string>,
+  maxEntries = 200
+): void {
+  if (Object.keys(into).length >= maxEntries) return;
+  const re =
+    /<aside\b([^>]*epub:type\s*=\s*["'][^"']*\b(?:footnote|endnote|rearnote|note)\b[^"']*["'][^>]*)>([\s\S]*?)<\/aside>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    if (Object.keys(into).length >= maxEntries) break;
+    const attrs = parseXmlAttributes(m[1] ?? '');
+    const id = attrs.id?.trim();
+    if (!id || id in into) continue;
+    const clean = collapseWs(decodeHtmlEntities((m[2] ?? '').replace(/<[^>]+>/g, ' ')));
+    if (clean) {
+      into[id] = clean.slice(0, 400);
+    }
+  }
+}
+
 // ── EPUB Parser ─────────────────────────────────────────────────────────────
 
 export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocumentExtraction {
@@ -846,6 +915,7 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
   }
 
   const blocks: ExtractedBlock[] = [];
+  const footnotes: Record<string, string> = {};
   const detectedToc: Array<{ title: string; level: number; href?: string; blockIndex?: number }> = [];
   const auxCounts: Record<Exclude<EpubSpineRole, 'primary'>, number> = {
     footnotes: 0,
@@ -878,6 +948,9 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
     const role = classifyEpubSpineRole(entryPath, html, Boolean(tocMatch));
     if (role !== 'primary') {
       auxCounts[role]++;
+      if (role === 'footnotes') {
+        extractEpubAsideFootnotesMap(html, footnotes);
+      }
       // Carry forward official TOC entry from skipped per-book index pages (e.g. `Genesis.main.xhtml`)
       if (role === 'index' && tocMatch) {
         pendingToc = tocMatch;
@@ -885,6 +958,7 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
       continue;
     }
 
+    extractEpubAsideFootnotesMap(html, footnotes);
     const parsed = extractHtmlBlocks(html);
     if (parsed.blocks.length === 0) continue;
     chapterCount++;
@@ -942,6 +1016,7 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
   const auxSummary = formatAuxiliarySummary(auxCounts);
   if (auxSummary) warnings.push(auxSummary);
 
+  const coverImage = extractEpubCoverImage(zip, opfXml, baseDir, manifest);
   const rawText = blocks.map((b) => b.text).join('\n\n');
   const detectedMetadata: DetectedDocumentMetadata = {
     title: titles[0],
@@ -964,6 +1039,8 @@ export function parseEpubBytes(bytes: Uint8Array, filename: string): RawDocument
     rawText,
     detectedMetadata,
     detectedToc: detectedToc.length > 0 ? detectedToc : undefined,
+    ...(coverImage ? { coverImage } : {}),
+    ...(Object.keys(footnotes).length > 0 ? { footnotes } : {}),
     ocrRequired: false,
     warnings,
   };
@@ -2207,6 +2284,7 @@ export async function parseEpubBytesAsync(
   }
 
   const blocks: ExtractedBlock[] = [];
+  const footnotes: Record<string, string> = {};
   const detectedToc: Array<{ title: string; level: number; href?: string; blockIndex?: number }> = [];
   const auxCounts: Record<Exclude<EpubSpineRole, 'primary'>, number> = {
     footnotes: 0,
@@ -2241,6 +2319,9 @@ export async function parseEpubBytesAsync(
     const role = classifyEpubSpineRole(entryPath, html, Boolean(tocMatch));
     if (role !== 'primary') {
       auxCounts[role]++;
+      if (role === 'footnotes') {
+        extractEpubAsideFootnotesMap(html, footnotes);
+      }
       if (role === 'index' && tocMatch) {
         pendingToc = tocMatch;
       }
@@ -2248,6 +2329,7 @@ export async function parseEpubBytesAsync(
       continue;
     }
 
+    extractEpubAsideFootnotesMap(html, footnotes);
     const parsed = extractHtmlBlocks(html);
     if (parsed.blocks.length === 0) continue;
     chapterCount++;
@@ -2309,6 +2391,7 @@ export async function parseEpubBytesAsync(
   const auxSummary = formatAuxiliarySummary(auxCounts);
   if (auxSummary) warnings.push(auxSummary);
 
+  const coverImage = extractEpubCoverImage(zip, opfXml, baseDir, manifest);
   const rawText = blocks.map((b) => b.text).join('\n\n');
   const detectedMetadata: DetectedDocumentMetadata = {
     title: titles[0],
@@ -2331,6 +2414,8 @@ export async function parseEpubBytesAsync(
     rawText,
     detectedMetadata,
     detectedToc: detectedToc.length > 0 ? detectedToc : undefined,
+    ...(coverImage ? { coverImage } : {}),
+    ...(Object.keys(footnotes).length > 0 ? { footnotes } : {}),
     ocrRequired: false,
     warnings,
   };

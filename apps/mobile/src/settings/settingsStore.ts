@@ -29,6 +29,9 @@ export type ReadingFontSize = 'small' | 'medium' | 'large';
 export type ThemeMode = ThemePreference;
 export type TranslationPref = 'WEB' | 'KJV';
 
+export type StartupBehavior = 'resume_last' | 'always_today';
+export type ThemeNightTarget = 'dark' | 'warm_night';
+
 export interface Settings {
   /** Which embedding model is active for the resonance layer. */
   embeddingModel: EmbeddingModelId;
@@ -40,14 +43,31 @@ export interface Settings {
   readingFontSize: ReadingFontSize;
   /** Default Scripture translation in the Word tab. */
   readingTranslation: TranslationPref;
-  /** 'auto' follows the system appearance; 'light' and 'dark' override it. */
+  /** 'auto' follows the system appearance; 'light', 'dark', and 'warm_night' override it. */
   theme: ThemeMode;
+  /** Optional bedtime theme schedule. */
+  themeScheduleEnabled: boolean;
+  themeNightStart: string;
+  themeNightEnd: string;
+  themeNightTarget: ThemeNightTarget;
   /** Accessibility: system-wide text scale. */
   textScale: TextScale;
   /** Accessibility: dampen animations to plain fades. */
   reduceMotion: boolean;
   /** App lock (biometrics and/or 4-digit passcode). */
   appLockEnabled: boolean;
+  /** Configurable App Lock grace period in ms (0, 60_000, 300_000, 900_000; default 5_000). */
+  appLockGraceMs: number;
+  /** Opt-in Android FLAG_SECURE privacy blur in Recents switcher. */
+  privacyScreenEnabled: boolean;
+  /** Opt-in smart quotes & em-dash typography replacement while typing (default off). */
+  smartTypography: boolean;
+  /** Show unobtrusive word counts on journal entries. */
+  showWordCount: boolean;
+  /** Optionally collapse older entries longer than 20 lines in stream view. */
+  collapseLongEntries: boolean;
+  /** Startup navigation preference: resume last journal/page or always open Today. */
+  startupBehavior: StartupBehavior;
   /** Automatically embed newly added Personal Library files on-device (default on). */
   autoEmbedPersonalFiles: boolean;
   /** Opt-in Developer Options (BYOK API keys, model pickers, routing & diagnostics). */
@@ -61,9 +81,19 @@ export const DEFAULT_SETTINGS: Settings = {
   readingFontSize: 'medium',
   readingTranslation: 'WEB',
   theme: 'auto',
+  themeScheduleEnabled: false,
+  themeNightStart: '21:00',
+  themeNightEnd: '06:30',
+  themeNightTarget: 'warm_night',
   textScale: 'medium',
   reduceMotion: false,
   appLockEnabled: false,
+  appLockGraceMs: 60_000,
+  privacyScreenEnabled: false,
+  smartTypography: false,
+  showWordCount: false,
+  collapseLongEntries: false,
+  startupBehavior: 'resume_last',
   autoEmbedPersonalFiles: true,
   developerOptionsEnabled: false,
 };
@@ -79,9 +109,19 @@ const KEYS = {
   readingFontSize: 'reading_font_size',
   readingTranslation: 'reading_translation',
   theme: 'theme',
+  themeScheduleEnabled: 'theme_schedule_enabled',
+  themeNightStart: 'theme_night_start',
+  themeNightEnd: 'theme_night_end',
+  themeNightTarget: 'theme_night_mode',
   textScale: 'text_scale',
   reduceMotion: 'reduce_motion',
   appLockEnabled: 'app_lock_enabled',
+  appLockGraceMs: 'app_lock_grace_ms',
+  privacyScreenEnabled: 'privacy_screen_enabled',
+  smartTypography: 'smart_typography',
+  showWordCount: 'show_word_count',
+  collapseLongEntries: 'collapse_long_entries',
+  startupBehavior: 'startup_behavior',
   autoEmbedPersonalFiles: AUTO_EMBED_PERSONAL_FILES_KEY,
   developerOptionsEnabled: 'developer_options_enabled',
 } as const;
@@ -100,9 +140,19 @@ interface SettingsStoreState extends Settings {
   setReadingFontSize: (s: ReadingFontSize) => void;
   setReadingTranslation: (t: TranslationPref) => void;
   setTheme: (t: ThemeMode) => void;
+  setThemeScheduleEnabled: (v: boolean) => void;
+  setThemeNightStart: (hhmm: string) => void;
+  setThemeNightEnd: (hhmm: string) => void;
+  setThemeNightTarget: (target: ThemeNightTarget) => void;
   setTextScale: (s: TextScale) => void;
   setReduceMotion: (v: boolean) => void;
   setAppLockEnabled: (v: boolean) => void;
+  setAppLockGraceMs: (ms: number) => void;
+  setPrivacyScreenEnabled: (v: boolean) => void;
+  setSmartTypography: (v: boolean) => void;
+  setShowWordCount: (v: boolean) => void;
+  setCollapseLongEntries: (v: boolean) => void;
+  setStartupBehavior: (v: StartupBehavior) => void;
   setAutoEmbedPersonalFiles: (v: boolean) => void;
   setDeveloperOptionsEnabled: (v: boolean) => void;
 }
@@ -193,7 +243,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       set({
         embeddingModel: coerce<EmbeddingModelId>(
           map.get(KEYS.embeddingModel),
-          ['gte-small', 'bge-small-en', 'all-minilm-l6'],
+          ['voyage-4-nano', 'gte-small', 'bge-small-en', 'all-minilm-l6'],
           DEFAULT_SETTINGS.embeddingModel
         ),
         llmEnabled: parseBool(
@@ -217,8 +267,19 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         ),
         theme: coerce<ThemeMode>(
           map.get(KEYS.theme),
-          ['auto', 'light', 'dark'],
+          ['auto', 'light', 'dark', 'warm_night'],
           DEFAULT_SETTINGS.theme
+        ),
+        themeScheduleEnabled: parseBool(
+          map.get(KEYS.themeScheduleEnabled),
+          DEFAULT_SETTINGS.themeScheduleEnabled
+        ),
+        themeNightStart: map.get(KEYS.themeNightStart) || DEFAULT_SETTINGS.themeNightStart,
+        themeNightEnd: map.get(KEYS.themeNightEnd) || DEFAULT_SETTINGS.themeNightEnd,
+        themeNightTarget: coerce<ThemeNightTarget>(
+          map.get(KEYS.themeNightTarget),
+          ['dark', 'warm_night'],
+          DEFAULT_SETTINGS.themeNightTarget
         ),
         textScale: coerce<TextScale>(
           map.get(KEYS.textScale),
@@ -232,6 +293,33 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         appLockEnabled: parseBool(
           map.get(KEYS.appLockEnabled),
           DEFAULT_SETTINGS.appLockEnabled
+        ),
+        appLockGraceMs: (() => {
+          const parsed = Number(map.get(KEYS.appLockGraceMs));
+          return Number.isFinite(parsed) && parsed >= 0
+            ? parsed
+            : DEFAULT_SETTINGS.appLockGraceMs;
+        })(),
+        privacyScreenEnabled: parseBool(
+          map.get(KEYS.privacyScreenEnabled),
+          DEFAULT_SETTINGS.privacyScreenEnabled
+        ),
+        smartTypography: parseBool(
+          map.get(KEYS.smartTypography),
+          DEFAULT_SETTINGS.smartTypography
+        ),
+        showWordCount: parseBool(
+          map.get(KEYS.showWordCount),
+          DEFAULT_SETTINGS.showWordCount
+        ),
+        collapseLongEntries: parseBool(
+          map.get(KEYS.collapseLongEntries),
+          DEFAULT_SETTINGS.collapseLongEntries
+        ),
+        startupBehavior: coerce<StartupBehavior>(
+          map.get(KEYS.startupBehavior),
+          ['resume_last', 'always_today'],
+          DEFAULT_SETTINGS.startupBehavior
         ),
         autoEmbedPersonalFiles: parseBool(
           map.get(KEYS.autoEmbedPersonalFiles),
@@ -274,6 +362,26 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     persist(KEYS.theme, t);
     notifyDurableDataChanged('settings');
   },
+  setThemeScheduleEnabled(v) {
+    set({ themeScheduleEnabled: v });
+    persist(KEYS.themeScheduleEnabled, v ? 'true' : 'false');
+    notifyDurableDataChanged('settings');
+  },
+  setThemeNightStart(hhmm) {
+    set({ themeNightStart: hhmm });
+    persist(KEYS.themeNightStart, hhmm);
+    notifyDurableDataChanged('settings');
+  },
+  setThemeNightEnd(hhmm) {
+    set({ themeNightEnd: hhmm });
+    persist(KEYS.themeNightEnd, hhmm);
+    notifyDurableDataChanged('settings');
+  },
+  setThemeNightTarget(target) {
+    set({ themeNightTarget: target });
+    persist(KEYS.themeNightTarget, target);
+    notifyDurableDataChanged('settings');
+  },
   setTextScale(s) {
     set({ textScale: s });
     persist(KEYS.textScale, s);
@@ -286,6 +394,34 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setAppLockEnabled(v) {
     set({ appLockEnabled: v });
     persist(KEYS.appLockEnabled, v ? 'true' : 'false');
+  },
+  setAppLockGraceMs(ms) {
+    set({ appLockGraceMs: ms });
+    persist(KEYS.appLockGraceMs, String(ms));
+  },
+  setPrivacyScreenEnabled(v) {
+    set({ privacyScreenEnabled: v });
+    persist(KEYS.privacyScreenEnabled, v ? 'true' : 'false');
+  },
+  setSmartTypography(v) {
+    set({ smartTypography: v });
+    persist(KEYS.smartTypography, v ? 'true' : 'false');
+    notifyDurableDataChanged('settings');
+  },
+  setShowWordCount(v) {
+    set({ showWordCount: v });
+    persist(KEYS.showWordCount, v ? 'true' : 'false');
+    notifyDurableDataChanged('settings');
+  },
+  setCollapseLongEntries(v) {
+    set({ collapseLongEntries: v });
+    persist(KEYS.collapseLongEntries, v ? 'true' : 'false');
+    notifyDurableDataChanged('settings');
+  },
+  setStartupBehavior(v) {
+    set({ startupBehavior: v });
+    persist(KEYS.startupBehavior, v);
+    notifyDurableDataChanged('settings');
   },
   setAutoEmbedPersonalFiles(v) {
     set({ autoEmbedPersonalFiles: v });

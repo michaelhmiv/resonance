@@ -29,6 +29,8 @@ export interface SegmentRow {
   text: string | null;
   position_index: number;
   parent_date: string | null;
+  starred?: number | boolean | null;
+  deleted_at?: number | null;
 }
 
 /** Narrow a raw DB row into a typed segment (validates `segment_type`). */
@@ -43,6 +45,8 @@ export function rowToSegment(row: SegmentRow): JournalSegment {
     text: row.text,
     position_index: row.position_index,
     parent_date: row.parent_date,
+    starred: Boolean(row.starred),
+    deleted_at: row.deleted_at ?? null,
   };
 }
 
@@ -171,6 +175,7 @@ export function insertChronologically(
  * placeholder stubs.
  */
 export function isCountableEntrySegment(s: JournalSegment): boolean {
+  if (s.deleted_at != null) return false;
   if (isMediaSegment(s)) return true;
   if (isTextSegment(s)) return (s.text ?? '').trim().length > 0;
   return false;
@@ -192,12 +197,14 @@ export function countJournalEntries(
 
 /**
  * Sort active journals for the switcher sheet: Main Journal pinned first,
- * followed by user journals ordered by most-recently-written descending
+ * followed by journals with an explicit custom `sort_order > 0` ascending,
+ * then remaining user journals ordered by most-recently-written descending
  * (falling back to the journal's `created_at` when empty).
  */
 export function sortJournalsForSwitcher(
   journals: Journal[],
-  segments: JournalSegment[]
+  segments: JournalSegment[],
+  useCustomOrder = false
 ): Journal[] {
   const lastWritten = new Map<string, number>();
   for (const s of segments) {
@@ -212,6 +219,11 @@ export function sortJournalsForSwitcher(
     if (a.is_main !== b.is_main) return a.is_main ? -1 : 1;
     if (a.id === MAIN_JOURNAL_ID && b.id !== MAIN_JOURNAL_ID) return -1;
     if (b.id === MAIN_JOURNAL_ID && a.id !== MAIN_JOURNAL_ID) return 1;
+    if (useCustomOrder) {
+      const orderA = a.sort_order ?? 0;
+      const orderB = b.sort_order ?? 0;
+      if (orderA !== orderB) return orderA - orderB;
+    }
     const tsA = lastWritten.get(a.id) ?? a.created_at;
     const tsB = lastWritten.get(b.id) ?? b.created_at;
     if (tsA !== tsB) return tsB - tsA;
@@ -352,11 +364,12 @@ export function resolveStreamTodayState(
   journalSegments: JournalSegment[],
   todayDate: string
 ): StreamTodayState {
-  const hasToday = journalSegments.some((s) => s.parent_date === todayDate);
+  const active = journalSegments.filter((s) => s.deleted_at == null);
+  const hasToday = active.some((s) => s.parent_date === todayDate);
 
   const staleEmptyStubIds: string[] = [];
-  for (let i = journalSegments.length - 1; i >= 0; i--) {
-    const s = journalSegments[i];
+  for (let i = active.length - 1; i >= 0; i--) {
+    const s = active[i];
     if (
       isTextSegment(s) &&
       (s.text ?? '').trim().length === 0 &&
@@ -368,7 +381,7 @@ export function resolveStreamTodayState(
     }
   }
 
-  const last = journalSegments[journalSegments.length - 1];
+  const last = active[active.length - 1];
   const todayTailTextSegmentId =
     last && isTextSegment(last) && last.parent_date === todayDate ? last.id : null;
 

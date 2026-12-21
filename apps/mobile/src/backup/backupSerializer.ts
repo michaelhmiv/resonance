@@ -35,6 +35,7 @@ import {
   type BackupJournalSegmentPerson,
   type BackupOcrPassage,
   type BackupPersonalBook,
+  type BackupPinnedEcho,
   type BackupReadingEvent,
   type BackupReadingProgress,
   type BackupResonanceEvent,
@@ -189,23 +190,24 @@ export async function collectLocalDurableState(options: {
     diaryMediaPeople,
     journalSegmentPeople,
     personalBookRows,
+    pinnedEchoes,
     rawSettingsRows,
     tombstones,
   ] = await Promise.all([
     db.getAllAsync<BackupJournal>(
-      `SELECT id, name, is_main, layout_mode, archived_at, sort_order, created_at, updated_at
+      `SELECT id, name, is_main, layout_mode, archived_at, sort_order, accent_color, icon, created_at, updated_at
        FROM journals ORDER BY is_main DESC, sort_order ASC, created_at ASC;`
     ),
     db.getAllAsync<BackupJournalSection>(
-      `SELECT id, journal_id, name, sort_order, created_at, updated_at
+      `SELECT id, journal_id, name, sort_order, parent_section_id, deleted_at, created_at, updated_at
        FROM journal_sections ORDER BY journal_id ASC, sort_order ASC, created_at ASC;`
     ),
     db.getAllAsync<BackupJournalPage>(
-      `SELECT id, journal_id, section_id, title, sort_order, created_at, updated_at
+      `SELECT id, journal_id, section_id, title, sort_order, pinned, deleted_at, created_at, updated_at
        FROM journal_pages ORDER BY journal_id ASC, sort_order ASC, updated_at DESC;`
     ),
     db.getAllAsync<BackupJournalSegment>(
-      `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date
+      `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date, starred, deleted_at
        FROM journal_segments ORDER BY journal_id ASC, position_index ASC;`
     ),
     db.getAllAsync<BackupHighlight>(
@@ -254,6 +256,7 @@ export async function collectLocalDurableState(options: {
       captured_at: number;
       processing_status: 'queued' | 'processing' | 'ready' | 'error';
       ai_model_used: string | null;
+      waveform_json?: string | null;
       created_at: number;
       updated_at: number;
     }>(`SELECT * FROM diary_media;`),
@@ -284,15 +287,24 @@ export async function collectLocalDurableState(options: {
       warnings_json: string;
       imported_at: number;
       updated_at: number;
+      cover_uri?: string | null;
+      cover_color?: string | null;
     }>(
       `SELECT pb.book_id, b.title, b.author, b.era, b.package_id,
               pb.source_format, pb.source_filename, pb.local_file_path,
               pb.file_size_bytes, pb.file_hash, pb.content_sha256, pb.source_origin,
               pb.collection, pb.tags_json,
               pb.notes, pb.include_in_resonance, pb.ocr_required,
-              pb.warnings_json, pb.imported_at, pb.updated_at
+              pb.warnings_json, pb.imported_at, pb.updated_at,
+              pb.cover_uri, pb.cover_color
        FROM personal_books pb
        INNER JOIN books b ON b.id = pb.book_id;`
+    ),
+    db.getAllAsync<BackupPinnedEcho>(
+      `SELECT id, source_kind, source_id, source_excerpt, target_kind, target_id,
+              target_ref, target_book_id, target_chapter, target_verse,
+              target_passage_id, target_text, why_summary, created_at, updated_at
+       FROM pinned_echoes ORDER BY created_at DESC;`
     ),
     db.getAllAsync<{ key: string; value: string }>(
       `SELECT key, value FROM app_settings;`
@@ -372,6 +384,7 @@ export async function collectLocalDurableState(options: {
       captured_at: m.captured_at,
       processing_status: m.processing_status,
       ai_model_used: m.ai_model_used,
+      waveform_json: m.waveform_json ?? null,
       created_at: m.created_at,
       updated_at: m.updated_at,
     });
@@ -461,6 +474,8 @@ export async function collectLocalDurableState(options: {
       warnings_json: pb.warnings_json,
       imported_at: pb.imported_at,
       updated_at: pb.updated_at,
+      cover_uri: pb.cover_uri ?? null,
+      cover_color: pb.cover_color ?? null,
       ocr_passages: ocrPassages,
     });
   }
@@ -486,6 +501,7 @@ export async function collectLocalDurableState(options: {
       diaryMediaPeople,
       journalSegmentPeople,
       personalBooks,
+      pinnedEchoes,
       portableSettings,
       tombstones,
     },
@@ -534,8 +550,8 @@ export async function applyMergedStateToDatabase(params: {
             : 'stream';
       await db.runAsync(
         `INSERT INTO journals
-           (id, name, is_main, layout_mode, archived_at, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+           (id, name, is_main, layout_mode, archived_at, sort_order, accent_color, icon, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           j.id,
           j.name,
@@ -543,6 +559,8 @@ export async function applyMergedStateToDatabase(params: {
           layoutMode,
           j.id === MAIN_JOURNAL_ID ? null : (j.archived_at ?? null),
           j.sort_order ?? 0,
+          j.accent_color ?? null,
+          j.icon ?? null,
           j.created_at ?? 0,
           j.updated_at ?? 0,
         ]
@@ -550,23 +568,25 @@ export async function applyMergedStateToDatabase(params: {
     }
     await db.runAsync(
       `INSERT OR IGNORE INTO journals
-         (id, name, is_main, layout_mode, archived_at, sort_order, created_at, updated_at)
-       VALUES (?, 'Main Journal', 1, 'stream', NULL, 0, 0, 0);`,
+         (id, name, is_main, layout_mode, archived_at, sort_order, accent_color, icon, created_at, updated_at)
+       VALUES (?, 'Main Journal', 1, 'stream', NULL, 0, NULL, NULL, 0, 0);`,
       [MAIN_JOURNAL_ID]
     );
 
-    // 0b. Quiet Binder sections & pages (format v3+)
+    // 0b. Quiet Binder sections & pages (format v3+, nested/trash/pin v4+)
     await db.runAsync(`DELETE FROM journal_sections;`);
     for (const sec of merged.journalSections ?? []) {
       await db.runAsync(
         `INSERT INTO journal_sections
-           (id, journal_id, name, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?);`,
+           (id, journal_id, name, sort_order, parent_section_id, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           sec.id,
           sec.journal_id,
           sec.name,
           sec.sort_order ?? 0,
+          sec.parent_section_id ?? null,
+          sec.deleted_at ?? null,
           sec.created_at ?? 0,
           sec.updated_at ?? 0,
         ]
@@ -577,14 +597,16 @@ export async function applyMergedStateToDatabase(params: {
     for (const page of merged.journalPages ?? []) {
       await db.runAsync(
         `INSERT INTO journal_pages
-           (id, journal_id, section_id, title, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+           (id, journal_id, section_id, title, sort_order, pinned, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           page.id,
           page.journal_id,
           page.section_id ?? null,
           page.title,
           page.sort_order ?? 0,
+          page.pinned ? 1 : 0,
+          page.deleted_at ?? null,
           page.created_at ?? 0,
           page.updated_at ?? 0,
         ]
@@ -596,8 +618,8 @@ export async function applyMergedStateToDatabase(params: {
     for (const seg of merged.journalSegments) {
       await db.runAsync(
         `INSERT INTO journal_segments
-           (id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+           (id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date, starred, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           seg.id,
           seg.journal_id || MAIN_JOURNAL_ID,
@@ -608,6 +630,8 @@ export async function applyMergedStateToDatabase(params: {
           seg.text,
           seg.position_index,
           seg.parent_date,
+          seg.starred ? 1 : 0,
+          seg.deleted_at ?? null,
         ]
       );
     }
@@ -733,8 +757,8 @@ export async function applyMergedStateToDatabase(params: {
            (id, segment_id, kind, local_uri, thumb_uri, mime_type, byte_size,
             duration_ms, width, height, caption, transcript, ai_summary, ocr_text,
             moment_type, location_label, captured_at, processing_status,
-            processing_error, ai_model_used, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?);`,
+            processing_error, ai_model_used, waveform_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?);`,
         [
           m.id,
           m.segment_id,
@@ -755,6 +779,7 @@ export async function applyMergedStateToDatabase(params: {
           m.captured_at,
           m.processing_status,
           m.ai_model_used,
+          m.waveform_json ?? null,
           m.created_at,
           m.updated_at,
         ]
@@ -771,6 +796,40 @@ export async function applyMergedStateToDatabase(params: {
       await db.runAsync(
         `INSERT OR IGNORE INTO journal_segment_people (segment_id, person_id) VALUES (?, ?);`,
         [link.segment_id, link.person_id]
+      );
+    }
+
+    // 3b. Pinned / saved favorite Echo connections (format v4+)
+    for (const pe of merged.pinnedEchoes ?? []) {
+      await db.runAsync(
+        `INSERT INTO pinned_echoes
+           (id, source_kind, source_id, source_excerpt, target_kind, target_id,
+            target_ref, target_book_id, target_chapter, target_verse,
+            target_passage_id, target_text, why_summary, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           source_excerpt = excluded.source_excerpt,
+           target_ref = excluded.target_ref,
+           target_text = excluded.target_text,
+           why_summary = excluded.why_summary,
+           updated_at = excluded.updated_at;`,
+        [
+          pe.id,
+          pe.source_kind,
+          pe.source_id,
+          pe.source_excerpt,
+          pe.target_kind,
+          pe.target_id,
+          pe.target_ref,
+          pe.target_book_id ?? null,
+          pe.target_chapter ?? null,
+          pe.target_verse ?? null,
+          pe.target_passage_id ?? null,
+          pe.target_text,
+          pe.why_summary ?? null,
+          pe.created_at,
+          pe.updated_at,
+        ]
       );
     }
 
@@ -815,7 +874,17 @@ export async function applyMergedStateToDatabase(params: {
       `${PERSONAL_FILES_DIR}${pb.book_id}.${pb.source_format || 'bin'}`;
     const origin = (pb.source_origin as PersonalSourceOrigin | undefined) ?? 'local';
 
-    if (alreadyHasPassages) continue;
+    if (alreadyHasPassages) {
+      if (pb.cover_uri !== undefined || pb.cover_color !== undefined) {
+        await db
+          .runAsync(
+            `UPDATE personal_books SET cover_uri = COALESCE(?, cover_uri), cover_color = COALESCE(?, cover_color) WHERE book_id = ?;`,
+            [pb.cover_uri ?? null, pb.cover_color ?? null, pb.book_id]
+          )
+          .catch(() => {});
+      }
+      continue;
+    }
 
     // Q3: If OCR'd PDF passages were preserved in the backup, restore them directly
     if (pb.ocr_passages && pb.ocr_passages.length > 0) {
@@ -925,6 +994,15 @@ export async function applyMergedStateToDatabase(params: {
       } catch {
         // Non-fatal
       }
+    }
+
+    if (pb.cover_uri !== undefined || pb.cover_color !== undefined) {
+      await db
+        .runAsync(
+          `UPDATE personal_books SET cover_uri = COALESCE(?, cover_uri), cover_color = COALESCE(?, cover_color) WHERE book_id = ?;`,
+          [pb.cover_uri ?? null, pb.cover_color ?? null, pb.book_id]
+        )
+        .catch(() => {});
     }
   }
 

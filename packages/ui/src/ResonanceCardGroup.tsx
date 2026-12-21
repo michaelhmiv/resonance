@@ -12,9 +12,10 @@
 
 import { useMemo, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
-import { WindIcon } from './icons';
+import { BookmarkIcon, WindIcon, XIcon } from './icons';
 
 import {
+  FONT_SCALE_CAPS,
   fontFamilies,
   radii,
   serifText,
@@ -27,11 +28,19 @@ import type { ResonanceCard } from '@resonance/core';
 interface ResonanceCardGroupProps {
   cards: ResonanceCard[];
   onOpenPassage?: (passageId: number) => void;
+  onOpenPastEntry?: (segmentId: string) => void;
+  pinnedCardKeys?: Set<string>;
+  onTogglePinCard?: (card: ResonanceCard) => void;
+  onDismissCard?: (card: ResonanceCard) => void;
 }
 
 export function ResonanceCardGroup({
   cards,
   onOpenPassage,
+  onOpenPastEntry,
+  pinnedCardKeys,
+  onTogglePinCard,
+  onDismissCard,
 }: ResonanceCardGroupProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -44,22 +53,35 @@ export function ResonanceCardGroup({
   const highlights = cards.filter((c) => c.kind === 'highlight');
   const past = cards.filter((c) => c.kind === 'past_entry');
 
+  const cardProps = {
+    styles,
+    colors,
+    onOpen: onOpenPassage,
+    onOpenPastEntry,
+    pinnedCardKeys,
+    onTogglePinCard,
+    onDismissCard,
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <WindIcon size={14} color={colors.resonance} />
-        <Text style={styles.headerText}>Resonance</Text>
+        <Text style={styles.headerText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          Resonance
+        </Text>
       </View>
 
       {highlights.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Your highlights & notes</Text>
+          <Text style={styles.sectionLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            Your highlights & notes
+          </Text>
           {highlights.map((card, i) => (
             <ResonanceCardItem
               key={`h-${card.highlightId ?? card.passageId}-${i}`}
               card={card}
-              styles={styles}
-              onOpen={onOpenPassage}
+              {...cardProps}
             />
           ))}
         </View>
@@ -67,13 +89,14 @@ export function ResonanceCardGroup({
 
       {scripture.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Scripture</Text>
+          <Text style={styles.sectionLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            Scripture
+          </Text>
           {scripture.map((card) => (
             <ResonanceCardItem
               key={`s-${card.passageId}`}
               card={card}
-              styles={styles}
-              onOpen={onOpenPassage}
+              {...cardProps}
             />
           ))}
         </View>
@@ -81,13 +104,14 @@ export function ResonanceCardGroup({
 
       {voices.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Voices</Text>
+          <Text style={styles.sectionLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            Voices
+          </Text>
           {voices.map((card) => (
             <ResonanceCardItem
               key={`v-${card.passageId}`}
               card={card}
-              styles={styles}
-              onOpen={onOpenPassage}
+              {...cardProps}
             />
           ))}
         </View>
@@ -95,13 +119,14 @@ export function ResonanceCardGroup({
 
       {past.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Where you were</Text>
+          <Text style={styles.sectionLabel} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            Where you were
+          </Text>
           {past.map((card, i) => (
             <ResonanceCardItem
               key={`p-${card.passageId}-${i}`}
               card={card}
-              styles={styles}
-              onOpen={onOpenPassage}
+              {...cardProps}
             />
           ))}
         </View>
@@ -115,37 +140,119 @@ export function ResonanceCardGroup({
 function ResonanceCardItem({
   card,
   styles,
+  colors,
   onOpen,
+  onOpenPastEntry,
+  pinnedCardKeys,
+  onTogglePinCard,
+  onDismissCard,
 }: {
   card: ResonanceCard;
   styles: ReturnType<typeof createStyles>;
+  colors: ThemeColors;
   onOpen?: (passageId: number) => void;
+  onOpenPastEntry?: (segmentId: string) => void;
+  pinnedCardKeys?: Set<string>;
+  onTogglePinCard?: (card: ResonanceCard) => void;
+  onDismissCard?: (card: ResonanceCard) => void;
 }): ReactNode {
-  const canOpen = card.kind !== 'past_entry' && card.passageId > 0;
+  const pastSegId =
+    card.kind === 'past_entry' && card.bookId.startsWith('journal:')
+      ? card.bookId.slice('journal:'.length)
+      : null;
+  const canOpen =
+    card.kind === 'past_entry'
+      ? Boolean(pastSegId && onOpenPastEntry)
+      : card.passageId > 0 && Boolean(onOpen);
+  const key = `${card.kind}:${card.bookId}:${card.passageId}:${card.highlightId ?? ''}`;
+  const isPinned = Boolean(
+    card.pinned || pinnedCardKeys?.has(key) || pinnedCardKeys?.has(card.source)
+  );
+
+  const handleOpen = () => {
+    if (card.kind === 'past_entry' && pastSegId) {
+      onOpenPastEntry?.(pastSegId);
+    } else if (card.passageId > 0) {
+      onOpen?.(card.passageId);
+    }
+  };
 
   return (
     <Pressable
-      onPress={() => canOpen && onOpen?.(card.passageId)}
+      onPress={handleOpen}
       disabled={!canOpen}
       style={({ pressed }) => [
         styles.card,
-        pressed && styles.cardPressed,
+        pressed && canOpen && styles.cardPressed,
       ]}
       accessibilityRole={canOpen ? 'button' : 'text'}
       accessibilityLabel={`Resonance: ${card.source}`}
     >
-      {card.provenance ? (
-        <Text style={styles.provenance} numberOfLines={1}>{card.provenance}</Text>
-      ) : null}
-      <Text style={styles.quote} numberOfLines={3}>
+      <View style={styles.topRow}>
+        {card.provenance ? (
+          <Text
+            style={styles.provenance}
+            numberOfLines={1}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            {card.provenance}
+          </Text>
+        ) : (
+          <Text
+            style={styles.sourceTop}
+            numberOfLines={1}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          >
+            {card.source}
+          </Text>
+        )}
+        {(onTogglePinCard || onDismissCard) ? (
+          <View style={styles.iconActions}>
+            {onTogglePinCard ? (
+              <Pressable
+                onPress={() => onTogglePinCard(card)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={isPinned ? 'Unpin echo' : 'Pin echo'}
+              >
+                <BookmarkIcon
+                  size={13}
+                  color={isPinned ? colors.accent : colors.textTertiary}
+                  filled={isPinned}
+                />
+              </Pressable>
+            ) : null}
+            {onDismissCard ? (
+              <Pressable
+                onPress={() => onDismissCard(card)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss echo"
+              >
+                <XIcon size={13} color={colors.textTertiary} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+      <Text style={styles.quote} numberOfLines={3} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>
         "{card.text}"
       </Text>
+      {card.why ? (
+        <Text style={styles.whyLine} numberOfLines={2} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          Why: {card.why}
+        </Text>
+      ) : null}
       {card.noteText ? (
-        <Text style={styles.noteLine} numberOfLines={2}>
+        <Text style={styles.noteLine} numberOfLines={2} maxFontSizeMultiplier={FONT_SCALE_CAPS.body}>
           Note: {card.noteText}
         </Text>
       ) : null}
-      <Text style={styles.source} numberOfLines={1}>{card.source}</Text>
+      {card.provenance ? (
+        <Text style={styles.source} numberOfLines={1} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          {card.source}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -220,5 +327,32 @@ const createStyles = (colors: ThemeColors) =>
       letterSpacing: 0.3,
       color: colors.textTertiary,
       marginTop: spacing.xs,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.xs,
+      marginBottom: 4,
+    },
+    sourceTop: {
+      flex: 1,
+      minWidth: 0,
+      fontFamily: fontFamilies.sansSemibold,
+      fontSize: 11.5,
+      color: colors.accent,
+    },
+    iconActions: {
+      flexShrink: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    whyLine: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 11.5,
+      lineHeight: 16,
+      color: colors.textTertiary,
+      marginTop: 4,
     },
   });

@@ -383,5 +383,6 @@ export function processPersonalDocument(
     quarantinedCount,
     ocrRequired: extraction.ocrRequired,
     warnings,
+    ...(extraction.coverImage ? { coverImage: extraction.coverImage } : {}),
   };
 }
