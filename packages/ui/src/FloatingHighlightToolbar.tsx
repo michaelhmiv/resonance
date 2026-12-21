@@ -156,8 +156,8 @@ const styles = StyleSheet.create({
   },
   iconBtn: {
     flexShrink: 0,
-    width: 32,
-    height: 32,
+    width: 42,
+    height: 42,
     borderRadius: radii.sm,
     alignItems: 'center',
     justifyContent: 'center',

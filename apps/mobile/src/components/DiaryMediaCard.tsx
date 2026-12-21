@@ -26,6 +26,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   setAudioModeAsync,
@@ -232,6 +233,7 @@ export function DiaryMediaCard({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [playingVideo, setPlayingVideo] = useState(false);
   const [personModalOpen, setPersonModalOpen] = useState(false);
+  const personModalKbHeight = useKeyboardHeight(personModalOpen);
   const [personQuery, setPersonQuery] = useState('');
 
   useEffect(() => {
@@ -665,8 +667,8 @@ export function DiaryMediaCard({
         onRequestClose={() => setPersonModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? personModalKbHeight : 0 }}
         >
           <Pressable
             style={styles.modalBackdrop}
@@ -790,8 +792,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.accent,
     },
     deleteIconBtn: {
-      width: 30,
-      height: 30,
+      width: 40,
+      height: 40,
       borderRadius: 15,
       alignItems: 'center',
       justifyContent: 'center',
@@ -923,7 +925,7 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: 4,
       maxWidth: '100%',
-      minHeight: 30,
+      minHeight: 38,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 999,
@@ -941,7 +943,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 3,
-      minHeight: 30,
+      minHeight: 38,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 999,
@@ -971,7 +973,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.danger,
     },
     retryPill: {
-      minHeight: 30,
+      minHeight: 38,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: radii.sm,
@@ -994,7 +996,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      minHeight: 36,
+      minHeight: 44,
       paddingVertical: 6,
     },
     detailsToggleText: {

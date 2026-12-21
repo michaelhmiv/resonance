@@ -10,6 +10,7 @@
 
 import { type ReactNode, useState, useEffect } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -79,7 +80,25 @@ export function NoteModal({
   const [draft, setDraft] = useState(initialText);
   const [tags, setTags] = useState<string[]>(initialTags);
   const [tagInput, setTagInput] = useState('');
+  const [androidKbHeight, setAndroidKbHeight] = useState(0);
   const [color, setColor] = useState<string>(resolvedInitialColor);
+
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') {
+      setAndroidKbHeight(0);
+      return;
+    }
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setAndroidKbHeight(Math.round(e.endCoordinates?.height ?? 0));
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKbHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
 
   useEffect(() => {
     if (visible) {
@@ -129,8 +148,14 @@ export function NoteModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: themeColors.overlayBackdrop,
+            paddingBottom: Platform.OS === 'android' ? androidKbHeight : 0,
+          },
+        ]}
       >
         <Pressable
           style={styles.dismissArea}
@@ -361,8 +386,8 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     flexShrink: 0,
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
@@ -391,7 +416,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 34,
+    minHeight: 40,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radii.pill,
@@ -440,7 +465,7 @@ const styles = StyleSheet.create({
   },
   tagPill: {
     maxWidth: '100%',
-    minHeight: 32,
+    minHeight: 38,
     justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -476,7 +501,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    minHeight: 38,
+    minHeight: 44,
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.sm,
   },
@@ -488,7 +513,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: radii.sm,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md + 4,

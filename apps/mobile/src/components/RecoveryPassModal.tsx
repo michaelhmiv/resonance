@@ -24,6 +24,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatCredits } from '@resonance/core';
 import {
@@ -55,6 +56,7 @@ export function RecoveryPassModal({
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  const androidKbHeight = useKeyboardHeight(visible && Platform.OS === 'android');
   const updateWalletMeta = useOpenRouterStore((s) => s.updateWalletMeta);
 
   const [inputCode, setInputCode] = useState('');
@@ -126,10 +128,13 @@ export function RecoveryPassModal({
       onRequestClose={handleDismiss}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[
           styles.screen,
-          { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+          {
+            paddingTop: Platform.OS === 'android' ? insets.top : 0,
+            paddingBottom: Platform.OS === 'android' ? androidKbHeight : 0,
+          },
         ]}
       >
         <View style={styles.header}>
@@ -275,8 +280,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.textPrimary,
     },
     closeBtn: {
-      width: 40,
-      height: 40,
+      width: 44,
+      height: 44,
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',

@@ -878,7 +878,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accent,
     },
     ghostBtn: {
-      minHeight: 30,
+      minHeight: 38,
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: radii.sm,
@@ -893,7 +893,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.textSecondary,
     },
     openPill: {
-      minHeight: 30,
+      minHeight: 38,
       paddingHorizontal: 11,
       paddingVertical: 5,
       borderRadius: radii.sm,
@@ -907,7 +907,7 @@ function createStyles(colors: ThemeColors) {
     },
     iconBtn: {
       minWidth: 30,
-      minHeight: 30,
+      minHeight: 38,
       alignItems: 'center',
       justifyContent: 'center',
     },

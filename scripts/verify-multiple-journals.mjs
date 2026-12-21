@@ -246,47 +246,47 @@ try {
   assert.ok(mig8.sql.includes('CREATE TABLE IF NOT EXISTS journals'), 'Migration v8 creates journals table');
   assert.ok(mig8.sql.includes("ADD COLUMN journal_id TEXT NOT NULL DEFAULT 'main'"), 'Migration v8 adds journal_id column');
 
-  // ── 6. JournalScreen tap-to-type wiring (FlashList types + focus retry) ────
+  // ── 6. JournalScreen ground-up text entry & caret-tracking wiring ─────────
   const journalScreenSrc = fs.readFileSync(
     'apps/mobile/src/screens/JournalScreen.tsx',
     'utf8'
   );
-  assert.ok(
-    journalScreenSrc.includes('getItemType'),
-    'JournalScreen FlashList must declare getItemType so recycled cells stay homogeneous'
+  const textBlockSrc = fs.readFileSync(
+    'apps/mobile/src/components/JournalTextBlock.tsx',
+    'utf8'
   );
   assert.ok(
-    journalScreenSrc.includes("'date_divider'") &&
-      journalScreenSrc.includes("'verse_day'") &&
-      journalScreenSrc.includes("return 'media'") &&
-      journalScreenSrc.includes("'text_active'") &&
-      journalScreenSrc.includes("'text_static'"),
-    'getItemType must distinguish date_divider, verse_day, media, static text and the active text segment'
+    journalScreenSrc.includes('<ScrollView') &&
+      journalScreenSrc.includes('<JournalTextBlock') &&
+      !journalScreenSrc.includes('FlashList'),
+    'JournalScreen must host live text editing in ScrollView + JournalTextBlock instead of recycled FlashList cells'
   );
   assert.ok(
-    journalScreenSrc.includes('requestAnimationFrame(tryFocus)'),
-    'ActiveSegmentInput must retry focus on an animation frame (a single mount-only focus() is dropped when the recycled Android view is not ready)'
+    textBlockSrc.includes('defaultValue={localTextRef.current}') &&
+      !textBlockSrc.includes('value={segment.text'),
+    'JournalTextBlock must use uncontrolled defaultValue so Enter and typing never round-trip or flicker'
   );
   assert.ok(
-    journalScreenSrc.includes('hasFocusedRef'),
-    'ActiveSegmentInput focus retries must stop once onFocus confirms the input took focus'
+    journalScreenSrc.includes('paddingBottom: keyboardHeight > 0 ? keyboardHeight : 0') &&
+      journalScreenSrc.includes('ensureCaretVisible'),
+    'JournalScreen must apply keyboardHeight padding on Android+iOS and auto-scroll the active caret into view'
+  );
+  assert.ok(
+    journalScreenSrc.includes('flushAllDrafts'),
+    'JournalScreen must flush buffered text drafts before backgrounding, switching journals, or entering selection mode'
   );
   assert.ok(
     journalScreenSrc.includes('handleEmptyAreaPress'),
     'JournalScreen must wire the empty-area tap target below the last segment (handleEmptyAreaPress)'
   );
   assert.ok(
-    focusSrc.includes('focusNonce: state.focusNonce + 1') &&
-      journalScreenSrc.includes('focusNonce'),
-    'focusManager and JournalScreen must bump and observe focusNonce so repeat taps re-open a dismissed keyboard'
-  );
-  assert.ok(
     journalScreenSrc.includes('keyboardShouldPersistTaps="handled"'),
-    'JournalScreen FlashList must set keyboardShouldPersistTaps="handled" so controls fire on first tap'
+    'JournalScreen ScrollView must set keyboardShouldPersistTaps="handled" so controls fire on first tap'
   );
   assert.ok(
-    journalScreenSrc.includes('onSelectionChange'),
-    'ActiveSegmentInput must track selection changes so Backspace only merges at offset 0'
+    textBlockSrc.includes('onSelectionChange') &&
+      textBlockSrc.includes('onBackspaceAtStart'),
+    'JournalTextBlock must track selection changes so Backspace only merges at offset 0'
   );
   assert.ok(
     journalScreenSrc.includes('footerMinHeight'),

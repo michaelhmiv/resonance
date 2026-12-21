@@ -426,7 +426,6 @@ export function DiaryCaptureBar({
                   onPress={() => void startVoiceRecording()}
                   disabled={busy}
                   style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                  hitSlop={4}
                   accessibilityRole="button"
                   accessibilityLabel="Record voice diary note"
                 >
@@ -440,7 +439,6 @@ export function DiaryCaptureBar({
                     onPress={() => setPickerSheet('photo')}
                     disabled={busy}
                     style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                    hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Add diary photo"
                   >
@@ -451,7 +449,6 @@ export function DiaryCaptureBar({
                     onPress={() => setPickerSheet('video')}
                     disabled={busy}
                     style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-                    hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Add diary video"
                   >
@@ -577,9 +574,9 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       elevation: 4,
     },
     floatingCircle: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 46,
+      height: 46,
+      borderRadius: 23,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: pillSurface,
@@ -596,9 +593,9 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       color: colors.accent,
     },
     iconBtn: {
-      width: 42,
-      height: 40,
-      borderRadius: 20,
+      width: 46,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -660,16 +657,16 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       gap: 6,
     },
     recIconBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
     },
     recSaveCircle: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: colors.accent,
@@ -691,9 +688,9 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       color: colors.textPrimary,
     },
     sheetCloseBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
       flexShrink: 0,
