@@ -12,6 +12,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -93,6 +94,7 @@ export function BookDrawerModal({
   const themeColors = useThemeColors();
   const [tab, setTab] = useState<BookDrawerTab>(initialTab);
   const [tocQuery, setTocQuery] = useState('');
+  const [androidKbHeight, setAndroidKbHeight] = useState(0);
   const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [collapsedParents, setCollapsedParents] = useState<Set<string>>(new Set());
 
@@ -139,13 +141,36 @@ export function BookDrawerModal({
     [totalChapters]
   );
 
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') {
+      setAndroidKbHeight(0);
+      return;
+    }
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setAndroidKbHeight(Math.round(e.endCoordinates?.height ?? 0));
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKbHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
+
   const listBottomPad = spacing.xxl + Math.max(0, bottomInset);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.backdrop, { backgroundColor: themeColors.overlayBackdrop }]}
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: themeColors.overlayBackdrop,
+            paddingBottom: Platform.OS === 'android' ? androidKbHeight : 0,
+          },
+        ]}
       >
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Close book drawer" />
         <View
@@ -556,8 +581,8 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     flexShrink: 0,
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
@@ -631,8 +656,8 @@ const styles = StyleSheet.create({
   },
   accordionBtn: {
     flexShrink: 0,
-    width: 34,
-    height: 34,
+    width: 42,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -683,7 +708,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 34,
+    minHeight: 40,
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: radii.pill,
@@ -758,8 +783,8 @@ const styles = StyleSheet.create({
   },
   removeBmBtn: {
     flexShrink: 0,
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

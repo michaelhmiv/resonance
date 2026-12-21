@@ -109,7 +109,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     actionBtn: {
       flexShrink: 0,
-      minHeight: 32,
+      minHeight: 40,
       justifyContent: 'center',
       paddingVertical: 4,
     },

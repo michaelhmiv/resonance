@@ -1,9 +1,9 @@
 /**
  * Journal screen — the primary writing & Multimodal Life Diary surface.
  *
- * A continuous, auto-saving document rendered as a FlashList of typed
- * segments. Only one text segment is editable at a time; all others are
- * static rendered cells.
+ * A continuous, auto-saving document rendered in a ScrollView of typed
+ * segments using uncontrolled native JournalTextBlock inputs for flicker-free
+ * 1-tap editing and automatic caret-above-keyboard scrolling.
  *
  * When a user opts into BYOK OpenRouter in Settings, the Journal quietly
  * unlocks Voice notes, Photo memories, Video memories, People tagging,
@@ -24,6 +24,7 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -32,8 +33,9 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -79,6 +81,11 @@ import {
   searchDiarySemantic,
 } from '../embedding/resonanceService';
 import { DiaryCaptureBar } from '../components/DiaryCaptureBar';
+import {
+  JournalTextBlock,
+  type JournalTextBlockHandle,
+} from '../components/JournalTextBlock';
+import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import { DiaryMediaCard } from '../components/DiaryMediaCard';
 import {
   HeaderEngineDownloadPill,
@@ -92,7 +99,7 @@ import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
 import { MoveToJournalSheet } from '../components/MoveToJournalSheet';
 import type { TabParamList } from '../navigation/RootNavigator';
 
-// ── Item types for the FlashList ─────────────────────────────────────────────
+// ── Item types for the journal canvas ────────────────────────────────────────
 
 type ListItem =
   | { kind: 'segment'; segment: JournalSegment }
@@ -103,9 +110,22 @@ type DiaryFilter = 'all' | 'text' | 'voice' | 'photo' | 'video';
 
 // ── Component ───────────────────────────────────────────────────────────────
 
+const STREAM_WINDOW_STEP = 48;
+
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
 export function JournalScreen(): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
+  const readingStyle = useReadingTextStyle();
   const insets = useSafeAreaInsets();
   const db = useDbStore((s) => s.connection);
   const status = useDbStore((s) => s.status);
@@ -138,14 +158,11 @@ export function JournalScreen(): ReactNode {
   const deleteSegment = useJournalStore((s) => s.deleteSegment);
 
   const activeSegmentId = useFocusStore((s) => s.activeSegmentId);
-  const focusNonce = useFocusStore((s) => s.focusNonce);
-  const keyboardHeight = useFocusStore((s) => s.keyboardHeight);
   const focusSegment = useFocusStore((s) => s.focusSegment);
   const blur = useFocusStore((s) => s.blur);
-  const setCursorPosition = useFocusStore((s) => s.setCursorPosition);
   const handleChangeText = useFocusStore((s) => s.handleChangeText);
   const handleBackspace = useFocusStore((s) => s.handleBackspace);
-  const initKeyboardListeners = useFocusStore((s) => s.initKeyboardListeners);
+  const keyboardHeight = useKeyboardHeight();
 
   const hasOpenRouterKey = useOpenRouterStore((s) => s.hasKey);
   const routingMode = useOpenRouterStore((s) => s.routingMode);
@@ -162,9 +179,15 @@ export function JournalScreen(): ReactNode {
 
   const navigation = useNavigation();
   const route = useRoute<RouteProp<TabParamList, 'Journal'>>();
-  const listRef = useRef<FlashListRef<ListItem>>(null);
-  const selectionCollapsedRef = useRef(true);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const inputHandlesRef = useRef<Map<string, JournalTextBlockHandle>>(new Map());
+  const itemYRef = useRef<Map<string, number>>(new Map());
+  const scrollOffsetRef = useRef(0);
+  const viewportHeightRef = useRef(0);
+  const lastCaretYRef = useRef<number | null>(null);
   const [listHeight, setListHeight] = useState(0);
+  const [autoFocusSegmentId, setAutoFocusSegmentId] = useState<string | null>(null);
+  const [streamWindowCount, setStreamWindowCount] = useState(STREAM_WINDOW_STEP);
 
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -236,11 +259,86 @@ export function JournalScreen(): ReactNode {
     }
   }, [route.params?.filterPersonId, allPeople]);
 
-  // ── Keyboard listeners ─────────────────────────────────────────────────
+  const registerInputHandle = useCallback(
+    (segmentId: string, handle: JournalTextBlockHandle | null) => {
+      if (handle) {
+        inputHandlesRef.current.set(segmentId, handle);
+      } else {
+        inputHandlesRef.current.delete(segmentId);
+      }
+    },
+    []
+  );
+
+  const flushAllDrafts = useCallback(() => {
+    for (const handle of inputHandlesRef.current.values()) {
+      handle.flushDraft();
+    }
+  }, []);
+
+  const ensureCaretVisible = useCallback(
+    (caretY: number, animated = true) => {
+      lastCaretYRef.current = caretY;
+      const vpH = viewportHeightRef.current;
+      if (vpH <= 0) return;
+      const bottomClearance = diaryMediaUnlocked ? 112 : 68;
+      const topClearance = 28;
+      const currentY = scrollOffsetRef.current;
+      const visibleBottom = currentY + vpH - bottomClearance;
+      const visibleTop = currentY + topClearance;
+
+      if (caretY > visibleBottom) {
+        const targetY = Math.max(0, caretY - (vpH - bottomClearance));
+        scrollViewRef.current?.scrollTo({ y: targetY, animated });
+      } else if (caretY < visibleTop) {
+        const targetY = Math.max(0, caretY - topClearance);
+        scrollViewRef.current?.scrollTo({ y: targetY, animated });
+      }
+    },
+    [diaryMediaUnlocked]
+  );
+
+  const handleCaretPositionY = useCallback(
+    (_segmentId: string, caretY: number) => {
+      ensureCaretVisible(caretY, true);
+    },
+    [ensureCaretVisible]
+  );
+
+  const handleAutoFocusConsumed = useCallback((segmentId: string) => {
+    setAutoFocusSegmentId((prev) => (prev === segmentId ? null : prev));
+  }, []);
+
   useEffect(() => {
-    const unsub = initKeyboardListeners();
-    return unsub;
-  }, [initKeyboardListeners]);
+    if (keyboardHeight <= 0) return;
+    const timer = setTimeout(() => {
+      const activeId = useFocusStore.getState().activeSegmentId;
+      const handle = activeId ? inputHandlesRef.current.get(activeId) : null;
+      const caretY = handle ? handle.getCaretY() : lastCaretYRef.current;
+      if (caretY != null) {
+        ensureCaretVisible(caretY, true);
+      }
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [keyboardHeight, ensureCaretVisible]);
+
+  useEffect(() => {
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        flushAllDrafts();
+      }
+    });
+    const navBlurUnsub = navigation.addListener('blur', flushAllDrafts);
+    return () => {
+      appSub.remove();
+      navBlurUnsub();
+    };
+  }, [navigation, flushAllDrafts]);
+
+  useEffect(() => {
+    setStreamWindowCount(STREAM_WINDOW_STEP);
+    itemYRef.current.clear();
+  }, [activeJournalId, activePageId]);
 
   const archivedJournalIds = useMemo(() => {
     const set = new Set<string>();
@@ -350,20 +448,23 @@ export function JournalScreen(): ReactNode {
 
   const handleSelectJournal = useCallback(
     (journalId: string) => {
+      flushAllDrafts();
+      Keyboard.dismiss();
       blur();
       setSelectedIds(new Set());
       setActiveJournal(journalId);
     },
-    [blur, setActiveJournal]
+    [flushAllDrafts, blur, setActiveJournal]
   );
 
   const enterSelectionMode = useCallback(
     (segmentId: string) => {
-      // Mid-edit safety (Req 6): blur active TextInput before entering selection mode
+      flushAllDrafts();
+      Keyboard.dismiss();
       blur();
       setSelectedIds(new Set([segmentId]));
     },
-    [blur]
+    [flushAllDrafts, blur]
   );
 
   const toggleSelectSegment = useCallback((segmentId: string) => {
@@ -539,6 +640,8 @@ export function JournalScreen(): ReactNode {
       headerTitle: () => (
         <Pressable
           onPress={() => {
+            flushAllDrafts();
+            Keyboard.dismiss();
             blur();
             setSwitcherOpen(true);
           }}
@@ -647,7 +750,8 @@ export function JournalScreen(): ReactNode {
           page_id: activeBinderPageId,
         });
         insertSegment(seg);
-        setTimeout(() => focusSegment(seg.id, 0), 100);
+        focusSegment(seg.id, 0);
+        setAutoFocusSegmentId(seg.id);
       }
       return;
     }
@@ -673,7 +777,8 @@ export function JournalScreen(): ReactNode {
       insertSegment(seg);
       lastAutoScrolledKeyRef.current = scrollKey;
       if (remainingCount === 0) {
-        setTimeout(() => focusSegment(seg.id, 0), 100);
+        focusSegment(seg.id, 0);
+        setAutoFocusSegmentId(seg.id);
       } else if (!searchVisible && !filterPerson) {
         setPendingScrollSegmentId(seg.id);
       }
@@ -721,30 +826,7 @@ export function JournalScreen(): ReactNode {
     [searchVisible, filterPerson, activeJournalSegments]
   );
 
-  const listExtraData = useMemo(
-    () => ({
-      activeSegmentId,
-      focusNonce,
-      mediaBySegmentId,
-      selectedIds,
-      selectionMode,
-      isCrossJournalSearch,
-      journalNameById,
-      showEmptyPrompt,
-      colors,
-    }),
-    [
-      activeSegmentId,
-      focusNonce,
-      mediaBySegmentId,
-      selectedIds,
-      selectionMode,
-      isCrossJournalSearch,
-      journalNameById,
-      showEmptyPrompt,
-      colors,
-    ]
-  );
+
 
   // ── Filter & Search segments (scoped per Req 7) ────────────────────────
   const visibleSegments = useMemo(() => {
@@ -816,8 +898,19 @@ export function JournalScreen(): ReactNode {
   ]);
 
   visibleSegmentsRef.current = visibleSegments;
+  const isSearchActive = Boolean(
+    isCrossJournalSearch || searchQuery.trim().length > 0 || filterPerson || activeFilter !== 'all'
+  );
+  const hiddenEarlierCount =
+    !isBinderJournal && !isSearchActive && visibleSegments.length > streamWindowCount
+      ? visibleSegments.length - streamWindowCount
+      : 0;
+  const windowedSegments = useMemo(
+    () => (hiddenEarlierCount > 0 ? visibleSegments.slice(hiddenEarlierCount) : visibleSegments),
+    [visibleSegments, hiddenEarlierCount]
+  );
   const omitDateDividers = Boolean(isBinderJournal && activePage && !isCrossJournalSearch);
-  const items: ListItem[] = useBuildItems(visibleSegments, omitDateDividers);
+  const items: ListItem[] = useBuildItems(windowedSegments, omitDateDividers);
 
   const handleOpenEchoCard = useCallback(
     (card: ResonanceCard) => {
@@ -902,20 +995,27 @@ export function JournalScreen(): ReactNode {
 
   useEffect(() => {
     if (!pendingScrollSegmentId) return;
-    const idx = items.findIndex(
-      (it) => it.kind === 'segment' && it.segment.id === pendingScrollSegmentId
+    const targetId = pendingScrollSegmentId;
+    const fullIdx = visibleSegments.findIndex((s) => s.id === targetId);
+    if (fullIdx >= 0 && fullIdx < hiddenEarlierCount) {
+      setStreamWindowCount(visibleSegments.length - fullIdx + STREAM_WINDOW_STEP);
+      return;
+    }
+    const inItems = items.some(
+      (it) => it.kind === 'segment' && it.segment.id === targetId
     );
-    if (idx >= 0) {
+    if (inItems) {
       setPendingScrollSegmentId(null);
       setTimeout(() => {
-        try {
-          listRef.current?.scrollToIndex({ index: idx, animated: true });
-        } catch {
-          // ignore out-of-range scroll during rapid list update
+        const y = itemYRef.current.get(targetId);
+        if (y != null) {
+          scrollViewRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+        } else {
+          scrollViewRef.current?.scrollToEnd({ animated: true });
         }
-      }, 120);
+      }, 100);
     }
-  }, [pendingScrollSegmentId, items]);
+  }, [pendingScrollSegmentId, items, visibleSegments, hiddenEarlierCount]);
 
   const handleContinueWriting = useCallback(() => {
     if (isActiveJournalArchived) return;
@@ -925,7 +1025,8 @@ export function JournalScreen(): ReactNode {
       page_id: activePage?.id ?? null,
     });
     insertSegment(seg);
-    setTimeout(() => focusSegment(seg.id, 0), 80);
+    focusSegment(seg.id, 0);
+    setAutoFocusSegmentId(seg.id);
   }, [
     isActiveJournalArchived,
     allActiveJournalSegments.length,
@@ -955,12 +1056,22 @@ export function JournalScreen(): ReactNode {
       setTodayDate(nowDate);
     }
     const last = activeJournalSegments[activeJournalSegments.length - 1];
-    if (isBinderJournal) {
-      if (last && isTextSegment(last)) {
-        focusSegment(last.id, (last.text ?? '').length);
+    const focusExistingOrCreate = (seg: JournalSegment | undefined) => {
+      if (seg && isTextSegment(seg)) {
+        focusSegment(seg.id, (seg.text ?? '').length);
+        const handle = inputHandlesRef.current.get(seg.id);
+        if (handle) {
+          handle.focus(true);
+        } else {
+          setAutoFocusSegmentId(seg.id);
+        }
       } else {
         handleContinueWriting();
       }
+    };
+
+    if (isBinderJournal) {
+      focusExistingOrCreate(last);
       return;
     }
     const { todayTailTextSegmentId } = resolveStreamTodayState(
@@ -968,7 +1079,7 @@ export function JournalScreen(): ReactNode {
       nowDate
     );
     if (todayTailTextSegmentId && last && last.id === todayTailTextSegmentId) {
-      focusSegment(last.id, (last.text ?? '').length);
+      focusExistingOrCreate(last);
     } else {
       handleContinueWriting();
     }
@@ -1008,7 +1119,7 @@ export function JournalScreen(): ReactNode {
     <View
       style={[
         styles.container,
-        { paddingBottom: Platform.OS === 'ios' && keyboardHeight > 0 ? keyboardHeight : 0 },
+        { paddingBottom: keyboardHeight > 0 ? keyboardHeight : 0 },
       ]}
     >
       {/* ── Archived read-only banner (Req 8) ─────────────────────── */}
@@ -1191,7 +1302,7 @@ export function JournalScreen(): ReactNode {
         </View>
       ) : null}
 
-      {/* ── Quiet Binder Index OR Focused Page Header + FlashList ──── */}
+      {/* ── Quiet Binder Index OR Focused Page Header + Canvas ─────── */}
       {showingBinderIndex && activeJournal ? (
         <BinderIndexView
           journal={activeJournal}
@@ -1223,6 +1334,8 @@ export function JournalScreen(): ReactNode {
               <View style={styles.binderPageNavRow}>
                 <Pressable
                   onPress={() => {
+                    flushAllDrafts();
+                    Keyboard.dismiss();
                     blur();
                     setSelectedIds(new Set());
                     setActivePage(null);
@@ -1280,71 +1393,89 @@ export function JournalScreen(): ReactNode {
           ) : null}
 
       {(() => {
-        // FlashList v2 sizes ListFooterComponent to its intrinsic height (flex: 1
-        // does not stretch to the viewport), so we compute a deterministic height
-        // from the measured container so the entire blank page — including around
-        // "Whatever is real." — is one seamless tap-to-write hitbox.
         const footerMinHeight =
           items.length <= 4
-            ? Math.max(300, listHeight > 0 ? listHeight - 136 : 420)
-            : 240;
-        const footerBottomPad = diaryMediaUnlocked ? 116 : 72;
+            ? Math.max(280, listHeight > 0 ? listHeight - 140 : 380)
+            : 200;
+        const footerBottomPad = diaryMediaUnlocked ? 124 : 84;
+        const canDirectEdit =
+          !selectionMode && !isCrossJournalSearch && !isActiveJournalArchived;
+
+        const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+          scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+        };
 
         return (
           <View
             style={styles.listFlex}
             onLayout={(e) => {
               const h = Math.round(e.nativeEvent.layout.height);
-              if (h > 0 && Math.abs(h - listHeight) > 4) {
-                setListHeight(h);
+              if (h > 0) {
+                viewportHeightRef.current = h;
+                if (Math.abs(h - listHeight) > 4) {
+                  setListHeight(h);
+                }
               }
             }}
           >
-            <FlashList
-              ref={listRef}
-              data={items}
-              extraData={listExtraData}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              keyExtractor={(item, index) => {
-                if (item.kind === 'segment') return `seg-${item.segment.id}`;
-                if (item.kind === 'verse_day') return `vod-${item.parentDate}`;
-                return `dd-${item.parentDate}-${index}`;
-              }}
-              getItemType={(item) => {
-                // Keep recycled cells homogeneous: the active TextInput must never
-                // be recycled into (or out of) a static/card row — on Android that
-                // recycling race drops the focus() call and the tap goes nowhere.
-                if (item.kind === 'date_divider') return 'date_divider';
-                if (item.kind === 'verse_day') return 'verse_day';
-                const seg = item.segment;
-                if (isMediaSegment(seg)) return 'media';
-                const isActiveSeg =
-                  !selectionMode &&
-                  !isCrossJournalSearch &&
-                  !isActiveJournalArchived &&
-                  seg.id === activeSegmentId;
-                return isActiveSeg ? 'text_active' : 'text_static';
-              }}
+            <ScrollView
+              ref={scrollViewRef}
+              style={styles.listFlex}
               contentContainerStyle={styles.listContent}
-              renderItem={({ item }) => {
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+              scrollEventThrottle={16}
+              onScroll={handleScroll}
+              showsVerticalScrollIndicator
+            >
+              {hiddenEarlierCount > 0 ? (
+                <View style={styles.loadEarlierWrap}>
+                  <Pressable
+                    onPress={() =>
+                      setStreamWindowCount((c) => c + STREAM_WINDOW_STEP)
+                    }
+                    style={({ pressed }) => [
+                      styles.loadEarlierBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show earlier entries, ${hiddenEarlierCount} more`}
+                  >
+                    <Feather name="chevron-up" size={15} color={colors.accent} />
+                    <Text style={styles.loadEarlierText}>
+                      Show earlier entries ({hiddenEarlierCount} more)
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {items.map((item, index) => {
                 if (item.kind === 'date_divider') {
+                  const firstSegOfDay = windowedSegments.find(
+                    (s) => s.parent_date === item.parentDate
+                  );
                   return (
                     <Pressable
-                      onPress={
-                        !selectionMode && !isCrossJournalSearch && !isActiveJournalArchived
-                          ? handleEmptyAreaPress
+                      key={`dd-${item.parentDate}-${index}`}
+                      onLongPress={
+                        firstSegOfDay && !selectionMode && !isCrossJournalSearch
+                          ? () => enterSelectionMode(firstSegOfDay.id)
                           : undefined
                       }
+                      delayLongPress={450}
                       style={styles.rowHorizontalPad}
                     >
                       <DateDivider label={item.label} styles={styles} />
                     </Pressable>
                   );
                 }
+
                 if (item.kind === 'verse_day') {
                   return (
-                    <View style={styles.rowHorizontalPad}>
+                    <View
+                      key={`vod-${item.parentDate}`}
+                      style={styles.rowHorizontalPad}
+                    >
                       <VerseOfDayCard
                         reference={item.ref}
                         text={item.text}
@@ -1410,123 +1541,125 @@ export function JournalScreen(): ReactNode {
                   );
                 };
 
-                // Multimodal Life Diary cards (Voice, Photo, Video)
                 if (isMediaSegment(seg)) {
                   const mediaItem = mediaBySegmentId[seg.id];
                   if (!mediaItem) return null;
-                  return wrapSelectable(
-                    <View style={selectionMode ? undefined : styles.rowHorizontalPad}>
-                      <DiaryMediaCard
-                        item={mediaItem}
-                        onSelectPerson={(p) => {
-                          setFilterPerson(p);
-                          setSearchVisible(true);
-                        }}
-                        onTriggerEchoes={(txt) =>
-                          void handleTriggerEchoes(txt, {
-                            segmentId: seg.id,
-                            segmentType: mediaItem.kind,
-                          })
-                        }
-                        onLongPress={() => enterSelectionMode(seg.id)}
-                        selectionMode={selectionMode}
-                        onToggleSelect={() => toggleSelectSegment(seg.id)}
-                      />
+                  return (
+                    <View
+                      key={`seg-${seg.id}`}
+                      style={styles.segmentSpacer}
+                      onLayout={(e) => {
+                        itemYRef.current.set(seg.id, e.nativeEvent.layout.y);
+                      }}
+                    >
+                      {wrapSelectable(
+                        <View style={selectionMode ? undefined : styles.rowHorizontalPad}>
+                          <DiaryMediaCard
+                            item={mediaItem}
+                            onSelectPerson={(p) => {
+                              setFilterPerson(p);
+                              setSearchVisible(true);
+                            }}
+                            onTriggerEchoes={(txt) =>
+                              void handleTriggerEchoes(txt, {
+                                segmentId: seg.id,
+                                segmentType: mediaItem.kind,
+                              })
+                            }
+                            onLongPress={() => enterSelectionMode(seg.id)}
+                            selectionMode={selectionMode}
+                            onToggleSelect={() => toggleSelectSegment(seg.id)}
+                          />
+                        </View>
+                      )}
                     </View>
                   );
                 }
 
                 if (!isTextSegment(seg)) return null;
 
-                const isActive =
-                  !selectionMode &&
-                  !isCrossJournalSearch &&
-                  !isActiveJournalArchived &&
-                  seg.id === activeSegmentId;
-                if (isActive) {
+                if (canDirectEdit) {
                   return (
-                    <View style={styles.rowHorizontalPad}>
-                      <ActiveSegmentInput
+                    <View
+                      key={`seg-${seg.id}`}
+                      style={styles.segmentSpacer}
+                      onLayout={(e) => {
+                        itemYRef.current.set(seg.id, e.nativeEvent.layout.y);
+                      }}
+                    >
+                      <JournalTextBlock
                         segment={seg}
-                        focusNonce={focusNonce}
-                        showPlaceholder={!showEmptyPrompt}
+                        fontSize={readingStyle.fontSize ?? 18}
+                        lineHeight={readingStyle.lineHeight ?? 28}
                         colors={colors}
-                        styles={styles}
-                        onChangeText={(text) => handleChangeText(seg.id, text)}
-                        onSelectionChange={(start, end) => {
-                          selectionCollapsedRef.current = start === end;
-                          setCursorPosition(start);
-                        }}
-                        onKeyPress={(e) => {
-                          // Only trigger boundary merge when Backspace is pressed
-                          // with a collapsed caret at offset 0. Multiline TextInput
-                          // handles Enter natively via onChangeText.
-                          if (
-                            e.nativeEvent.key === 'Backspace' &&
-                            selectionCollapsedRef.current &&
-                            useFocusStore.getState().getCursorPosition() === 0
-                          ) {
-                            handleBackspace(
-                              seg.id,
-                              useFocusStore.getState().getCursorPosition()
-                            );
+                        showPlaceholder={!showEmptyPrompt}
+                        shouldAutoFocus={autoFocusSegmentId === seg.id}
+                        onAutoFocusConsumed={handleAutoFocusConsumed}
+                        registerHandle={registerInputHandle}
+                        onSyncText={handleChangeText}
+                        onFocusSegment={(id) => {
+                          if (useFocusStore.getState().activeSegmentId !== id) {
+                            focusSegment(id, undefined);
                           }
                         }}
-                        onFocus={() => {
-                          if (useFocusStore.getState().activeSegmentId !== seg.id) {
-                            focusSegment(seg.id, undefined);
-                          }
-                        }}
+                        onBlurSegment={() => {}}
+                        onBackspaceAtStart={(id) => handleBackspace(id, 0)}
+                        onCaretPositionY={handleCaretPositionY}
                       />
                     </View>
                   );
                 }
 
-                return wrapSelectable(
-                  <Pressable
-                    onPress={() => {
-                      if (selectionMode) {
-                        toggleSelectSegment(seg.id);
-                        return;
-                      }
-                      if (isCrossJournalSearch) {
-                        handleJumpToSearchHit(seg);
-                        return;
-                      }
-                      if (isActiveJournalArchived) return;
-                      focusSegment(seg.id, (seg.text ?? '').length);
+                return (
+                  <View
+                    key={`seg-${seg.id}`}
+                    style={styles.segmentSpacer}
+                    onLayout={(e) => {
+                      itemYRef.current.set(seg.id, e.nativeEvent.layout.y);
                     }}
-                    onLongPress={() => enterSelectionMode(seg.id)}
-                    delayLongPress={240}
-                    style={({ pressed }) => [
-                      styles.staticRowHit,
-                      selectionMode && styles.staticRowHitSelectable,
-                      pressed && styles.staticRowPressed,
-                    ]}
                   >
-                    <StaticSegmentText text={seg.text ?? ''} styles={styles} />
-                  </Pressable>
+                    {wrapSelectable(
+                      <Pressable
+                        onPress={() => {
+                          if (selectionMode) {
+                            toggleSelectSegment(seg.id);
+                            return;
+                          }
+                          if (isCrossJournalSearch) {
+                            handleJumpToSearchHit(seg);
+                            return;
+                          }
+                        }}
+                        onLongPress={() => enterSelectionMode(seg.id)}
+                        delayLongPress={450}
+                        style={({ pressed }) => [
+                          styles.staticRowHit,
+                          selectionMode && styles.staticRowHitSelectable,
+                          pressed && styles.staticRowPressed,
+                        ]}
+                      >
+                        <StaticSegmentText text={seg.text ?? ''} styles={styles} />
+                      </Pressable>
+                    )}
+                  </View>
                 );
-              }}
-              ItemSeparatorComponent={() => <View style={{ height: spacing.xs }} />}
-              ListFooterComponent={
-                <Pressable
-                  onPress={handleEmptyAreaPress}
-                  style={[
-                    styles.footerTapArea,
-                    { minHeight: footerMinHeight, paddingBottom: footerBottomPad },
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Tap to write below the last entry"
-                >
-                  {lastVisibleIsMedia && !isActiveJournalArchived ? (
-                    <Text style={styles.continueWritingText}>Continue writing…</Text>
-                  ) : null}
-                </Pressable>
-              }
-            />
+              })}
 
-            {/* ── Empty state placeholder (taps fall straight through to footerTapArea) */}
+              <Pressable
+                onPress={handleEmptyAreaPress}
+                style={[
+                  styles.footerTapArea,
+                  { minHeight: footerMinHeight, paddingBottom: footerBottomPad },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Tap to write below the last entry"
+              >
+                {lastVisibleIsMedia && !isActiveJournalArchived ? (
+                  <Text style={styles.continueWritingText}>Continue writing…</Text>
+                ) : null}
+              </Pressable>
+            </ScrollView>
+
             {showEmptyPrompt && (
               <View style={styles.emptyOverlay} pointerEvents="none">
                 <Text style={styles.emptyText}>
@@ -1576,7 +1709,7 @@ export function JournalScreen(): ReactNode {
           onTriggerEchoes={(txt) => void handleTriggerEchoes(txt)}
           onMediaAdded={() => {
             setTimeout(() => {
-              listRef.current?.scrollToEnd({ animated: true });
+              scrollViewRef.current?.scrollToEnd({ animated: true });
             }, 180);
           }}
         />
@@ -1805,96 +1938,7 @@ function formatDateLabel(parentDate: string): string {
   return formatDateLong(date);
 }
 
-// ── Active segment input ───────────────────────────────────────────────────
-
 type JournalStyles = ReturnType<typeof createStyles>;
-
-interface ActiveSegmentInputProps {
-  segment: JournalSegment;
-  focusNonce: number;
-  showPlaceholder: boolean;
-  colors: ThemeColors;
-  styles: JournalStyles;
-  onChangeText: (text: string) => void;
-  onSelectionChange: (start: number, end: number) => void;
-  onKeyPress: (e: { nativeEvent: { key: string } }) => void;
-  onFocus: () => void;
-}
-
-function ActiveSegmentInput({
-  segment,
-  focusNonce,
-  showPlaceholder,
-  colors,
-  styles,
-  onChangeText,
-  onSelectionChange,
-  onKeyPress,
-  onFocus,
-}: ActiveSegmentInputProps): ReactNode {
-  const inputRef = useRef<TextInput>(null);
-  const hasFocusedRef = useRef(false);
-  const readingStyle = useReadingTextStyle();
-
-  // Focus must be reliable on Android: a freshly mounted (or FlashList-recycled)
-  // TextInput silently drops a focus() call that lands before its native view
-  // is ready, AND dismissing the keyboard leaves `activeSegmentId` unchanged.
-  // Depending on `[segment.id, focusNonce]` retries focus (immediate + animation
-  // frame + short timeout) on every explicit tap, stopping once onFocus confirms.
-  useEffect(() => {
-    if (inputRef.current?.isFocused?.()) {
-      hasFocusedRef.current = true;
-      return;
-    }
-    hasFocusedRef.current = false;
-    const tryFocus = () => {
-      if (!hasFocusedRef.current) inputRef.current?.focus();
-    };
-    tryFocus();
-    const raf = requestAnimationFrame(tryFocus);
-    const timer = setTimeout(tryFocus, 150);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(timer);
-    };
-  }, [segment.id, focusNonce]);
-
-  return (
-    <TextInput
-      ref={inputRef}
-      style={[
-        styles.activeInput,
-        { fontSize: readingStyle.fontSize, lineHeight: readingStyle.lineHeight },
-      ]}
-      value={segment.text ?? ''}
-      onChangeText={onChangeText}
-      onSelectionChange={(e) => {
-        onSelectionChange(
-          e.nativeEvent.selection.start,
-          e.nativeEvent.selection.end
-        );
-      }}
-      onKeyPress={onKeyPress as never}
-      onFocus={() => {
-        hasFocusedRef.current = true;
-        onFocus();
-      }}
-      onBlur={() => {
-        hasFocusedRef.current = false;
-      }}
-      onLayout={() => {
-        if (!hasFocusedRef.current) inputRef.current?.focus();
-      }}
-      multiline
-      textAlignVertical="top"
-      placeholder={showPlaceholder ? '…' : ''}
-      placeholderTextColor={colors.placeholder}
-      autoCapitalize="sentences"
-      autoCorrect
-      scrollEnabled={false}
-    />
-  );
-}
 
 // ── Static segment text ─────────────────────────────────────────────────────
 
@@ -1987,8 +2031,34 @@ const createStyles = (colors: ThemeColors) =>
     rowHorizontalPad: {
       paddingHorizontal: layout.screenPaddingX,
     },
-    staticRowHit: {
+    segmentSpacer: {
+      marginBottom: spacing.xs,
+    },
+    loadEarlierWrap: {
+      alignItems: 'center',
+      paddingHorizontal: layout.screenPaddingX,
+      paddingBottom: spacing.sm,
+    },
+    loadEarlierBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
       minHeight: 44,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    loadEarlierText: {
+      fontFamily: fontFamilies.sansMedium,
+      fontSize: 13,
+      color: colors.accent,
+    },
+    staticRowHit: {
+      minHeight: 48,
       paddingVertical: 6,
       paddingHorizontal: layout.screenPaddingX,
       justifyContent: 'center',
@@ -2000,7 +2070,7 @@ const createStyles = (colors: ThemeColors) =>
       opacity: 0.7,
     },
     emptyStaticSpacer: {
-      minHeight: 36,
+      minHeight: 44,
     },
     footerTapArea: {
       paddingTop: spacing.md,
@@ -2017,7 +2087,7 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       gap: 5,
       maxWidth: 165,
-      minHeight: 38,
+      minHeight: 44,
     },
     headerTitleText: {
       fontFamily: fontFamilies.serifSemibold,
@@ -2071,7 +2141,7 @@ const createStyles = (colors: ThemeColors) =>
       marginRight: spacing.md,
     },
     headerTextBtn: {
-      minHeight: 36,
+      minHeight: 44,
       justifyContent: 'center',
       paddingHorizontal: 4,
     },
@@ -2207,12 +2277,13 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+      minHeight: 44,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
       borderRadius: radii.sm,
       paddingHorizontal: spacing.sm,
-      paddingVertical: 9,
+      paddingVertical: 8,
     },
     searchInput: {
       flex: 1,
@@ -2247,7 +2318,7 @@ const createStyles = (colors: ThemeColors) =>
       letterSpacing: 0.2,
     },
     filterPill: {
-      minHeight: 32,
+      minHeight: 38,
       justifyContent: 'center',
       paddingHorizontal: 12,
       paddingVertical: 6,
@@ -2373,9 +2444,9 @@ const createStyles = (colors: ThemeColors) =>
     },
     echoCloseBtn: {
       flexShrink: 0,
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2481,6 +2552,8 @@ const createStyles = (colors: ThemeColors) =>
       gap: 4,
       flexShrink: 1,
       minWidth: 0,
+      minHeight: 40,
+      paddingVertical: 6,
     },
     binderBackText: {
       fontFamily: fontFamilies.sansMedium,
@@ -2492,8 +2565,9 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      paddingHorizontal: spacing.sm,
-      paddingVertical: 4,
+      minHeight: 40,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 8,
       borderRadius: radii.pill,
       backgroundColor: colors.surface,
       borderWidth: StyleSheet.hairlineWidth,
@@ -2508,8 +2582,9 @@ const createStyles = (colors: ThemeColors) =>
       fontFamily: fontFamilies.serifSemibold,
       fontSize: 22,
       lineHeight: 28,
+      minHeight: 44,
       color: colors.textPrimary,
-      paddingVertical: 2,
+      paddingVertical: 8,
       paddingHorizontal: 0,
     },
   });

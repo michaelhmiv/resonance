@@ -301,8 +301,8 @@ function createStyles(colors: ThemeColors) {
       marginTop: 2,
     },
     closeBtn: {
-      width: 40,
-      height: 40,
+      width: 44,
+      height: 44,
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
@@ -432,7 +432,7 @@ function createStyles(colors: ThemeColors) {
     },
     inlineSaveBtn: {
       minWidth: 58,
-      minHeight: 34,
+      minHeight: 42,
       paddingHorizontal: 14,
       paddingVertical: 6,
       borderRadius: radii.sm,
@@ -449,8 +449,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.surface,
     },
     iconCancelBtn: {
-      width: 34,
-      height: 34,
+      width: 42,
+      height: 42,
       alignItems: 'center',
       justifyContent: 'center',
     },

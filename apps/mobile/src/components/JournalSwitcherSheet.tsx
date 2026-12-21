@@ -639,8 +639,8 @@ function createStyles(colors: ThemeColors) {
       letterSpacing: 0.3,
     },
     closeBtn: {
-      width: 40,
-      height: 40,
+      width: 44,
+      height: 44,
       borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
@@ -738,8 +738,8 @@ function createStyles(colors: ThemeColors) {
       textAlign: 'right',
     },
     moreBtn: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
@@ -748,7 +748,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accentSoft,
     },
     moreBtnSpacer: {
-      width: 36,
+      width: 44,
     },
     actionTray: {
       flexDirection: 'row',
@@ -765,7 +765,7 @@ function createStyles(colors: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      minHeight: 38,
+      minHeight: 44,
       paddingVertical: 6,
       paddingHorizontal: 8,
       borderRadius: radii.sm,
@@ -869,7 +869,7 @@ function createStyles(colors: ThemeColors) {
     },
     inlineSaveBtn: {
       minWidth: 64,
-      minHeight: 34,
+      minHeight: 42,
       paddingHorizontal: 14,
       paddingVertical: 6,
       borderRadius: radii.sm,
@@ -886,8 +886,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.surface,
     },
     iconCancelBtn: {
-      width: 34,
-      height: 34,
+      width: 42,
+      height: 42,
       alignItems: 'center',
       justifyContent: 'center',
     },

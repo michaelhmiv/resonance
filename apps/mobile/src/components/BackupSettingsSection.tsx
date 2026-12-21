@@ -23,6 +23,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   fontFamilies,
@@ -145,6 +146,7 @@ export function BackupSettingsSection(): ReactNode {
     fileUri?: string;
     manifest: BackupManifest | DriveRemoteManifest;
   } | null>(null);
+  const modalKbHeight = useKeyboardHeight(encryptModalOpen || exportModalOpen || restorePreview !== null);
   const [restoreSecret, setRestoreSecret] = useState('');
   const [restoreApplySettings, setRestoreApplySettings] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
@@ -737,8 +739,8 @@ export function BackupSettingsSection(): ReactNode {
         }}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
         >
           <Pressable
             style={[
@@ -881,8 +883,8 @@ export function BackupSettingsSection(): ReactNode {
         onRequestClose={() => setExportModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
         >
           <Pressable
             style={[
@@ -967,8 +969,8 @@ export function BackupSettingsSection(): ReactNode {
         onRequestClose={() => setRestorePreview(null)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
         >
           <Pressable
             style={[

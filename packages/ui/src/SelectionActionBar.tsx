@@ -384,8 +384,8 @@ const styles = StyleSheet.create({
   },
   dismissBtn: {
     flexShrink: 0,
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
@@ -404,7 +404,7 @@ const styles = StyleSheet.create({
   },
   rangeChip: {
     minWidth: 36,
-    minHeight: 34,
+    minHeight: 42,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: radii.sm,
@@ -468,7 +468,7 @@ const styles = StyleSheet.create({
   styleToggle: {
     flexShrink: 0,
     minWidth: 46,
-    minHeight: 36,
+    minHeight: 42,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: radii.sm,
@@ -489,7 +489,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 36,
+    minHeight: 42,
     paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: radii.pill,

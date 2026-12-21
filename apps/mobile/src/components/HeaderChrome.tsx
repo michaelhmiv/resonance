@@ -64,7 +64,7 @@ export function HeaderIconButton({
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={6}
+      hitSlop={2}
       style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
@@ -102,16 +102,16 @@ export const headerChromeStyles = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 4,
     marginRight: spacing.sm,
   },
 });
 
 const styles = StyleSheet.create({
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

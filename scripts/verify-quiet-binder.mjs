@@ -421,9 +421,10 @@ function main() {
       'utf8'
     );
     assert.ok(
-      journalScreenSrc.includes('extraData={listExtraData}') &&
-        journalScreenSrc.includes('const listExtraData = useMemo('),
-      'JournalScreen.tsx must memoize FlashList extraData with useMemo'
+      journalScreenSrc.includes('new WeakMap<ThemeColors') &&
+        journalScreenSrc.includes('<JournalTextBlock') &&
+        journalScreenSrc.includes('useKeyboardHeight'),
+      'JournalScreen.tsx must cache styles with WeakMap and use JournalTextBlock + useKeyboardHeight'
     );
     assert.ok(
       !journalScreenSrc.includes('} = useJournalStore();') &&

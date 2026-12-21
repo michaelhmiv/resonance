@@ -18,6 +18,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import {
   getSegmentPageId,
   isMediaSegment,
@@ -90,6 +91,7 @@ export function BinderIndexView({
 }: BinderIndexViewProps): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
+  const keyboardHeight = useKeyboardHeight();
 
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(
     () => new Set()
@@ -436,7 +438,7 @@ export function BinderIndexView({
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, keyboardHeight > 0 && { paddingBottom: keyboardHeight + 48 }]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
@@ -859,8 +861,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.surface,
     },
     iconCancelBtn: {
-      width: 32,
-      height: 32,
+      width: 40,
+      height: 40,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -925,8 +927,8 @@ function createStyles(colors: ThemeColors) {
       gap: 4,
     },
     sectionIconBtn: {
-      width: 28,
-      height: 28,
+      width: 40,
+      height: 40,
       borderRadius: radii.sm,
       alignItems: 'center',
       justifyContent: 'center',
@@ -977,8 +979,8 @@ function createStyles(colors: ThemeColors) {
       color: colors.textTertiary,
     },
     moreBtn: {
-      width: 28,
-      height: 28,
+      width: 40,
+      height: 40,
       borderRadius: radii.sm,
       alignItems: 'center',
       justifyContent: 'center',
