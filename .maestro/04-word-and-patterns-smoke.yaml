@@ -2,7 +2,7 @@ appId: app.resonance.journal
 ---
 - launchApp
 - extendedWaitUntil:
-    visible: "Main Journal"
+    visible: "Word"
     timeout: 45000
 - runFlow:
     when:
@@ -17,13 +17,13 @@ appId: app.resonance.journal
 # Switch to Word tab and verify scrollable reader/library renders cleanly
 - tapOn: "Word"
 - extendedWaitUntil:
-    visible: ".*"
+    visible: "Patterns"
     timeout: 15000
 - scroll
 # Switch to Patterns tab and verify zero crash/ANR/blank screen
 - tapOn: "Patterns"
 - extendedWaitUntil:
-    visible: ".*"
+    visible: "Journal"
     timeout: 15000
 # Return to Journal tab cleanly
 - tapOn: "Journal"

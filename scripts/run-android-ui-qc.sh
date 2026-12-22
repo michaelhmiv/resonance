@@ -7,6 +7,7 @@ set -euo pipefail
 
 OUT_DIR="${1:-qc-artifacts}"
 export PATH="$HOME/.maestro/bin:$PATH"
+export MAESTRO_CLI_NO_ANALYTICS=1
 
 mkdir -p "$OUT_DIR"
 LOG_FILE="${OUT_DIR}/qc-run.log"
@@ -17,9 +18,24 @@ capture_logs() {
   echo "[qc] Capturing adb logcat into ${OUT_DIR}/logcat.txt..."
   adb logcat -d > "${OUT_DIR}/logcat.txt" 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
-    local summary
-    summary="$(tail -n 20 "$LOG_FILE" | tr '\r\n' ' ' | sed 's/  */ /g' | cut -c1-900)"
-    echo "::error::Android UI QC failed (exit ${rc}): ${summary}"
+    if [ -f "${OUT_DIR}/maestro-report.xml" ]; then
+      python3 - "${OUT_DIR}/maestro-report.xml" <<'PY' || true
+import sys, xml.etree.ElementTree as ET
+tree = ET.parse(sys.argv[1])
+root = tree.getroot()
+for tc in root.iter("testcase"):
+    fail = tc.find("failure")
+    if fail is not None:
+        msg = ((fail.attrib.get("message") or "") + " " + (fail.text or "")).replace("\n", " ").strip()[:500]
+        print(f"::error::Maestro flow FAILED [{tc.attrib.get('name')}]: {msg}")
+    else:
+        print(f"::notice::Maestro flow PASSED [{tc.attrib.get('name')}]")
+PY
+    else
+      local summary
+      summary="$(tail -n 20 "$LOG_FILE" | tr '\r\n' ' ' | sed 's/  */ /g' | cut -c1-900)"
+      echo "::error::Android UI QC failed before JUnit report (exit ${rc}): ${summary}"
+    fi
   fi
 }
 trap capture_logs EXIT

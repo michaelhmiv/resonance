@@ -16,7 +16,9 @@ appId: app.resonance.journal
       - tapOn: "Done"
 # Open Journal Switcher and create a Quiet Binder journal
 - tapOn: "Main Journal"
-- assertVisible: "New journal"
+- extendedWaitUntil:
+    visible: "New journal"
+    timeout: 15000
 - tapOn: "New journal"
 - tapOn: "Quiet Binder"
 - tapOn: "Journal name.*"
@@ -25,11 +27,24 @@ appId: app.resonance.journal
 - extendedWaitUntil:
     visible: "QC Binder"
     timeout: 15000
+- hideKeyboard
 # Add a page in Quiet Binder, type text, and navigate back cleanly
-- assertVisible: "New page"
+- extendedWaitUntil:
+    visible: "New page"
+    timeout: 15000
 - tapOn: "New page"
 - inputText: "Quiet Binder smoke check"
+- hideKeyboard
 - back
 - extendedWaitUntil:
     visible: "QC Binder"
+    timeout: 15000
+# Switch back to Main Journal so subsequent flows start in a clean state
+- tapOn: "QC Binder"
+- extendedWaitUntil:
+    visible: "Main Journal"
+    timeout: 15000
+- tapOn: "Main Journal"
+- extendedWaitUntil:
+    visible: "Main Journal"
     timeout: 15000

@@ -18,7 +18,19 @@ appId: app.resonance.journal
     direction: DOWN
     timeout: 30000
 - tapOn: "SEED_TODAY_ANCHOR"
-- inputText: "\nLine one typing check\nLine two typing check\nLine three typing check\n\n"
+# Wait for JournalTextBlock + JournalKeyboardBar to focus cleanly
+- extendedWaitUntil:
+    visible: "Done"
+    timeout: 15000
+- pressKey: Enter
+- inputText: "Line one typing check"
+- pressKey: Enter
+- inputText: "Line two typing check"
+- pressKey: Enter
+- inputText: "Line three typing check"
+- pressKey: Enter
+- pressKey: Enter
 # If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1
-- assertVisible: "Line three typing check"
-- assertNotVisible: "SEED_OLDEST_DAY_ANCHOR"
+- assertVisible: ".*Line three typing check.*"
+- assertNotVisible: ".*SEED_OLDEST_DAY_ANCHOR.*"
+- tapOn: "Done"
