@@ -157,6 +157,7 @@ export function JournalKeyboardBar({
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
+          style={styles.toolsScrollView}
           contentContainerStyle={styles.toolsScroll}
         >
           <Pressable
@@ -310,6 +311,10 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       height: 44,
     },
+    toolsScrollView: {
+      flex: 1,
+      minWidth: 0,
+    },
     toolsScroll: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -334,6 +339,7 @@ function createStyles(colors: ThemeColors) {
       marginHorizontal: 4,
     },
     doneWrap: {
+      flexShrink: 0,
       paddingHorizontal: spacing.sm,
       borderLeftWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
