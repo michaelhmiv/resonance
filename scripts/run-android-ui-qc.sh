@@ -82,10 +82,12 @@ if os.path.exists(ui_xml_path):
             txt = (node.attrib.get("text") or "").strip()
             desc = (node.attrib.get("content-desc") or "").strip()
             cls = (node.attrib.get("class") or "").split(".")[-1]
+            bounds = node.attrib.get("bounds") or ""
             if txt or desc:
-                val = (txt or desc).replace("\n", "\\n")[:40]
-                labels.append(f"{cls}[{val}]")
-        print(f"::notice::[{name}] IME={ime_state[:140]} | UI={' | '.join(labels[:35])[:450]}")
+                val = (txt or desc).replace("\n", "\\n")[:30]
+                labels.append(f"{cls}[{val}]{bounds}")
+        tail = " | ".join(labels[-20:])
+        print(f"::notice::[{name}] BOTTOM-UI: {tail[:500]}")
     except Exception as exc:
         print(f"::notice::[{name}] UI parse error: {exc}")
 PY
