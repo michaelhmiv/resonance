@@ -1,13 +1,16 @@
 appId: app.resonance.journal
 ---
 - launchApp
-# Dismiss first-launch Offline Resonance Engine sheet if present
+# Wait for React Native + seeded SQLite journal to finish booting
+- extendedWaitUntil:
+    visible: "Main Journal"
+    timeout: 45000
+# Dismiss first-launch Offline Resonance Engine sheet if still present
 - runFlow:
     when:
       visible: "Not now.*"
     commands:
       - tapOn: "Not now.*"
-- assertVisible: "Main Journal"
 # Scroll to Today at the bottom of the seeded 12-day journal
 - scrollUntilVisible:
     element:

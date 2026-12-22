@@ -5,8 +5,6 @@
 set -euo pipefail
 
 PKG="app.resonance.journal"
-DB_DIR="/data/data/${PKG}/files/SQLite"
-DB_REMOTE="${DB_DIR}/resonance.db"
 WORK_DIR="/tmp/resonance-seed"
 
 rm -rf "$WORK_DIR"
@@ -19,10 +17,13 @@ adb wait-for-device
 echo "[seed] Launching ${PKG} once so expo-sqlite creates and migrates resonance.db..."
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 
-# Poll up to 90s for resonance.db to appear and complete schema migrations
+# Poll up to 120s for resonance.db to appear and complete schema migrations
 READY=0
-for i in $(seq 1 30); do
-  if adb shell "[ -f '${DB_REMOTE}' ]" >/dev/null 2>&1; then
+DB_REMOTE=""
+for i in $(seq 1 40); do
+  FOUND="$(adb shell "find /data/data/${PKG} -name 'resonance.db' 2>/dev/null | head -n 1" | tr -d '\r\n')"
+  if [ -n "$FOUND" ]; then
+    DB_REMOTE="$FOUND"
     adb pull "$DB_REMOTE" "${WORK_DIR}/probe.db" >/dev/null 2>&1 || true
     adb pull "${DB_REMOTE}-wal" "${WORK_DIR}/probe.db-wal" >/dev/null 2>&1 || true
     adb pull "${DB_REMOTE}-shm" "${WORK_DIR}/probe.db-shm" >/dev/null 2>&1 || true
@@ -43,18 +44,19 @@ except Exception:
 PY
     then
       READY=1
-      echo "[seed] Database ready after $((i * 3))s."
+      echo "[seed] Database ready at ${DB_REMOTE} after $((i * 3))s."
       break
     fi
   fi
   sleep 3
 done
 
-if [ "$READY" -ne 1 ]; then
-  echo "::error::Timed out waiting for ${DB_REMOTE} to initialize schema v11." >&2
+if [ "$READY" -ne 1 ] || [ -z "$DB_REMOTE" ]; then
+  echo "::error::Timed out waiting for resonance.db under /data/data/${PKG} to initialize schema v11." >&2
   exit 1
 fi
 
+DB_DIR="$(dirname "$DB_REMOTE")"
 echo "[seed] Force-stopping ${PKG} before modifying SQLite..."
 adb shell am force-stop "$PKG"
 sleep 1
@@ -72,6 +74,14 @@ import sys
 db_path = sys.argv[1]
 conn = sqlite3.connect(db_path)
 cur = conn.cursor()
+
+# Pre-dismiss the first-launch Offline Resonance Engine prompt so Maestro flows test the Journal directly
+cur.execute(
+    """
+    INSERT OR REPLACE INTO app_settings (key, value)
+    VALUES ('offline_engine_prompt_dismissed', 'true')
+    """
+)
 
 # Ensure Main Journal exists
 cur.execute(

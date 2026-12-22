@@ -9,10 +9,18 @@ OUT_DIR="${1:-qc-artifacts}"
 export PATH="$HOME/.maestro/bin:$PATH"
 
 mkdir -p "$OUT_DIR"
+LOG_FILE="${OUT_DIR}/qc-run.log"
+: > "$LOG_FILE"
 
 capture_logs() {
+  local rc=$?
   echo "[qc] Capturing adb logcat into ${OUT_DIR}/logcat.txt..."
   adb logcat -d > "${OUT_DIR}/logcat.txt" 2>/dev/null || true
+  if [ "$rc" -ne 0 ]; then
+    local summary
+    summary="$(tail -n 20 "$LOG_FILE" | tr '\r\n' ' ' | sed 's/  */ /g' | cut -c1-900)"
+    echo "::error::Android UI QC failed (exit ${rc}): ${summary}"
+  fi
 }
 trap capture_logs EXIT
 
@@ -23,14 +31,14 @@ if [ -z "$APK" ] || [ ! -f "$APK" ]; then
   echo "::error::No release APK found under apps/mobile/android/app/build/outputs/apk/release/" >&2
   exit 1
 fi
-echo "[qc] Installing APK: ${APK}"
-adb install -r "$APK"
+echo "[qc] Installing APK: ${APK}" | tee -a "$LOG_FILE"
+adb install -r "$APK" 2>&1 | tee -a "$LOG_FILE"
 
 # Seed multi-day SQLite fixture so scroll/caret tests run on a populated stream
-bash scripts/seed-emulator-journal.sh
+bash scripts/seed-emulator-journal.sh 2>&1 | tee -a "$LOG_FILE"
 
-echo "[qc] Maestro version: $(maestro --version)"
+echo "[qc] Maestro version: $(maestro --version)" | tee -a "$LOG_FILE"
 maestro test .maestro/ \
   --format junit \
   --output "${OUT_DIR}/maestro-report.xml" \
-  --debug-output "${OUT_DIR}/maestro-debug"
+  --debug-output "${OUT_DIR}/maestro-debug" 2>&1 | tee -a "$LOG_FILE"
