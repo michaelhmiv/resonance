@@ -13,6 +13,11 @@ appId: app.resonance.journal
     direction: DOWN
     timeout: 30000
 - tapOn: ".*SEED_TODAY_ANCHOR.*"
+- runFlow:
+    when:
+      notVisible: "Done.*"
+    commands:
+      - tapOn: ".*SEED_TODAY_ANCHOR.*"
 # Verify JournalKeyboardBar is visible above the soft keyboard
 - extendedWaitUntil:
     visible: "Done.*"

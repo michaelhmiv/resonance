@@ -14,8 +14,14 @@ appId: app.resonance.journal
       text: ".*SEED_TODAY_ANCHOR.*"
     direction: DOWN
     timeout: 30000
+# First tap switches focus-gated RichJournalSegmentView -> JournalTextBlock
 - tapOn: ".*SEED_TODAY_ANCHOR.*"
-# Wait for JournalTextBlock to focus and soft keyboard + toolbar to appear
+# Second tap directly on the mounted EditText ensures Android opens the soft IME
+- runFlow:
+    when:
+      notVisible: "Done.*"
+    commands:
+      - tapOn: ".*SEED_TODAY_ANCHOR.*"
 - extendedWaitUntil:
     visible: "Done.*"
     timeout: 10000

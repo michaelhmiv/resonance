@@ -26,11 +26,22 @@ appId: app.resonance.journal
 - extendedWaitUntil:
     visible: ".*QC Binder.*"
     timeout: 10000
-# Add a page in Quiet Binder, type text, and navigate back cleanly
+# Add a page in Quiet Binder, tap the blank page to start writing, and navigate back cleanly
 - extendedWaitUntil:
     visible: "New page"
     timeout: 10000
 - tapOn: "New page"
+- extendedWaitUntil:
+    visible: "Whatever is real.*"
+    timeout: 10000
+- tapOn:
+    point: "50%,35%"
+- runFlow:
+    when:
+      notVisible: "Done.*"
+    commands:
+      - tapOn:
+          point: "50%,35%"
 - extendedWaitUntil:
     visible: "Done.*"
     timeout: 10000

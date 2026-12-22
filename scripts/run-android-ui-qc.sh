@@ -52,13 +52,20 @@ maestro test .maestro/ \
 MAESTRO_STATUS=$?
 set -e
 
+if [ "$MAESTRO_STATUS" -ne 0 ]; then
+  IME_STATE="$(adb shell dumpsys input_method 2>/dev/null | grep -E 'mInputShown|mShowRequested|mCurId|mHaveConnection' | tr '\n' ' ' | tr -d '\r' || true)"
+  echo "::notice::IME dumpsys: ${IME_STATE:0:400}"
+  adb shell uiautomator dump /sdcard/qc-ui.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/qc-ui.xml "${OUT_DIR}/qc-ui.xml" >/dev/null 2>&1 || true
+fi
+
 if [ -f "${OUT_DIR}/maestro-report.xml" ]; then
   echo "[qc] Maestro JUnit summary:"
   cat "${OUT_DIR}/maestro-report.xml"
-  python3 - "${OUT_DIR}/maestro-report.xml" "${OUT_DIR}/maestro-debug" "$ACTIVE_IME" "$IMES" <<'PY' || true
-import glob, json, os, sys, xml.etree.ElementTree as ET
+  python3 - "${OUT_DIR}/maestro-report.xml" "${OUT_DIR}/qc-ui.xml" "$ACTIVE_IME" "$IMES" <<'PY' || true
+import os, sys, xml.etree.ElementTree as ET
 
-report_path, debug_dir, active_ime, imes = sys.argv[1:5]
+report_path, ui_xml_path, active_ime, imes = sys.argv[1:5]
 tree = ET.parse(report_path)
 failed_any = False
 for tc in tree.findall(".//testcase"):
@@ -71,23 +78,19 @@ for tc in tree.findall(".//testcase"):
     else:
         print(f"::notice::Maestro flow PASSED [{name}]")
 
-if failed_any:
-    ime_list = " ".join(imes.split())
-    print(f"::notice::Emulator IME diagnostics: active={active_ime} available=[{ime_list}]")
-    # Surface visible text/accessibility labels from the newest Maestro debug JSON if available
-    cmd_files = sorted(glob.glob(os.path.join(debug_dir, "**", "commands-*.json"), recursive=True))
-    if cmd_files:
-        try:
-            with open(cmd_files[-1], "r", encoding="utf-8") as fh:
-                cmds = json.load(fh)
-            tail = []
-            for entry in cmds[-6:]:
-                cmd = entry.get("command") or {}
-                meta = entry.get("metadata") or {}
-                tail.append(f"{list(cmd.keys())}:{meta.get('status')}")
-            print(f"::notice::Last Maestro commands ({os.path.basename(cmd_files[-1])}): {' -> '.join(tail)}")
-        except Exception as exc:
-            print(f"::notice::Could not parse Maestro debug commands: {exc}")
+if failed_any and os.path.exists(ui_xml_path):
+    try:
+        ui = ET.parse(ui_xml_path)
+        labels = []
+        for node in ui.findall(".//node"):
+            txt = (node.attrib.get("text") or "").strip()
+            desc = (node.attrib.get("content-desc") or "").strip()
+            cls = (node.attrib.get("class") or "").split(".")[-1]
+            if txt or desc:
+                labels.append(f"{cls}[{txt or desc}]")
+        print(f"::notice::UI hierarchy labels: {' | '.join(labels[:40])[:500]}")
+    except Exception as exc:
+        print(f"::notice::UI XML parse error: {exc}")
 PY
 fi
 
