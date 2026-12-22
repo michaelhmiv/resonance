@@ -13,18 +13,19 @@ appId: app.resonance.journal
     direction: DOWN
     timeout: 30000
 - tapOn: ".*SEED_TODAY_ANCHOR.*"
-- runFlow:
-    when:
-      notVisible: "Done.*"
-    commands:
-      - tapOn: ".*SEED_TODAY_ANCHOR.*"
 # Verify JournalKeyboardBar is visible above the soft keyboard
 - extendedWaitUntil:
-    visible: "Done.*"
+    visible:
+      id: "journal-keyboard-done"
     timeout: 10000
-- assertVisible: "Bullet list"
-- assertVisible: "Undo"
+- assertVisible:
+    id: "journal-keyboard-bullet"
+- assertVisible:
+    id: "journal-keyboard-undo"
 # Insert a bullet via the keyboard toolbar and dismiss cleanly via Done
-- tapOn: "Bullet list"
-- tapOn: "Done.*"
-- assertNotVisible: "Done.*"
+- tapOn:
+    id: "journal-keyboard-bullet"
+- tapOn:
+    id: "journal-keyboard-done"
+- assertNotVisible:
+    id: "journal-keyboard-done"

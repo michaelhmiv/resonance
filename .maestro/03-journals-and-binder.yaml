@@ -8,9 +8,11 @@ appId: app.resonance.journal
       - tapOn: "Not now.*"
 - runFlow:
     when:
-      visible: "Done.*"
+      visible:
+        id: "journal-keyboard-done"
     commands:
-      - tapOn: "Done.*"
+      - tapOn:
+          id: "journal-keyboard-done"
 - assertVisible: ".*Resonance.*"
 # Open Journal Switcher and create a Quiet Binder journal
 - tapOn: ".*Resonance.*"
@@ -37,10 +39,12 @@ appId: app.resonance.journal
 - tapOn:
     point: "50%,75%"
 - extendedWaitUntil:
-    visible: "Done.*"
+    visible:
+      id: "journal-keyboard-done"
     timeout: 10000
 - inputText: "Quiet Binder smoke check"
-- tapOn: "Done.*"
+- tapOn:
+    id: "journal-keyboard-done"
 - tapOn: "Back to binder index"
 - extendedWaitUntil:
     visible: "New page"

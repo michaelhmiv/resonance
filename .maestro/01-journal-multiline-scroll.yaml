@@ -16,14 +16,10 @@ appId: app.resonance.journal
     timeout: 30000
 # First tap switches focus-gated RichJournalSegmentView -> JournalTextBlock
 - tapOn: ".*SEED_TODAY_ANCHOR.*"
-# Second tap directly on the mounted EditText ensures Android opens the soft IME
-- runFlow:
-    when:
-      notVisible: "Done.*"
-    commands:
-      - tapOn: ".*SEED_TODAY_ANCHOR.*"
+# Wait for JournalKeyboardBar to appear above the soft keyboard
 - extendedWaitUntil:
-    visible: "Done.*"
+    visible:
+      id: "journal-keyboard-done"
     timeout: 10000
 - pressKey: Enter
 - inputText: "Line one typing check"

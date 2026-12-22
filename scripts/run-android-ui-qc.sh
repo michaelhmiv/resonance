@@ -59,12 +59,11 @@ for flow in .maestro/*.yaml; do
     echo "::notice::Maestro flow PASSED [${name}]"
   else
     OVERALL_STATUS=1
-    adb shell uiautomator dump /sdcard/qc-ui.xml >/dev/null 2>&1 || true
-    adb pull /sdcard/qc-ui.xml "${OUT_DIR}/ui-${name}.xml" >/dev/null 2>&1 || true
-    python3 - "${OUT_DIR}/maestro-${name}.xml" "${OUT_DIR}/ui-${name}.xml" "$name" <<'PY' || true
+    MAESTRO_HIER="$(maestro hierarchy 2>/dev/null | grep -i -E 'done|bullet|undo|journal-keyboard|line three' | head -n 8 | tr '\n' ' ' || true)"
+    python3 - "${OUT_DIR}/maestro-${name}.xml" "$name" "$MAESTRO_HIER" <<'PY' || true
 import os, sys, xml.etree.ElementTree as ET
 
-report_path, ui_xml_path, name = sys.argv[1:4]
+report_path, name, mhier = sys.argv[1:4]
 msg = "failed"
 if os.path.exists(report_path):
     tree = ET.parse(report_path)
@@ -72,28 +71,8 @@ if os.path.exists(report_path):
     if f is not None:
         msg = (f.attrib.get("message") or f.text or "failed").strip().replace("\n", " | ")
 print(f"::error::Maestro flow FAILED [{name}]: {msg[:400]}")
-
-if os.path.exists(ui_xml_path):
-    try:
-        ui = ET.parse(ui_xml_path)
-        labels = []
-        done_hits = []
-        for node in ui.findall(".//node"):
-            txt = (node.attrib.get("text") or "").strip()
-            desc = (node.attrib.get("content-desc") or "").strip()
-            cls = (node.attrib.get("class") or "").split(".")[-1]
-            bounds = node.attrib.get("bounds") or ""
-            vis = node.attrib.get("visible-to-user") or ""
-            if txt or desc:
-                val = (txt or desc).replace("\n", "\\n")[:30]
-                entry = f"{cls}[{val}]{bounds}"
-                labels.append(entry)
-                if "done" in txt.lower() or "done" in desc.lower():
-                    done_hits.append(f"{cls}[t={txt}|d={desc}|v={vis}]{bounds}")
-        tail = " | ".join(labels[-8:])
-        print(f"::notice::[{name}] TAIL-8: {tail[:450]} || DONE-HITS: {' ; '.join(done_hits)[:250]}")
-    except Exception as exc:
-        print(f"::notice::[{name}] UI parse error: {exc}")
+if mhier.strip():
+    print(f"::notice::[{name}] maestro-hierarchy: {mhier[:450]}")
 PY
   fi
 done
