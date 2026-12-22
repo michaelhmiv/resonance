@@ -62,16 +62,13 @@ for flow in .maestro/*.yaml; do
     OVERALL_STATUS=1
     if [ "$DIAG_DONE" -eq 0 ]; then
       DIAG_DONE=1
-      WIN_IME="$(adb shell dumpsys window windows 2>/dev/null | grep -A 6 'Window #.*InputMethod' | tr '\n' ' ' | tr -d '\r' || true)"
-      echo "::notice::WIN-IME: ${WIN_IME:0:450}"
       maestro hierarchy > "${OUT_DIR}/maestro-hierarchy.txt" 2>&1 || true
       python3 - "${OUT_DIR}/maestro-hierarchy.txt" <<'PY' || true
 import sys
 txt = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
 lines = txt.splitlines()
-head = " | ".join(l.strip() for l in lines[:6])
-hits = [l.strip() for l in lines if any(k in l.lower() for k in ("done", "bullet", "undo", "journal-keyboard", "resonance", "latin"))]
-print(f"::notice::MAESTRO-HIER len={len(txt)} head={head[:200]} || hits={' | '.join(hits[:6])[:300]}")
+hits = [l.strip() for l in lines if any(k in l.lower() for k in ("seed", "line ", "typing", "today", "day "))]
+print(f"::notice::MAESTRO-TEXT-HITS: {' | '.join(hits[:8])[:450]}")
 PY
     fi
     python3 - "${OUT_DIR}/maestro-${name}.xml" "$name" <<'PY' || true

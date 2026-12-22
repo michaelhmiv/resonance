@@ -29,7 +29,7 @@ appId: app.resonance.journal
 - inputText: "Line three typing check"
 - pressKey: Enter
 - pressKey: Enter
-# Use (?s) DOTALL so .* matches across newlines inside the multiline TextInput.
+# Match across newlines in multiline EditText via [\s\S]*.
 # If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1.
-- assertVisible: "(?s).*Line three typing check.*"
-- assertNotVisible: "(?s).*SEED_OLDEST_DAY_ANCHOR.*"
+- assertVisible: "[\\s\\S]*Line three typing check[\\s\\S]*"
+- assertNotVisible: "[\\s\\S]*SEED_OLDEST_DAY_ANCHOR[\\s\\S]*"
