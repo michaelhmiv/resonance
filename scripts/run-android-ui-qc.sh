@@ -59,13 +59,12 @@ for flow in .maestro/*.yaml; do
     echo "::notice::Maestro flow PASSED [${name}]"
   else
     OVERALL_STATUS=1
-    IME_STATE="$(adb shell dumpsys input_method 2>/dev/null | grep -E 'mInputShown|mShowRequested|mCurId' | tr '\n' ' ' | tr -d '\r' || true)"
     adb shell uiautomator dump /sdcard/qc-ui.xml >/dev/null 2>&1 || true
     adb pull /sdcard/qc-ui.xml "${OUT_DIR}/ui-${name}.xml" >/dev/null 2>&1 || true
-    python3 - "${OUT_DIR}/maestro-${name}.xml" "${OUT_DIR}/ui-${name}.xml" "$name" "$IME_STATE" <<'PY' || true
+    python3 - "${OUT_DIR}/maestro-${name}.xml" "${OUT_DIR}/ui-${name}.xml" "$name" <<'PY' || true
 import os, sys, xml.etree.ElementTree as ET
 
-report_path, ui_xml_path, name, ime_state = sys.argv[1:5]
+report_path, ui_xml_path, name = sys.argv[1:4]
 msg = "failed"
 if os.path.exists(report_path):
     tree = ET.parse(report_path)
@@ -78,16 +77,21 @@ if os.path.exists(ui_xml_path):
     try:
         ui = ET.parse(ui_xml_path)
         labels = []
+        done_hits = []
         for node in ui.findall(".//node"):
             txt = (node.attrib.get("text") or "").strip()
             desc = (node.attrib.get("content-desc") or "").strip()
             cls = (node.attrib.get("class") or "").split(".")[-1]
             bounds = node.attrib.get("bounds") or ""
+            vis = node.attrib.get("visible-to-user") or ""
             if txt or desc:
                 val = (txt or desc).replace("\n", "\\n")[:30]
-                labels.append(f"{cls}[{val}]{bounds}")
-        tail = " | ".join(labels[-20:])
-        print(f"::notice::[{name}] BOTTOM-UI: {tail[:500]}")
+                entry = f"{cls}[{val}]{bounds}"
+                labels.append(entry)
+                if "done" in txt.lower() or "done" in desc.lower():
+                    done_hits.append(f"{cls}[t={txt}|d={desc}|v={vis}]{bounds}")
+        tail = " | ".join(labels[-8:])
+        print(f"::notice::[{name}] TAIL-8: {tail[:450]} || DONE-HITS: {' ; '.join(done_hits)[:250]}")
     except Exception as exc:
         print(f"::notice::[{name}] UI parse error: {exc}")
 PY
