@@ -268,8 +268,14 @@ try {
   );
   assert.ok(
     journalScreenSrc.includes('paddingBottom: keyboardHeight > 0 ? keyboardHeight : 0') &&
-      journalScreenSrc.includes('ensureCaretVisible'),
-    'JournalScreen must apply keyboardHeight padding on Android+iOS and auto-scroll the active caret into view'
+      journalScreenSrc.includes('ensureCaretVisible') &&
+      journalScreenSrc.includes('computeScrollTargetForCaret') &&
+      journalScreenSrc.includes('itemYRef.current.get(segmentId)'),
+    'JournalScreen must apply keyboardHeight padding on Android+iOS and resolve multi-day rowY + localCaretY via computeScrollTargetForCaret'
+  );
+  assert.ok(
+    textBlockSrc.includes('computeLocalCaretY') && !textBlockSrc.includes('blockYRef'),
+    'JournalTextBlock must report block-local caret Y via computeLocalCaretY instead of a zeroed nested blockYRef'
   );
   assert.ok(
     journalScreenSrc.includes('flushAllDrafts'),

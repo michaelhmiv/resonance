@@ -1,0 +1,61 @@
+appId: app.resonance.journal
+---
+- launchApp
+- runFlow:
+    when:
+      visible: "Not now.*"
+    commands:
+      - tapOn: "Not now.*"
+- runFlow:
+    when:
+      visible:
+        id: "journal-keyboard-done"
+    commands:
+      - tapOn:
+          id: "journal-keyboard-done"
+- assertVisible: ".*Resonance.*"
+# Open Journal Switcher and create a Quiet Binder journal
+- tapOn: ".*Resonance.*"
+- extendedWaitUntil:
+    visible: "New journal"
+    timeout: 10000
+- tapOn: "New journal"
+- tapOn: "Journal name.*"
+- inputText: "QC Binder"
+- hideKeyboard
+- tapOn: "Quiet Binder"
+- tapOn: "Create.*"
+- extendedWaitUntil:
+    visible: ".*QC Binder.*"
+    timeout: 10000
+# Add a page in Quiet Binder, tap the writing area below the centered Templates pill, and navigate back cleanly
+- extendedWaitUntil:
+    visible: "New page"
+    timeout: 10000
+- tapOn: "New page"
+- extendedWaitUntil:
+    visible: "Whatever is real.*"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn:
+    point: "50%,75%"
+- runFlow:
+    when:
+      notVisible:
+        id: "journal-keyboard-done"
+    commands:
+      - tapOn:
+          point: "50%,75%"
+- extendedWaitUntil:
+    visible:
+      id: "journal-keyboard-done"
+    timeout: 10000
+- inputText: "Quiet Binder smoke check"
+- tapOn:
+    id: "journal-keyboard-done"
+- tapOn: "Back to binder index"
+- extendedWaitUntil:
+    visible: "New page"
+    timeout: 10000
+- assertVisible: ".*QC Binder.*"

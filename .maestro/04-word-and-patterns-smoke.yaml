@@ -1,0 +1,27 @@
+appId: app.resonance.journal
+---
+- launchApp
+- runFlow:
+    when:
+      visible: "Not now.*"
+    commands:
+      - tapOn: "Not now.*"
+- runFlow:
+    when:
+      visible: "Done.*"
+    commands:
+      - tapOn: "Done.*"
+# Switch to Word tab and verify scrollable reader/library renders cleanly
+- tapOn: "Word"
+- extendedWaitUntil:
+    visible: ".*"
+    timeout: 10000
+- scroll
+# Switch to Patterns tab and verify zero crash/ANR/blank screen
+- tapOn: "Patterns"
+- extendedWaitUntil:
+    visible: ".*"
+    timeout: 10000
+# Return to Journal tab cleanly
+- tapOn: "Journal"
+- assertVisible: ".*Resonance.*"

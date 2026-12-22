@@ -157,6 +157,7 @@ export function JournalKeyboardBar({
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
+          style={styles.toolsScrollView}
           contentContainerStyle={styles.toolsScroll}
         >
           <Pressable
@@ -169,6 +170,7 @@ export function JournalKeyboardBar({
             ]}
             accessibilityRole="button"
             accessibilityLabel="Undo"
+            testID="journal-keyboard-undo"
           >
             <Feather name="corner-up-left" size={16} color={colors.textPrimary} />
           </Pressable>
@@ -191,6 +193,7 @@ export function JournalKeyboardBar({
             style={({ pressed }) => [styles.toolBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Bullet list"
+            testID="journal-keyboard-bullet"
           >
             <Feather name="list" size={16} color={colors.textSecondary} />
           </Pressable>
@@ -258,6 +261,7 @@ export function JournalKeyboardBar({
             style={({ pressed }) => [styles.doneBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Done editing"
+            testID="journal-keyboard-done"
           >
             <Text style={styles.doneText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
               Done
@@ -310,6 +314,10 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       height: 44,
     },
+    toolsScrollView: {
+      flex: 1,
+      minWidth: 0,
+    },
     toolsScroll: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -334,6 +342,7 @@ function createStyles(colors: ThemeColors) {
       marginHorizontal: 4,
     },
     doneWrap: {
+      flexShrink: 0,
       paddingHorizontal: spacing.sm,
       borderLeftWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
