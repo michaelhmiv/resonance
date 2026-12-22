@@ -35,6 +35,7 @@ jobs:
           node scripts/verify-essence-retrieval.mjs
           node scripts/verify-openrouter-diary.mjs
           npm run verify:ux-roadmap
+          npm run verify:journal-editor
           npm run verify:reader-v2
           npm run verify:reader-parsers
           npm run verify:online-echo-router

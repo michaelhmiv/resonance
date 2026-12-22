@@ -28,6 +28,9 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/android-preview.yml"
+      - ".github/workflows/android-ui-qc.yml"
+      - ".maestro/**"
+      - "scripts/seed-emulator-journal.sh"
 
 permissions:
   contents: read
@@ -54,9 +57,15 @@ jobs:
       # Android bundle executes it.
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - run: npm run verify:journal-editor
+
+  ui-qc:
+    name: Android UI QC (Maestro)
+    uses: ./.github/workflows/android-ui-qc.yml
 
   android-apk:
     name: Build + distribute APK
+    needs: [checks, ui-qc]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
