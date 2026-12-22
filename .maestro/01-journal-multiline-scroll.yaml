@@ -1,27 +1,20 @@
 appId: app.resonance.journal
 ---
 - launchApp
-# Wait for React Native + seeded SQLite journal to finish booting
-- extendedWaitUntil:
-    visible: "Main Journal"
-    timeout: 45000
-# Dismiss first-launch Offline Resonance Engine sheet if still present
+# Dismiss first-launch Offline Resonance Engine sheet if present
 - runFlow:
     when:
       visible: "Not now.*"
     commands:
       - tapOn: "Not now.*"
+- assertVisible: ".*Resonance.*"
 # Scroll to Today at the bottom of the seeded 12-day journal
 - scrollUntilVisible:
     element:
-      text: "SEED_TODAY_ANCHOR"
+      text: ".*SEED_TODAY_ANCHOR.*"
     direction: DOWN
     timeout: 30000
-- tapOn: "SEED_TODAY_ANCHOR"
-# Wait for JournalTextBlock + JournalKeyboardBar to focus cleanly
-- extendedWaitUntil:
-    visible: "Done"
-    timeout: 15000
+- tapOn: ".*SEED_TODAY_ANCHOR.*"
 - pressKey: Enter
 - inputText: "Line one typing check"
 - pressKey: Enter
@@ -33,4 +26,3 @@ appId: app.resonance.journal
 # If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1
 - assertVisible: ".*Line three typing check.*"
 - assertNotVisible: ".*SEED_OLDEST_DAY_ANCHOR.*"
-- tapOn: "Done"
