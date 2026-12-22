@@ -1,0 +1,29 @@
+appId: app.resonance.journal
+---
+- launchApp
+- runFlow:
+    when:
+      visible: "Not now.*"
+    commands:
+      - tapOn: "Not now.*"
+- runFlow:
+    when:
+      visible: "Done"
+    commands:
+      - tapOn: "Done"
+- assertVisible: "Main Journal"
+# Open Journal Switcher and create a Quiet Binder journal
+- tapOn: "Main Journal"
+- assertVisible: "New journal"
+- tapOn: "New journal"
+- tapOn: "Quiet Binder"
+- tapOn: "Journal name.*"
+- inputText: "QC Binder"
+- tapOn: "Create"
+- assertVisible: "QC Binder"
+# Add a page in Quiet Binder, type text, and navigate back cleanly
+- assertVisible: "New page"
+- tapOn: "New page"
+- inputText: "Quiet Binder smoke check"
+- back
+- assertVisible: "QC Binder"

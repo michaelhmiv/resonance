@@ -1,0 +1,21 @@
+appId: app.resonance.journal
+---
+- launchApp
+# Dismiss first-launch Offline Resonance Engine sheet if present
+- runFlow:
+    when:
+      visible: "Not now.*"
+    commands:
+      - tapOn: "Not now.*"
+- assertVisible: "Main Journal"
+# Scroll to Today at the bottom of the seeded 12-day journal
+- scrollUntilVisible:
+    element:
+      text: "SEED_TODAY_ANCHOR"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "SEED_TODAY_ANCHOR"
+- inputText: "\nLine one typing check\nLine two typing check\nLine three typing check\n\n"
+# If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1
+- assertVisible: "Line three typing check"
+- assertNotVisible: "SEED_OLDEST_DAY_ANCHOR"

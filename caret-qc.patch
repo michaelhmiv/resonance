@@ -1,0 +1,357 @@
+diff --git a/apps/mobile/release-notes.txt b/apps/mobile/release-notes.txt
+index 0eb92d3..51a76d7 100644
+--- a/apps/mobile/release-notes.txt
++++ b/apps/mobile/release-notes.txt
+@@ -1,7 +1,3 @@
+-Resonance 100-Feature UX Roadmap (Milestones 1–4):
+-- Journal & Editor: Sticky day header with media counts, calendar month grid & 12-week writing heatmap, right-edge date scrubber, Jump to Today pill, BackHandler unwinding, pull-to-load earlier entries, search highlighting/recent queries/quick filters/date ranges/match stepper, keyboard formatting strip (bullets, checkboxes, quotes, timestamps, #tags, @mentions, undo/redo, Done), smart list continuation, optional smart typography, tappable checkboxes, auto-linked URLs/emails/phones, inline Scripture preview pills, templates, Zen focus mode, collapsible long entries, split/merge/reorder/move-date/duplicate, On This Day banner, 30-day Trash recovery, and Markdown/PDF/quote-card export.
+-- Multi-Journal & Quiet Binder: Drag-to-reorder journals with custom accent color & icon, header quick-switch swipe, collapsible archived journals, Binder sorting/grid-or-list toggle/auto-title/nested sections/batch multi-select, scroll position memory, and swipe actions with Undo.
+-- Word Reader v2.5 & Library: Horizontal chapter swipe, sticky chapter indicator, pinch-to-zoom font sizing, reading progress bar & time remaining, edge-tap zones, Book/Chapter/Verse drawer, translation peek popover, sticky verse gutter, inline footnote/cross-ref popovers, last-used highlight color memory, HighlightsHub filters, reading history trail, in-book full-text search, and personal book metadata/cover editing.
+-- Patterns & Echoes: Timeframe switcher (7d/30d/1y/All Time), theme drill-down with excerpts, Echo tap-to-jump with flash, pin/save and dismiss feedback, explain-why shared concepts, inline indexing progress with pause/resume, stop/cancel button for cloud requests, offline availability banner, and bulk job cost/token preview.
+-- Multimodal Media: Local capture & offline Echoes unlocked for all users (cloud AI gated behind OpenRouter), pause/resume voice recording with live waveform metering, waveform scrubbing & 1x/1.5x/2x playback speed, editable transcripts with "Insert transcript as text", pinch-zoom day-gallery photo lightbox, multi-photo collages, OCR copy/insert chips, and video mute/scrub controls with preview timestamp.
+-- Android Native, Theme & Settings: Home screen app shortcuts (Write Today, Voice Note, Search, Continue Reading), Share to Resonance target (text & images), opt-in FLAG_SECURE privacy blur, configurable App Lock grace period & resume biometric prompt, Night Paper theme with bedtime schedule, Settings search bar, one-tap Backup Now status pill, Media & Local Models storage manager with safe cache clearing, Reduce Motion support, and consistent empty states.
++Journal Caret & Scroll Stability + 3-Layer Android QC:
++- Fixed multi-day Journal scroll-jitter where typing or pressing Enter at the bottom of a multi-day stream could yank the viewport back toward Day 1: `JournalTextBlock` now reports block-local caret Y via pure `computeLocalCaretY` in `@resonance/core`, and `JournalScreen` resolves scroll targets against each row's ScrollView-level `rowY` via `computeScrollTargetForCaret` (skipping `scrollTo` until row layout is measured).
++- Added Layer 1 behavioral unit & mounted component tests (`verify:journal-editor`) plus Layer 2 Maestro Android emulator E2E flows gating preview APK distribution.
+diff --git a/apps/mobile/src/components/JournalTextBlock.tsx b/apps/mobile/src/components/JournalTextBlock.tsx
+index 2657d24..5996457 100644
+--- a/apps/mobile/src/components/JournalTextBlock.tsx
++++ b/apps/mobile/src/components/JournalTextBlock.tsx
+@@ -35,6 +35,7 @@ import {
+ } from 'react-native';
+ import {
+   applySmartTypography,
++  computeLocalCaretY,
+   computeSmartListEnter,
+   getActiveAutocompleteToken,
+   type AutocompleteToken,
+@@ -122,7 +123,6 @@ export const JournalTextBlock = memo(function JournalTextBlock({
+     end: (segment.text ?? '').length,
+   });
+   const isFocusedRef = useRef(false);
+-  const blockYRef = useRef(0);
+   const blockWidthRef = useRef(320);
+   const [externalSyncRev, setExternalSyncRev] = useState(0);
+ 
+@@ -230,23 +230,13 @@ export const JournalTextBlock = memo(function JournalTextBlock({
+   );
+ 
+   const computeCaretY = useCallback((): number => {
+-    const text = localTextRef.current;
+-    const caretOffset = Math.min(selectionRef.current.start, text.length);
+-    const beforeCaret = text.slice(0, caretOffset);
+-    const explicitLines = beforeCaret.split('\n');
+-    const usableWidth = Math.max(160, blockWidthRef.current);
+-    const approxCharsPerLine = Math.max(16, Math.floor(usableWidth / (fontSize * 0.48)));
+-
+-    let visualLine = 0;
+-    for (let i = 0; i < explicitLines.length; i++) {
+-      const len = explicitLines[i].length;
+-      if (i < explicitLines.length - 1) {
+-        visualLine += Math.max(1, Math.ceil(Math.max(1, len) / approxCharsPerLine));
+-      } else {
+-        visualLine += Math.floor(len / approxCharsPerLine);
+-      }
+-    }
+-    return blockYRef.current + 8 + (visualLine + 1) * lineHeight;
++    return computeLocalCaretY({
++      text: localTextRef.current,
++      caretOffset: selectionRef.current.start,
++      blockWidth: blockWidthRef.current,
++      fontSize,
++      lineHeight,
++    });
+   }, [fontSize, lineHeight]);
+ 
+   // Register imperative handle with parent ScrollView coordinator
+@@ -466,7 +456,6 @@ export const JournalTextBlock = memo(function JournalTextBlock({
+   }, [segment.id, flushDraft, onBlurSegment]);
+ 
+   const handleRowLayout = useCallback((e: LayoutChangeEvent) => {
+-    blockYRef.current = e.nativeEvent.layout.y;
+     const w = e.nativeEvent.layout.width - layout.screenPaddingX * 2;
+     if (w > 0) blockWidthRef.current = w;
+   }, []);
+diff --git a/apps/mobile/src/screens/JournalScreen.tsx b/apps/mobile/src/screens/JournalScreen.tsx
+index 7d83a1d..1914a37 100644
+--- a/apps/mobile/src/screens/JournalScreen.tsx
++++ b/apps/mobile/src/screens/JournalScreen.tsx
+@@ -59,6 +59,7 @@ import { Feather } from '@expo/vector-icons';
+ 
+ import {
+   MAIN_JOURNAL_ID,
++  computeScrollTargetForCaret,
+   createSegment,
+   extractHashtags,
+   formatDateLong,
+@@ -333,7 +334,7 @@ export function JournalScreen(): ReactNode {
+   const scrollOffsetRef = useRef(0);
+   const contentHeightRef = useRef(0);
+   const viewportHeightRef = useRef(0);
+-  const lastCaretYRef = useRef<number | null>(null);
++  const lastCaretRef = useRef<{ segmentId: string; localCaretY: number } | null>(null);
+   const preExpandRef = useRef<{ scrollY: number; contentH: number } | null>(null);
+   const scrollPositionsRef = useRef<Record<string, ScrollMemoryEntry>>({});
+   const coldBootAppliedRef = useRef(false);
+@@ -720,28 +721,29 @@ export function JournalScreen(): ReactNode {
+     void setJsonUiPref(PREF_SCROLL_POSITIONS, scrollPositionsRef.current);
+   }, [activeJournalId, activePageId]);
+ 
+-  const ensureCaretVisible = useCallback((caretY: number, animated = true) => {
+-    lastCaretYRef.current = caretY;
+-    const vpH = viewportHeightRef.current;
+-    if (vpH <= 0) return;
+-    const bottomClearance = 124;
+-    const topClearance = 56;
+-    const currentY = scrollOffsetRef.current;
+-    const visibleBottom = currentY + vpH - bottomClearance;
+-    const visibleTop = currentY + topClearance;
+-
+-    if (caretY > visibleBottom) {
+-      const targetY = Math.max(0, caretY - (vpH - bottomClearance));
+-      scrollViewRef.current?.scrollTo({ y: targetY, animated });
+-    } else if (caretY < visibleTop) {
+-      const targetY = Math.max(0, caretY - topClearance);
+-      scrollViewRef.current?.scrollTo({ y: targetY, animated });
+-    }
+-  }, []);
++  const ensureCaretVisible = useCallback(
++    (segmentId: string, localCaretY: number, animated = true) => {
++      lastCaretRef.current = { segmentId, localCaretY };
++      const rowY = itemYRef.current.get(segmentId);
++      if (rowY == null) return;
++      const targetY = computeScrollTargetForCaret({
++        rowY,
++        localCaretY,
++        scrollOffset: scrollOffsetRef.current,
++        viewportHeight: viewportHeightRef.current,
++        topClearance: 56,
++        bottomClearance: 124,
++      });
++      if (targetY != null) {
++        scrollViewRef.current?.scrollTo({ y: targetY, animated });
++      }
++    },
++    []
++  );
+ 
+   const handleCaretPositionY = useCallback(
+-    (_segmentId: string, caretY: number) => {
+-      ensureCaretVisible(caretY, !reducedMotion);
++    (segmentId: string, localCaretY: number) => {
++      ensureCaretVisible(segmentId, localCaretY, !reducedMotion);
+     },
+     [ensureCaretVisible, reducedMotion]
+   );
+@@ -755,9 +757,14 @@ export function JournalScreen(): ReactNode {
+     const timer = setTimeout(() => {
+       const activeId = useFocusStore.getState().activeSegmentId;
+       const handle = activeId ? inputHandlesRef.current.get(activeId) : null;
+-      const caretY = handle ? handle.getCaretY() : lastCaretYRef.current;
+-      if (caretY != null) {
+-        ensureCaretVisible(caretY, !reducedMotion);
++      if (activeId && handle) {
++        ensureCaretVisible(activeId, handle.getCaretY(), !reducedMotion);
++      } else if (lastCaretRef.current) {
++        ensureCaretVisible(
++          lastCaretRef.current.segmentId,
++          lastCaretRef.current.localCaretY,
++          !reducedMotion
++        );
+       }
+     }, 80);
+     return () => clearTimeout(timer);
+diff --git a/package.json b/package.json
+index a377a8a..736003f 100644
+--- a/package.json
++++ b/package.json
+@@ -27,6 +27,7 @@
+     "verify:backup-sync": "node scripts/verify-backup-sync.mjs",
+     "verify:persistence-and-portability": "node scripts/verify-persistence-and-portability.mjs",
+     "verify:ux-roadmap": "node scripts/verify-ux-roadmap.mjs",
++    "verify:journal-editor": "node scripts/verify-journal-editor-behavior.mjs",
+     "simulate:adaptive-resonance": "node scripts/simulate-adaptive-resonance-live.mjs"
+   },
+   "version": "2.0.0",
+diff --git a/packages/core/src/editor-helpers.ts b/packages/core/src/editor-helpers.ts
+index 4612e86..f4544df 100644
+--- a/packages/core/src/editor-helpers.ts
++++ b/packages/core/src/editor-helpers.ts
+@@ -569,3 +569,108 @@ export function resolveScheduledTheme(
+   return preference;
+ }
+ 
++// ── 10. Caret & Scroll Viewport Math ────────────────────────────────────────
++
++export interface ComputeLocalCaretYInput {
++  /** Current text inside the text block. */
++  text: string;
++  /** Caret character index inside `text`. */
++  caretOffset: number;
++  /** Measured inner width of the text block in logical pixels. */
++  blockWidth: number;
++  /** Font size in logical pixels. */
++  fontSize: number;
++  /** Line height in logical pixels. */
++  lineHeight: number;
++  /** Top padding inside the TextInput before line 0 (default 8). */
++  topPadding?: number;
++}
++
++/**
++ * Compute the block-local Y coordinate of the caret baseline relative to the
++ * top of its `JournalTextBlock`.
++ *
++ * Intentionally excludes any outer row offset (`rowY`): `JournalScreen` adds
++ * `rowY` from the ScrollView-level `onLayout` map before comparing against
++ * `scrollOffset` and `viewportHeight`.
++ */
++export function computeLocalCaretY({
++  text,
++  caretOffset,
++  blockWidth,
++  fontSize,
++  lineHeight,
++  topPadding = 8,
++}: ComputeLocalCaretYInput): number {
++  const safeOffset = Math.max(0, Math.min(text.length, caretOffset));
++  const beforeCaret = text.slice(0, safeOffset);
++  const explicitLines = beforeCaret.split('\n');
++  const usableWidth = Math.max(160, Number.isFinite(blockWidth) ? blockWidth : 320);
++  const safeFontSize = Math.max(8, Number.isFinite(fontSize) ? fontSize : 18);
++  const safeLineHeight = Math.max(safeFontSize, Number.isFinite(lineHeight) ? lineHeight : 28);
++  const approxCharsPerLine = Math.max(16, Math.floor(usableWidth / (safeFontSize * 0.48)));
++
++  let visualLine = 0;
++  for (let i = 0; i < explicitLines.length; i++) {
++    const len = explicitLines[i].length;
++    if (i < explicitLines.length - 1) {
++      visualLine += Math.max(1, Math.ceil(Math.max(1, len) / approxCharsPerLine));
++    } else {
++      visualLine += Math.floor(len / approxCharsPerLine);
++    }
++  }
++  return topPadding + (visualLine + 1) * safeLineHeight;
++}
++
++export interface ComputeScrollTargetForCaretInput {
++  /** Y offset of the segment's row inside the ScrollView content container. */
++  rowY: number;
++  /** Block-local Y offset of the caret inside the segment's editor. */
++  localCaretY: number;
++  /** Current ScrollView vertical scroll offset (`contentOffset.y`). */
++  scrollOffset: number;
++  /** Current visible ScrollView viewport height. */
++  viewportHeight: number;
++  /** Minimum clearance from the top of the viewport (default 56). */
++  topClearance?: number;
++  /** Minimum clearance from the bottom of the viewport above keyboard/bar (default 124). */
++  bottomClearance?: number;
++}
++
++/**
++ * Compute the ScrollView `y` target needed to keep the caret comfortably inside
++ * `[scrollOffset + topClearance, scrollOffset + viewportHeight - bottomClearance]`.
++ *
++ * Returns `null` when the caret is already visible (no `scrollTo` needed) or
++ * when viewport/layout measurements are not yet available.
++ */
++export function computeScrollTargetForCaret({
++  rowY,
++  localCaretY,
++  scrollOffset,
++  viewportHeight,
++  topClearance = 56,
++  bottomClearance = 124,
++}: ComputeScrollTargetForCaretInput): number | null {
++  if (
++    !Number.isFinite(rowY) ||
++    !Number.isFinite(localCaretY) ||
++    !Number.isFinite(scrollOffset) ||
++    !Number.isFinite(viewportHeight) ||
++    viewportHeight <= 0
++  ) {
++    return null;
++  }
++
++  const absoluteCaretY = rowY + localCaretY;
++  const visibleBottom = scrollOffset + viewportHeight - bottomClearance;
++  const visibleTop = scrollOffset + topClearance;
++
++  if (absoluteCaretY > visibleBottom) {
++    return Math.max(0, absoluteCaretY - (viewportHeight - bottomClearance));
++  }
++  if (absoluteCaretY < visibleTop) {
++    return Math.max(0, absoluteCaretY - topClearance);
++  }
++  return null;
++}
+diff --git a/scripts/verify-multiple-journals.mjs b/scripts/verify-multiple-journals.mjs
+index 12869a7..f96afb4 100644
+--- a/scripts/verify-multiple-journals.mjs
++++ b/scripts/verify-multiple-journals.mjs
+@@ -268,8 +268,14 @@ try {
+   );
+   assert.ok(
+     journalScreenSrc.includes('paddingBottom: keyboardHeight > 0 ? keyboardHeight : 0') &&
+-      journalScreenSrc.includes('ensureCaretVisible'),
+-    'JournalScreen must apply keyboardHeight padding on Android+iOS and auto-scroll the active caret into view'
++      journalScreenSrc.includes('ensureCaretVisible') &&
++      journalScreenSrc.includes('computeScrollTargetForCaret') &&
++      journalScreenSrc.includes('itemYRef.current.get(segmentId)'),
++    'JournalScreen must apply keyboardHeight padding on Android+iOS and resolve multi-day rowY + localCaretY via computeScrollTargetForCaret'
++  );
++  assert.ok(
++    textBlockSrc.includes('computeLocalCaretY') && !textBlockSrc.includes('blockYRef'),
++    'JournalTextBlock must report block-local caret Y via computeLocalCaretY instead of a zeroed nested blockYRef'
+   );
+   assert.ok(
+     journalScreenSrc.includes('flushAllDrafts'),
+diff --git a/scripts/verify-ux-roadmap.mjs b/scripts/verify-ux-roadmap.mjs
+index 000a8a9..e62219d 100644
+--- a/scripts/verify-ux-roadmap.mjs
++++ b/scripts/verify-ux-roadmap.mjs
+@@ -942,6 +942,43 @@ try {
+     'waveform_json',
+   ]);
+ 
++  // Multi-day caret & scroll viewport math regression (PR #184 jitter fix)
++  assert.equal(
++    editorHelpers.computeLocalCaretY({
++      text: 'Today entry',
++      caretOffset: 11,
++      blockWidth: 320,
++      fontSize: 18,
++      lineHeight: 28,
++    }),
++    36,
++    'computeLocalCaretY must return block-local baseline Y (36 for line 1)'
++  );
++  assert.equal(
++    editorHelpers.computeScrollTargetForCaret({
++      rowY: 600,
++      localCaretY: 36,
++      scrollOffset: 450,
++      viewportHeight: 400,
++      topClearance: 28,
++      bottomClearance: 112,
++    }),
++    null,
++    'Visible multi-day caret (636 in [478, 738]) must return null (no scrollTo)'
++  );
++  assert.notEqual(
++    editorHelpers.computeScrollTargetForCaret({
++      rowY: 0,
++      localCaretY: 36,
++      scrollOffset: 450,
++      viewportHeight: 400,
++      topClearance: 28,
++      bottomClearance: 112,
++    }),
++    null,
++    'Omitting rowY (passing block-local 36 directly) must fail the visible-window check'
++  );
++
+   console.log('   ✓ All Milestone 4 contract assertions passed');
+   console.log('\n✅ ALL UX ROADMAP MILESTONE 1, 2, 3 & 4 CHECKS PASSED!\n');
+ } finally {
