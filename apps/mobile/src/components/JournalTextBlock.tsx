@@ -35,6 +35,7 @@ import {
 } from 'react-native';
 import {
   applySmartTypography,
+  computeLocalCaretY,
   computeSmartListEnter,
   getActiveAutocompleteToken,
   type AutocompleteToken,
@@ -122,7 +123,6 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     end: (segment.text ?? '').length,
   });
   const isFocusedRef = useRef(false);
-  const blockYRef = useRef(0);
   const blockWidthRef = useRef(320);
   const [externalSyncRev, setExternalSyncRev] = useState(0);
 
@@ -230,23 +230,13 @@ export const JournalTextBlock = memo(function JournalTextBlock({
   );
 
   const computeCaretY = useCallback((): number => {
-    const text = localTextRef.current;
-    const caretOffset = Math.min(selectionRef.current.start, text.length);
-    const beforeCaret = text.slice(0, caretOffset);
-    const explicitLines = beforeCaret.split('\n');
-    const usableWidth = Math.max(160, blockWidthRef.current);
-    const approxCharsPerLine = Math.max(16, Math.floor(usableWidth / (fontSize * 0.48)));
-
-    let visualLine = 0;
-    for (let i = 0; i < explicitLines.length; i++) {
-      const len = explicitLines[i].length;
-      if (i < explicitLines.length - 1) {
-        visualLine += Math.max(1, Math.ceil(Math.max(1, len) / approxCharsPerLine));
-      } else {
-        visualLine += Math.floor(len / approxCharsPerLine);
-      }
-    }
-    return blockYRef.current + 8 + (visualLine + 1) * lineHeight;
+    return computeLocalCaretY({
+      text: localTextRef.current,
+      caretOffset: selectionRef.current.start,
+      blockWidth: blockWidthRef.current,
+      fontSize,
+      lineHeight,
+    });
   }, [fontSize, lineHeight]);
 
   // Register imperative handle with parent ScrollView coordinator
@@ -466,7 +456,6 @@ export const JournalTextBlock = memo(function JournalTextBlock({
   }, [segment.id, flushDraft, onBlurSegment]);
 
   const handleRowLayout = useCallback((e: LayoutChangeEvent) => {
-    blockYRef.current = e.nativeEvent.layout.y;
     const w = e.nativeEvent.layout.width - layout.screenPaddingX * 2;
     if (w > 0) blockWidthRef.current = w;
   }, []);

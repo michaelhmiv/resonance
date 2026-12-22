@@ -569,3 +569,108 @@ export function resolveScheduledTheme(
   return preference;
 }
 
+// ── 10. Caret & Scroll Viewport Math ────────────────────────────────────────
+
+export interface ComputeLocalCaretYInput {
+  /** Current text inside the text block. */
+  text: string;
+  /** Caret character index inside `text`. */
+  caretOffset: number;
+  /** Measured inner width of the text block in logical pixels. */
+  blockWidth: number;
+  /** Font size in logical pixels. */
+  fontSize: number;
+  /** Line height in logical pixels. */
+  lineHeight: number;
+  /** Top padding inside the TextInput before line 0 (default 8). */
+  topPadding?: number;
+}
+
+/**
+ * Compute the block-local Y coordinate of the caret baseline relative to the
+ * top of its `JournalTextBlock`.
+ *
+ * Intentionally excludes any outer row offset (`rowY`): `JournalScreen` adds
+ * `rowY` from the ScrollView-level `onLayout` map before comparing against
+ * `scrollOffset` and `viewportHeight`.
+ */
+export function computeLocalCaretY({
+  text,
+  caretOffset,
+  blockWidth,
+  fontSize,
+  lineHeight,
+  topPadding = 8,
+}: ComputeLocalCaretYInput): number {
+  const safeOffset = Math.max(0, Math.min(text.length, caretOffset));
+  const beforeCaret = text.slice(0, safeOffset);
+  const explicitLines = beforeCaret.split('\n');
+  const usableWidth = Math.max(160, Number.isFinite(blockWidth) ? blockWidth : 320);
+  const safeFontSize = Math.max(8, Number.isFinite(fontSize) ? fontSize : 18);
+  const safeLineHeight = Math.max(safeFontSize, Number.isFinite(lineHeight) ? lineHeight : 28);
+  const approxCharsPerLine = Math.max(16, Math.floor(usableWidth / (safeFontSize * 0.48)));
+
+  let visualLine = 0;
+  for (let i = 0; i < explicitLines.length; i++) {
+    const len = explicitLines[i].length;
+    if (i < explicitLines.length - 1) {
+      visualLine += Math.max(1, Math.ceil(Math.max(1, len) / approxCharsPerLine));
+    } else {
+      visualLine += Math.floor(len / approxCharsPerLine);
+    }
+  }
+  return topPadding + (visualLine + 1) * safeLineHeight;
+}
+
+export interface ComputeScrollTargetForCaretInput {
+  /** Y offset of the segment's row inside the ScrollView content container. */
+  rowY: number;
+  /** Block-local Y offset of the caret inside the segment's editor. */
+  localCaretY: number;
+  /** Current ScrollView vertical scroll offset (`contentOffset.y`). */
+  scrollOffset: number;
+  /** Current visible ScrollView viewport height. */
+  viewportHeight: number;
+  /** Minimum clearance from the top of the viewport (default 56). */
+  topClearance?: number;
+  /** Minimum clearance from the bottom of the viewport above keyboard/bar (default 124). */
+  bottomClearance?: number;
+}
+
+/**
+ * Compute the ScrollView `y` target needed to keep the caret comfortably inside
+ * `[scrollOffset + topClearance, scrollOffset + viewportHeight - bottomClearance]`.
+ *
+ * Returns `null` when the caret is already visible (no `scrollTo` needed) or
+ * when viewport/layout measurements are not yet available.
+ */
+export function computeScrollTargetForCaret({
+  rowY,
+  localCaretY,
+  scrollOffset,
+  viewportHeight,
+  topClearance = 56,
+  bottomClearance = 124,
+}: ComputeScrollTargetForCaretInput): number | null {
+  if (
+    !Number.isFinite(rowY) ||
+    !Number.isFinite(localCaretY) ||
+    !Number.isFinite(scrollOffset) ||
+    !Number.isFinite(viewportHeight) ||
+    viewportHeight <= 0
+  ) {
+    return null;
+  }
+
+  const absoluteCaretY = rowY + localCaretY;
+  const visibleBottom = scrollOffset + viewportHeight - bottomClearance;
+  const visibleTop = scrollOffset + topClearance;
+
+  if (absoluteCaretY > visibleBottom) {
+    return Math.max(0, absoluteCaretY - (viewportHeight - bottomClearance));
+  }
+  if (absoluteCaretY < visibleTop) {
+    return Math.max(0, absoluteCaretY - topClearance);
+  }
+  return null;
+}

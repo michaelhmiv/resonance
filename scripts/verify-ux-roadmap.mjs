@@ -942,6 +942,43 @@ try {
     'waveform_json',
   ]);
 
+  // Multi-day caret & scroll viewport math regression (PR #184 jitter fix)
+  assert.equal(
+    editorHelpers.computeLocalCaretY({
+      text: 'Today entry',
+      caretOffset: 11,
+      blockWidth: 320,
+      fontSize: 18,
+      lineHeight: 28,
+    }),
+    36,
+    'computeLocalCaretY must return block-local baseline Y (36 for line 1)'
+  );
+  assert.equal(
+    editorHelpers.computeScrollTargetForCaret({
+      rowY: 600,
+      localCaretY: 36,
+      scrollOffset: 450,
+      viewportHeight: 400,
+      topClearance: 28,
+      bottomClearance: 112,
+    }),
+    null,
+    'Visible multi-day caret (636 in [478, 738]) must return null (no scrollTo)'
+  );
+  assert.notEqual(
+    editorHelpers.computeScrollTargetForCaret({
+      rowY: 0,
+      localCaretY: 36,
+      scrollOffset: 450,
+      viewportHeight: 400,
+      topClearance: 28,
+      bottomClearance: 112,
+    }),
+    null,
+    'Omitting rowY (passing block-local 36 directly) must fail the visible-window check'
+  );
+
   console.log('   ✓ All Milestone 4 contract assertions passed');
   console.log('\n✅ ALL UX ROADMAP MILESTONE 1, 2, 3 & 4 CHECKS PASSED!\n');
 } finally {

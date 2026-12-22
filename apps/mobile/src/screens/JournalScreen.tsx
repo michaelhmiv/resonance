@@ -59,6 +59,7 @@ import { Feather } from '@expo/vector-icons';
 
 import {
   MAIN_JOURNAL_ID,
+  computeScrollTargetForCaret,
   createSegment,
   extractHashtags,
   formatDateLong,
@@ -333,7 +334,7 @@ export function JournalScreen(): ReactNode {
   const scrollOffsetRef = useRef(0);
   const contentHeightRef = useRef(0);
   const viewportHeightRef = useRef(0);
-  const lastCaretYRef = useRef<number | null>(null);
+  const lastCaretRef = useRef<{ segmentId: string; localCaretY: number } | null>(null);
   const preExpandRef = useRef<{ scrollY: number; contentH: number } | null>(null);
   const scrollPositionsRef = useRef<Record<string, ScrollMemoryEntry>>({});
   const coldBootAppliedRef = useRef(false);
@@ -720,28 +721,29 @@ export function JournalScreen(): ReactNode {
     void setJsonUiPref(PREF_SCROLL_POSITIONS, scrollPositionsRef.current);
   }, [activeJournalId, activePageId]);
 
-  const ensureCaretVisible = useCallback((caretY: number, animated = true) => {
-    lastCaretYRef.current = caretY;
-    const vpH = viewportHeightRef.current;
-    if (vpH <= 0) return;
-    const bottomClearance = 124;
-    const topClearance = 56;
-    const currentY = scrollOffsetRef.current;
-    const visibleBottom = currentY + vpH - bottomClearance;
-    const visibleTop = currentY + topClearance;
-
-    if (caretY > visibleBottom) {
-      const targetY = Math.max(0, caretY - (vpH - bottomClearance));
-      scrollViewRef.current?.scrollTo({ y: targetY, animated });
-    } else if (caretY < visibleTop) {
-      const targetY = Math.max(0, caretY - topClearance);
-      scrollViewRef.current?.scrollTo({ y: targetY, animated });
-    }
-  }, []);
+  const ensureCaretVisible = useCallback(
+    (segmentId: string, localCaretY: number, animated = true) => {
+      lastCaretRef.current = { segmentId, localCaretY };
+      const rowY = itemYRef.current.get(segmentId);
+      if (rowY == null) return;
+      const targetY = computeScrollTargetForCaret({
+        rowY,
+        localCaretY,
+        scrollOffset: scrollOffsetRef.current,
+        viewportHeight: viewportHeightRef.current,
+        topClearance: 56,
+        bottomClearance: 124,
+      });
+      if (targetY != null) {
+        scrollViewRef.current?.scrollTo({ y: targetY, animated });
+      }
+    },
+    []
+  );
 
   const handleCaretPositionY = useCallback(
-    (_segmentId: string, caretY: number) => {
-      ensureCaretVisible(caretY, !reducedMotion);
+    (segmentId: string, localCaretY: number) => {
+      ensureCaretVisible(segmentId, localCaretY, !reducedMotion);
     },
     [ensureCaretVisible, reducedMotion]
   );
@@ -755,9 +757,14 @@ export function JournalScreen(): ReactNode {
     const timer = setTimeout(() => {
       const activeId = useFocusStore.getState().activeSegmentId;
       const handle = activeId ? inputHandlesRef.current.get(activeId) : null;
-      const caretY = handle ? handle.getCaretY() : lastCaretYRef.current;
-      if (caretY != null) {
-        ensureCaretVisible(caretY, !reducedMotion);
+      if (activeId && handle) {
+        ensureCaretVisible(activeId, handle.getCaretY(), !reducedMotion);
+      } else if (lastCaretRef.current) {
+        ensureCaretVisible(
+          lastCaretRef.current.segmentId,
+          lastCaretRef.current.localCaretY,
+          !reducedMotion
+        );
       }
     }, 80);
     return () => clearTimeout(timer);
