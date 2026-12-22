@@ -36,8 +36,17 @@ appId: app.resonance.journal
 - extendedWaitUntil:
     visible: "Whatever is real.*"
     timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000
 - tapOn:
     point: "50%,75%"
+- runFlow:
+    when:
+      notVisible:
+        id: "journal-keyboard-done"
+    commands:
+      - tapOn:
+          point: "50%,75%"
 - extendedWaitUntil:
     visible:
       id: "journal-keyboard-done"
