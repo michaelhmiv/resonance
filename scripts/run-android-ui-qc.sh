@@ -10,51 +10,54 @@ export PATH="$HOME/.maestro/bin:$PATH"
 export MAESTRO_CLI_NO_ANALYTICS=1
 
 mkdir -p "$OUT_DIR"
-LOG_FILE="${OUT_DIR}/qc-run.log"
-: > "$LOG_FILE"
 
 capture_logs() {
-  local rc=$?
   echo "[qc] Capturing adb logcat into ${OUT_DIR}/logcat.txt..."
   adb logcat -d > "${OUT_DIR}/logcat.txt" 2>/dev/null || true
-  if [ "$rc" -ne 0 ]; then
-    if [ -f "${OUT_DIR}/maestro-report.xml" ]; then
-      python3 - "${OUT_DIR}/maestro-report.xml" <<'PY' || true
-import sys, xml.etree.ElementTree as ET
-tree = ET.parse(sys.argv[1])
-root = tree.getroot()
-for tc in root.iter("testcase"):
-    fail = tc.find("failure")
-    if fail is not None:
-        msg = ((fail.attrib.get("message") or "") + " " + (fail.text or "")).replace("\n", " ").strip()[:500]
-        print(f"::error::Maestro flow FAILED [{tc.attrib.get('name')}]: {msg}")
-    else:
-        print(f"::notice::Maestro flow PASSED [{tc.attrib.get('name')}]")
-PY
-    else
-      local summary
-      summary="$(tail -n 20 "$LOG_FILE" | tr '\r\n' ' ' | sed 's/  */ /g' | cut -c1-900)"
-      echo "::error::Android UI QC failed before JUnit report (exit ${rc}): ${summary}"
-    fi
-  fi
 }
 trap capture_logs EXIT
 
 adb wait-for-device
+
+# Ensure the Android soft keyboard appears on TextInput focus even though
+# headless AVDs attach a virtual hardware keyboard by default.
+adb shell settings put secure show_ime_with_hard_keyboard 1 || true
 
 APK="$(ls apps/mobile/android/app/build/outputs/apk/release/*.apk | head -1)"
 if [ -z "$APK" ] || [ ! -f "$APK" ]; then
   echo "::error::No release APK found under apps/mobile/android/app/build/outputs/apk/release/" >&2
   exit 1
 fi
-echo "[qc] Installing APK: ${APK}" | tee -a "$LOG_FILE"
-adb install -r "$APK" 2>&1 | tee -a "$LOG_FILE"
+echo "[qc] Installing APK: ${APK}"
+adb install -r "$APK"
 
 # Seed multi-day SQLite fixture so scroll/caret tests run on a populated stream
-bash scripts/seed-emulator-journal.sh 2>&1 | tee -a "$LOG_FILE"
+bash scripts/seed-emulator-journal.sh
 
-echo "[qc] Maestro version: $(maestro --version)" | tee -a "$LOG_FILE"
+echo "[qc] Maestro version: $(maestro --version)"
+set +e
 maestro test .maestro/ \
   --format junit \
   --output "${OUT_DIR}/maestro-report.xml" \
-  --debug-output "${OUT_DIR}/maestro-debug" 2>&1 | tee -a "$LOG_FILE"
+  --debug-output "${OUT_DIR}/maestro-debug"
+MAESTRO_STATUS=$?
+set -e
+
+if [ -f "${OUT_DIR}/maestro-report.xml" ]; then
+  echo "[qc] Maestro JUnit summary:"
+  cat "${OUT_DIR}/maestro-report.xml"
+  python3 - "${OUT_DIR}/maestro-report.xml" <<'PY' || true
+import sys, xml.etree.ElementTree as ET
+tree = ET.parse(sys.argv[1])
+for tc in tree.findall(".//testcase"):
+    name = tc.attrib.get("name", "unknown")
+    failure = tc.find("failure")
+    if failure is not None:
+        msg = (failure.attrib.get("message") or failure.text or "failed").strip().replace("\n", " | ")
+        print(f"::error::Maestro flow FAILED [{name}]: {msg[:500]}")
+    else:
+        print(f"::notice::Maestro flow PASSED [{name}]")
+PY
+fi
+
+exit "$MAESTRO_STATUS"

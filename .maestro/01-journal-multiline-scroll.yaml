@@ -15,6 +15,10 @@ appId: app.resonance.journal
     direction: DOWN
     timeout: 30000
 - tapOn: ".*SEED_TODAY_ANCHOR.*"
+# Wait for JournalTextBlock to focus and soft keyboard + toolbar to appear
+- extendedWaitUntil:
+    visible: "Done.*"
+    timeout: 10000
 - pressKey: Enter
 - inputText: "Line one typing check"
 - pressKey: Enter
@@ -23,6 +27,7 @@ appId: app.resonance.journal
 - inputText: "Line three typing check"
 - pressKey: Enter
 - pressKey: Enter
-# If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1
-- assertVisible: ".*Line three typing check.*"
-- assertNotVisible: ".*SEED_OLDEST_DAY_ANCHOR.*"
+# Use (?s) DOTALL so .* matches across newlines inside the multiline TextInput.
+# If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1.
+- assertVisible: "(?s).*Line three typing check.*"
+- assertNotVisible: "(?s).*SEED_OLDEST_DAY_ANCHOR.*"
