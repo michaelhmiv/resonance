@@ -44,6 +44,7 @@ bash scripts/seed-emulator-journal.sh
 echo "[qc] Maestro version: $(maestro --version)"
 
 OVERALL_STATUS=0
+DIAG_DONE=0
 for flow in .maestro/*.yaml; do
   name="$(basename "$flow" .yaml)"
   echo "[qc] Running flow: ${name}"
@@ -59,11 +60,23 @@ for flow in .maestro/*.yaml; do
     echo "::notice::Maestro flow PASSED [${name}]"
   else
     OVERALL_STATUS=1
-    MAESTRO_HIER="$(maestro hierarchy 2>/dev/null | grep -i -E 'done|bullet|undo|journal-keyboard|line three' | head -n 8 | tr '\n' ' ' || true)"
-    python3 - "${OUT_DIR}/maestro-${name}.xml" "$name" "$MAESTRO_HIER" <<'PY' || true
+    if [ "$DIAG_DONE" -eq 0 ]; then
+      DIAG_DONE=1
+      WIN_IME="$(adb shell dumpsys window windows 2>/dev/null | grep -A 6 'Window #.*InputMethod' | tr '\n' ' ' | tr -d '\r' || true)"
+      echo "::notice::WIN-IME: ${WIN_IME:0:450}"
+      maestro hierarchy > "${OUT_DIR}/maestro-hierarchy.txt" 2>&1 || true
+      python3 - "${OUT_DIR}/maestro-hierarchy.txt" <<'PY' || true
+import sys
+txt = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
+lines = txt.splitlines()
+head = " | ".join(l.strip() for l in lines[:6])
+hits = [l.strip() for l in lines if any(k in l.lower() for k in ("done", "bullet", "undo", "journal-keyboard", "resonance", "latin"))]
+print(f"::notice::MAESTRO-HIER len={len(txt)} head={head[:200]} || hits={' | '.join(hits[:6])[:300]}")
+PY
+    fi
+    python3 - "${OUT_DIR}/maestro-${name}.xml" "$name" <<'PY' || true
 import os, sys, xml.etree.ElementTree as ET
-
-report_path, name, mhier = sys.argv[1:4]
+report_path, name = sys.argv[1:3]
 msg = "failed"
 if os.path.exists(report_path):
     tree = ET.parse(report_path)
@@ -71,8 +84,6 @@ if os.path.exists(report_path):
     if f is not None:
         msg = (f.attrib.get("message") or f.text or "failed").strip().replace("\n", " | ")
 print(f"::error::Maestro flow FAILED [{name}]: {msg[:400]}")
-if mhier.strip():
-    print(f"::notice::[{name}] maestro-hierarchy: {mhier[:450]}")
 PY
   fi
 done
