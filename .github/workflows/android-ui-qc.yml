@@ -53,7 +53,9 @@ jobs:
 
       - name: Build x86_64 release APK for emulator
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+        run: |
+          ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon \
+            || ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
 
       - name: Enable KVM
         run: |
