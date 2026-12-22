@@ -10,6 +10,7 @@ on:
       - 'packages/screens/**'
       - '.maestro/**'
       - 'scripts/seed-emulator-journal.sh'
+      - 'scripts/run-android-ui-qc.sh'
       - '.github/workflows/android-ui-qc.yml'
   workflow_call:
   workflow_dispatch:
@@ -75,21 +76,7 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: |
-            set -euo pipefail
-            mkdir -p qc-artifacts
-            capture_logs() {
-              adb logcat -d > qc-artifacts/logcat.txt 2>/dev/null || true
-            }
-            trap capture_logs EXIT
-            APK=$(ls apps/mobile/android/app/build/outputs/apk/release/*.apk | head -1)
-            adb install -r "$APK"
-            # Seed multi-day SQLite fixture so scroll/caret tests run on a populated stream
-            bash scripts/seed-emulator-journal.sh
-            maestro test .maestro/ \
-              --format junit \
-              --output qc-artifacts/maestro-report.xml \
-              --debug-output qc-artifacts/maestro-debug
+          script: bash scripts/run-android-ui-qc.sh qc-artifacts
 
       - uses: actions/upload-artifact@v4
         if: always()
