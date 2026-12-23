@@ -178,6 +178,103 @@ export async function setJournalArchivedRow(
 }
 
 /**
+ * Atomically convert a non-main journal between `'stream'` (Daily Stream) and
+ * `'binder'` (Quiet Binder) while preserving all writing, media, echoes, and
+ * sync tombstones:
+ *  1. Updates `journals.layout_mode` and `updated_at`.
+ *  2. Inserts any newly created Loose Pages (`stream -> binder`).
+ *  3. Updates existing `journal_segments` in place (`page_id`, `position_index`,
+ *     `updated_at`) so ON DELETE CASCADE foreign keys stay intact.
+ *  4. Deletes untouched empty placeholder stubs.
+ *  5. Deletes and tombstones old binder pages/sections (`binder -> stream`).
+ */
+export async function convertJournalLayoutModeRow(params: {
+  journalId: string;
+  targetMode: JournalLayoutMode;
+  createdPages: JournalPage[];
+  updatedSegments: JournalSegment[];
+  droppedEmptyStubIds: string[];
+  deletedPageIds: string[];
+  deletedSectionIds: string[];
+  updatedAt: number;
+  dbOverride?: DatabaseConnection | null;
+}): Promise<void> {
+  const {
+    journalId,
+    targetMode,
+    createdPages,
+    updatedSegments,
+    droppedEmptyStubIds,
+    deletedPageIds,
+    deletedSectionIds,
+    updatedAt,
+    dbOverride,
+  } = params;
+  if (journalId === MAIN_JOURNAL_ID) {
+    throw new Error('Cannot change layout mode of the built-in Main Journal.');
+  }
+  const db = dbOverride ?? getDatabase();
+  if (!db) return;
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `UPDATE journals SET layout_mode = ?, updated_at = ? WHERE id = ? AND is_main = 0;`,
+      [targetMode, updatedAt, journalId]
+    );
+
+    for (const page of createdPages) {
+      await db.runAsync(
+        `INSERT INTO journal_pages
+           (id, journal_id, section_id, title, sort_order, pinned, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           journal_id = excluded.journal_id,
+           section_id = excluded.section_id,
+           title = excluded.title,
+           sort_order = excluded.sort_order,
+           pinned = excluded.pinned,
+           deleted_at = excluded.deleted_at,
+           updated_at = excluded.updated_at;`,
+        [
+          page.id,
+          page.journal_id,
+          page.section_id ?? null,
+          page.title,
+          page.sort_order,
+          page.pinned ? 1 : 0,
+          page.deleted_at ?? null,
+          page.created_at,
+          page.updated_at,
+        ]
+      );
+    }
+
+    for (const seg of updatedSegments) {
+      await db.runAsync(
+        `UPDATE journal_segments
+         SET page_id = ?, position_index = ?, updated_at = ?
+         WHERE id = ? AND journal_id = ?;`,
+        [seg.page_id ?? null, seg.position_index, seg.updated_at, seg.id, journalId]
+      );
+    }
+
+    for (const stubId of droppedEmptyStubIds) {
+      await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, [stubId]);
+    }
+
+    for (const pageId of deletedPageIds) {
+      await db.runAsync(`DELETE FROM journal_pages WHERE id = ?;`, [pageId]);
+      await recordTombstone('journal_page', pageId, db);
+    }
+
+    for (const sectionId of deletedSectionIds) {
+      await db.runAsync(`DELETE FROM journal_sections WHERE id = ?;`, [sectionId]);
+      await recordTombstone('journal_section', sectionId, db);
+    }
+  });
+}
+
+/**
  * Atomically delete a non-main journal while preserving all of its writing:
  *  1. Upsert the chronologically merged Main segments (in-place UPDATE on
  *     existing IDs so ON DELETE CASCADE FKs on media/vectors/people stay intact).
