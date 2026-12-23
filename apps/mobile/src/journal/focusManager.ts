@@ -15,7 +15,7 @@
  */
 
 import { create } from 'zustand';
-import { Keyboard, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 import { useJournalStore, markStructuralDirty } from './journalStore';
 import {
@@ -33,24 +33,22 @@ export interface FocusState {
   activeSegmentId: string | null;
   /** Monotonic counter bumped on every focusSegment() call so re-tapping an already-active segment re-opens the keyboard. */
   focusNonce: number;
-  /** Caret offset within the active segment's text. */
+  /** Monotonic session ID changed on every focus transfer/blur so late blur/caret events from old sessions are ignored. */
+  focusSessionId: number;
+  /** Caret offset within the active segment's text (requested on tap-to-edit). */
   cursorPosition: number;
-  /** Current on-screen keyboard height (px); 0 when hidden. */
-  keyboardHeight: number;
+  /** Window pageY of the tap that initiated editing, used to keep the tapped line visually anchored. */
+  initialTapPageY: number | null;
 
   // ── Focus transitions & cursor API ──────────────────────────────────────────
-  /** Make `segmentId` the active segment at an optional caret offset. */
-  focusSegment: (segmentId: string | null, cursorPos?: number) => void;
-  /** Clear the active segment (the input blurs / becomes static). */
-  blur: () => void;
+  /** Make `segmentId` the active segment at an optional caret offset and tap Y. */
+  focusSegment: (segmentId: string | null, cursorPos?: number, tapPageY?: number | null) => void;
+  /** Clear the active segment (optionally guarded by `expectedSessionId`). */
+  blur: (expectedSessionId?: number) => void;
   /** Imperative cursor read (for tests / eds). */
   getCursorPosition: () => number;
   /** Set the caret imperatively (e.g. after a merge so it lands at the join). */
   setCursorPosition: (pos: number) => void;
-
-  // ── Keyboard avoidance ────────────────────────────────────────────────────────
-  /** Attach keyboard listeners. Returns an unsubscribe function. */
-  initKeyboardListeners: () => () => void;
 
   // ── Editing actions (called by the active TextInput's event handlers) ─────────
   /** Normal keystroke path — text of the input changed. */
@@ -105,58 +103,60 @@ export function segmentContext(
 export const useFocusStore = create<FocusState>((set, get) => ({
   activeSegmentId: null,
   focusNonce: 0,
+  focusSessionId: 0,
   cursorPosition: 0,
-  keyboardHeight: 0,
+  initialTapPageY: null,
 
   // ── Focus transitions ──────────────────────────────────────────────────────────
-  focusSegment: (segmentId, cursorPos) => {
+  focusSegment: (segmentId, cursorPos, tapPageY = null) => {
     if (segmentId === null) {
-      set({ activeSegmentId: null });
+      set((state) => ({
+        activeSegmentId: null,
+        focusSessionId: state.focusSessionId + 1,
+        cursorPosition: 0,
+        initialTapPageY: null,
+      }));
       return;
     }
     // Move focus cleanly: the previously-active segment simply re-renders as a
     // static cell next pass (driven by `activeSegmentId` in the renderer).
-    // Always increment `focusNonce` so tapping the page when the keyboard was
-    // dismissed re-invokes `TextInput.focus()` even if `activeSegmentId` did not change.
+    // Always increment `focusNonce` & `focusSessionId` so tapping the page when
+    // the keyboard was dismissed re-invokes `TextInput.focus()` and invalidates
+    // any late events from the previous focus session.
     const segs = useJournalStore.getState().segments;
     const target = segs.find((s) => s.id === segmentId);
+    const maxLen = target?.text?.length ?? 0;
     const pos =
       cursorPos !== undefined
-        ? cursorPos
-        : // Default caret to the end of the segment's existing text.
-          (target?.text?.length ?? 0);
+        ? Math.max(0, Math.min(maxLen, cursorPos))
+        : maxLen;
     set((state) => ({
       activeSegmentId: segmentId,
       focusNonce: state.focusNonce + 1,
+      focusSessionId: state.focusSessionId + 1,
       cursorPosition: pos,
+      initialTapPageY: tapPageY ?? null,
     }));
   },
 
-  blur: () => set({ activeSegmentId: null, cursorPosition: 0 }),
+  blur: (expectedSessionId) => {
+    const state = get();
+    if (
+      expectedSessionId !== undefined &&
+      state.focusSessionId !== expectedSessionId
+    ) {
+      return;
+    }
+    set({
+      activeSegmentId: null,
+      focusSessionId: state.focusSessionId + 1,
+      cursorPosition: 0,
+      initialTapPageY: null,
+    });
+  },
 
   getCursorPosition: () => get().cursorPosition,
   setCursorPosition: (pos) => set({ cursorPosition: pos }),
-
-  // ── Keyboard avoidance ─────────────────────────────────────────────────────────
-  initKeyboardListeners: () => {
-    // iOS fires `will` events; Android only `did`. Listen to both via a shared
-    // handler so the active input is lifted above the keyboard on either OS.
-    const onShow = (e: { endCoordinates?: { height?: number } }) => {
-      const h = e.endCoordinates?.height ?? 0;
-      set({ keyboardHeight: h });
-    };
-    const onHide = () => set({ keyboardHeight: 0 });
-    const willShow = Keyboard.addListener('keyboardWillShow', onShow);
-    const didShow = Keyboard.addListener('keyboardDidShow', onShow);
-    const willHide = Keyboard.addListener('keyboardWillHide', onHide);
-    const didHide = Keyboard.addListener('keyboardDidHide', onHide);
-    return () => {
-      willShow.remove();
-      didShow.remove();
-      willHide.remove();
-      didHide.remove();
-    };
-  },
 
   // ── Editing actions ────────────────────────────────────────────────────────────
 

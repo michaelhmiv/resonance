@@ -16,6 +16,8 @@
  */
 
 import { InteractionManager } from 'react-native';
+import { scheduleQuietWork } from '../utils/foregroundScheduler';
+import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { create } from 'zustand';
 import { Directory as ExpoDirectory } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -534,7 +536,13 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
     }
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      void get().runAutoMirrorIfDue();
+      scheduleQuietWork(
+        () => {
+          void get().runAutoMirrorIfDue();
+        },
+        0,
+        { shouldDefer: () => usePersonalLibraryStore.getState().batchImporting }
+      );
     }, MIRROR_DEBOUNCE_MS);
   },
 

@@ -8,11 +8,12 @@
  *   - Warm EmptyState with 1-tap primary action (#100)
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -783,7 +784,11 @@ export function BinderIndexView({
     </View>
   );
 
-  const renderSectionNode = (section: JournalSection, depth: number): ReactNode => {
+  const renderSectionNode = (
+    section: JournalSection,
+    depth: number,
+    includeChildren = true
+  ): ReactNode => {
     const sectionPages = pagesBySection.grouped.get(section.id) ?? [];
     const childSections = childrenByParentId.get(section.id) ?? [];
     const isCollapsed = collapsedSections.has(section.id);
@@ -927,7 +932,7 @@ export function BinderIndexView({
           </View>
         ) : null}
 
-        {!isCollapsed ? (
+        {includeChildren && !isCollapsed ? (
           <>
             {childSections.map((child) => renderSectionNode(child, depth + 1))}
             {sectionPages.length > 0 ? (
@@ -962,18 +967,55 @@ export function BinderIndexView({
   const rootSections = childrenByParentId.get(null) ?? [];
   const selectedIdsArray = Array.from(selectedPageIds);
 
-  return (
-    <View style={styles.root}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[
-          styles.content,
-          keyboardHeight > 0 && { paddingBottom: keyboardHeight + 48 },
-          selectionMode && { paddingBottom: 92 },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+  type FlatBinderRow =
+    | { key: string; kind: 'section'; section: JournalSection; depth: number }
+    | { key: string; kind: 'page'; page: JournalPage; depth: number }
+    | { key: string; kind: 'page_row_pair'; pages: JournalPage[]; depth: number }
+    | { key: string; kind: 'empty_section'; sectionId: string; depth: number }
+    | { key: string; kind: 'unfiled_header'; count: number };
+
+  const flatBinderRows = useMemo<FlatBinderRow[]>(() => {
+    const out: FlatBinderRow[] = [];
+    const pushPages = (list: JournalPage[], depth: number) => {
+      if (viewMode === 'grid') {
+        for (let i = 0; i < list.length; i += 2) {
+          out.push({
+            key: `pair-${list[i].id}`,
+            kind: 'page_row_pair',
+            pages: list.slice(i, i + 2),
+            depth,
+          });
+        }
+      } else {
+        for (const p of list) {
+          out.push({ key: `page-${p.id}`, kind: 'page', page: p, depth });
+        }
+      }
+    };
+    const walk = (section: JournalSection, depth: number) => {
+      out.push({ key: `sec-${section.id}`, kind: 'section', section, depth });
+      if (collapsedSections.has(section.id)) return;
+      const children = childrenByParentId.get(section.id) ?? [];
+      for (const child of children) walk(child, depth + 1);
+      const secPages = pagesBySection.grouped.get(section.id) ?? [];
+      if (secPages.length > 0) {
+        pushPages(secPages, depth);
+      } else if (children.length === 0) {
+        out.push({ key: `empty-${section.id}`, kind: 'empty_section', sectionId: section.id, depth });
+      }
+    };
+    for (const root of rootSections) walk(root, 0);
+    if (pagesBySection.unfiled.length > 0) {
+      if (sortedSections.length > 0) {
+        out.push({ key: 'unfiled-hdr', kind: 'unfiled_header', count: pagesBySection.unfiled.length });
+      }
+      pushPages(pagesBySection.unfiled, 0);
+    }
+    return out;
+  }, [rootSections, collapsedSections, childrenByParentId, pagesBySection, viewMode, sortedSections.length]);
+
+  const headerContent = (
+    <>
         {/* ── Batch selection bar OR normal top action bar ──────────────── */}
         {selectionMode ? (
           <View style={styles.batchHeader}>
@@ -1206,24 +1248,80 @@ export function BinderIndexView({
           </View>
         ) : null}
 
-        {/* ── Nested Collapsible Sections (#56) ─────────────────────────── */}
-        {rootSections.map((section) => renderSectionNode(section, 0))}
+    </>
+  );
 
-        {/* ── Unfiled Pages ─────────────────────────────────────────────── */}
-        {pagesBySection.unfiled.length > 0 ? (
-          <View style={styles.sectionBlock}>
-            {sortedSections.length > 0 ? (
-              <View style={styles.sectionHeader}>
-                <View style={styles.sectionHeaderLeft}>
-                  <Text style={styles.sectionTitle}>Unfiled</Text>
-                  <Text style={styles.sectionCount}>{pagesBySection.unfiled.length}</Text>
-                </View>
-              </View>
-            ) : null}
-            {renderPagesCollection(pagesBySection.unfiled)}
-          </View>
-        ) : null}
-      </ScrollView>
+  const renderFlatBinderRow = ({ item }: { item: FlatBinderRow }) => {
+    if (item.kind === 'section') {
+      return renderSectionNode(item.section, item.depth, false) as ReactElement;
+    }
+    if (item.kind === 'page') {
+      return (
+        <View style={item.depth > 0 ? { marginLeft: item.depth * 12 } : undefined}>
+          {renderPageItem(item.page)}
+        </View>
+      );
+    }
+    if (item.kind === 'page_row_pair') {
+      return (
+        <View
+          style={[
+            styles.pagesGrid,
+            item.depth > 0 && { marginLeft: item.depth * 12 },
+          ]}
+        >
+          {item.pages.map((p) => renderPageItem(p))}
+        </View>
+      );
+    }
+    if (item.kind === 'empty_section') {
+      return (
+        <Pressable
+          onPress={
+            !isArchived
+              ? () => void handleCreatePageGuarded({ sectionId: item.sectionId })
+              : undefined
+          }
+          disabled={submitting}
+          style={[
+            styles.emptySectionRow,
+            item.depth > 0 && { marginLeft: item.depth * 12 },
+          ]}
+        >
+          <Text style={styles.emptySectionText}>
+            {isArchived ? 'No pages in this section.' : '+ Add a page to this section'}
+          </Text>
+        </Pressable>
+      );
+    }
+    return (
+      <View style={styles.sectionHeader}>
+        <View style={styles.sectionHeaderLeft}>
+          <Text style={styles.sectionTitle}>Unfiled</Text>
+          <Text style={styles.sectionCount}>{item.count}</Text>
+        </View>
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.root}>
+      <FlatList
+        data={flatBinderRows}
+        keyExtractor={(item) => item.key}
+        renderItem={renderFlatBinderRow}
+        ListHeaderComponent={headerContent}
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.content,
+          selectionMode && { paddingBottom: 92 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={16}
+        maxToRenderPerBatch={14}
+        windowSize={7}
+      />
 
       {/* ── Docked Batch Multi-Select Bar (#58) ─────────────────────────── */}
       {selectionMode ? (

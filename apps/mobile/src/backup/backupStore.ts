@@ -12,6 +12,8 @@
  */
 
 import { InteractionManager } from 'react-native';
+import { scheduleQuietWork } from '../utils/foregroundScheduler';
+import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { create } from 'zustand';
 import {
   BACKUP_ERROR_BADGE_THRESHOLD_MS,
@@ -289,7 +291,13 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
     if (!state.autoBackupEnabled || !state.connectedEmail) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      void get().runAutoBackupIfDue();
+      scheduleQuietWork(
+        () => {
+          void get().runAutoBackupIfDue();
+        },
+        0,
+        { shouldDefer: () => usePersonalLibraryStore.getState().batchImporting }
+      );
     }, AUTO_BACKUP_DEBOUNCE_MS);
   },
 

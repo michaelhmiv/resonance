@@ -168,7 +168,10 @@ export function NoteModal({
             {
               backgroundColor: theme.background,
               borderTopColor: theme.border,
-              paddingBottom: spacing.xl + Math.max(0, bottomInset),
+              paddingBottom:
+                Platform.OS === 'android' && androidKbHeight > 0
+                  ? spacing.md
+                  : spacing.xl + Math.max(0, bottomInset),
             },
           ]}
         >

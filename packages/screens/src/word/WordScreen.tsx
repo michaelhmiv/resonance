@@ -96,6 +96,8 @@ interface WordScreenProps {
   onExitReading?: () => void;
   /** Optional bottom safe-area inset forwarded to full-screen reader modals. */
   bottomInset?: number;
+  /** Whether the Word tab is currently focused (scopes Android hardware BackHandler and flushes reading progress). */
+  isTabFocused?: boolean;
 }
 
 export function WordScreen({
@@ -115,6 +117,7 @@ export function WordScreen({
   deepLinkNonce = 0,
   onExitReading,
   bottomInset = 0,
+  isTabFocused = true,
 }: WordScreenProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -517,6 +520,7 @@ export function WordScreen({
         initialVerse={view.targetVerse}
         initialPassageId={view.targetPassageId}
         bottomInset={bottomInset}
+        isTabFocused={isTabFocused}
       />
     );
   }

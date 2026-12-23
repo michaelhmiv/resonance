@@ -84,6 +84,20 @@ function MemoriesAndPeopleSheetInner({
     return allMedia.filter((m) => m.kind === kindFilter);
   }, [allMedia, kindFilter]);
 
+  const capturedDateById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of filteredMedia) {
+      map.set(
+        m.id,
+        new Date(m.capturedAt).toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+        })
+      );
+    }
+    return map;
+  }, [filteredMedia]);
+
   return (
     <Modal
       visible={visible}
@@ -264,10 +278,7 @@ function MemoriesAndPeopleSheetInner({
                         </View>
                       ) : null}
                       <Text style={styles.tileDate} numberOfLines={1}>
-                        {new Date(item.capturedAt).toLocaleDateString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                        })}
+                        {capturedDateById.get(item.id) ?? ''}
                         {item.people.length > 0 ? ` · ${item.people[0].name}` : ''}
                       </Text>
                     </Pressable>

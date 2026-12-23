@@ -93,52 +93,89 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
 export function OpenRouterSettingsSection({
   reembedTrigger,
 }: {
   reembedTrigger?: { modelId: string; nonce: number } | null;
 } = {}): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
-  const {
-    fundingSource,
-    qualityTier,
-    hasKey,
-    hasByokKey,
-    hasCreditKey,
-    walletMeta,
-    keyStatus,
-    routingMode,
-    features,
-    embeddingModel,
-    rerankerModel,
-    canonicalModel,
-    transcriptionModel,
-    visionModel,
-    zeroDataRetention,
-    monthlyBudgetUsd,
-    creditsExhausted,
-    lastError,
-    usage,
-    saveApiKey,
-    clearApiKey,
-    clearProvisionedWallet,
-    setFundingSource,
-    applyQualityTier,
-    setRoutingMode,
-    setFeature,
-    setEmbeddingModel,
-    setRerankerModel,
-    setCanonicalModel,
-    setTranscriptionModel,
-    setVisionModel,
-    setZeroDataRetention,
-    setMonthlyBudgetUsd,
-    resetUsageLog,
-  } = useOpenRouterStore();
+  const fundingSource = useOpenRouterStore((s) => s.fundingSource);
+  const qualityTier = useOpenRouterStore((s) => s.qualityTier);
+  const hasKey = useOpenRouterStore((s) => s.hasKey);
+  const hasByokKey = useOpenRouterStore((s) => s.hasByokKey);
+  const hasCreditKey = useOpenRouterStore((s) => s.hasCreditKey);
+  const walletMeta = useOpenRouterStore((s) => s.walletMeta);
+  const keyStatus = useOpenRouterStore((s) => s.keyStatus);
+  const routingMode = useOpenRouterStore((s) => s.routingMode);
+  const features = useOpenRouterStore((s) => s.features);
+  const embeddingModel = useOpenRouterStore((s) => s.embeddingModel);
+  const rerankerModel = useOpenRouterStore((s) => s.rerankerModel);
+  const canonicalModel = useOpenRouterStore((s) => s.canonicalModel);
+  const transcriptionModel = useOpenRouterStore((s) => s.transcriptionModel);
+  const visionModel = useOpenRouterStore((s) => s.visionModel);
+  const zeroDataRetention = useOpenRouterStore((s) => s.zeroDataRetention);
+  const monthlyBudgetUsd = useOpenRouterStore((s) => s.monthlyBudgetUsd);
+  const creditsExhausted = useOpenRouterStore((s) => s.creditsExhausted);
+  const lastError = useOpenRouterStore((s) => s.lastError);
+  const usage = useOpenRouterStore((s) => s.usage);
+  const saveApiKey = useOpenRouterStore((s) => s.saveApiKey);
+  const clearApiKey = useOpenRouterStore((s) => s.clearApiKey);
+  const clearProvisionedWallet = useOpenRouterStore((s) => s.clearProvisionedWallet);
+  const setFundingSource = useOpenRouterStore((s) => s.setFundingSource);
+  const applyQualityTier = useOpenRouterStore((s) => s.applyQualityTier);
+  const setRoutingMode = useOpenRouterStore((s) => s.setRoutingMode);
+  const setFeature = useOpenRouterStore((s) => s.setFeature);
+  const setEmbeddingModel = useOpenRouterStore((s) => s.setEmbeddingModel);
+  const setRerankerModel = useOpenRouterStore((s) => s.setRerankerModel);
+  const setCanonicalModel = useOpenRouterStore((s) => s.setCanonicalModel);
+  const setTranscriptionModel = useOpenRouterStore((s) => s.setTranscriptionModel);
+  const setVisionModel = useOpenRouterStore((s) => s.setVisionModel);
+  const setZeroDataRetention = useOpenRouterStore((s) => s.setZeroDataRetention);
+  const setMonthlyBudgetUsd = useOpenRouterStore((s) => s.setMonthlyBudgetUsd);
+  const resetUsageLog = useOpenRouterStore((s) => s.resetUsageLog);
 
-  const reembed = useReembedStore();
+  const reembedRunning = useReembedStore((s) => s.running);
+  const reembedCompleted = useReembedStore((s) => s.completed);
+  const reembedTotal = useReembedStore((s) => s.total);
+  const reembedPaused = useReembedStore((s) => s.paused);
+  const reembedScopeLabel = useReembedStore((s) => s.currentScopeLabel);
+  const reembedError = useReembedStore((s) => s.error);
+  const pauseReembed = useReembedStore((s) => s.pauseReembed);
+  const startReembed = useReembedStore((s) => s.startReembed);
+  const reembed = useMemo(
+    () => ({
+      running: reembedRunning,
+      completed: reembedCompleted,
+      total: reembedTotal,
+      paused: reembedPaused,
+      currentScopeLabel: reembedScopeLabel,
+      error: reembedError,
+      pauseReembed,
+      startReembed,
+    }),
+    [
+      reembedRunning,
+      reembedCompleted,
+      reembedTotal,
+      reembedPaused,
+      reembedScopeLabel,
+      reembedError,
+      pauseReembed,
+      startReembed,
+    ]
+  );
   const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
 
   const [keyDraft, setKeyDraft] = useState('');
@@ -1600,7 +1637,7 @@ function ToggleLine({
   onChange: (v: boolean) => void;
 }): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   return (
     <Pressable
       onPress={() => onChange(!value)}
@@ -1635,7 +1672,7 @@ function ModelPickerRow({
   onPress: () => void;
 }): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   return (
     <Pressable
       onPress={onPress}

@@ -13,25 +13,15 @@
 'use client';
 
 import { type ReactNode } from 'react';
-import { View } from 'react-native-web';
-import { BOTTOM_TAB_BAR_HEIGHT, BottomTabBar } from './BottomTabBar';
-
-const MOBILE_BAR_RESERVE = BOTTOM_TAB_BAR_HEIGHT;
+import { BottomTabBar } from './BottomTabBar';
 
 export function MobileChrome({ children }: { children: ReactNode }) {
   return (
-    <View
-      style={{
-        flex: 1,
-        // Reserve space for the fixed tab bar on mobile.
-        // The bar uses position:fixed; the viewport already excludes it,
-        // so this padding is a no-op on desktop and a content spacer on
-        // mobile (so the bottom of long pages isn't covered).
-        paddingBottom: MOBILE_BAR_RESERVE,
-      }}
-    >
+    <div className="resonance-mobile-chrome">
       {children}
-      <BottomTabBar />
-    </View>
+      <div className="resonance-mobile-tab-bar">
+        <BottomTabBar />
+      </div>
+    </div>
   );
 }

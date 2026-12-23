@@ -72,6 +72,14 @@ function ZoomablePhotoSlide({
   const startTxRef = useRef(0);
   const startTyRef = useRef(0);
   const [isZoomed, setIsZoomed] = useState(false);
+  const isZoomedRef = useRef(false);
+
+  const updateZoomedState = useCallback((zoomed: boolean) => {
+    if (isZoomedRef.current === zoomed) return;
+    isZoomedRef.current = zoomed;
+    setIsZoomed(zoomed);
+    onZoomChangeRef.current(zoomed);
+  }, []);
 
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
@@ -95,9 +103,7 @@ function ZoomablePhotoSlide({
       scaleRef.current = nextScale;
       txRef.current = nextX;
       tyRef.current = nextY;
-      const zoomed = nextScale > 1.04;
-      setIsZoomed(zoomed);
-      onZoomChangeRef.current(zoomed);
+      updateZoomedState(nextScale > 1.04);
       if (reducedMotionRef.current) {
         scaleAnim.setValue(nextScale);
         txAnim.setValue(nextX);
@@ -125,7 +131,7 @@ function ZoomablePhotoSlide({
         }),
       ]).start();
     },
-    [scaleAnim, txAnim, tyAnim]
+    [scaleAnim, txAnim, tyAnim, updateZoomedState]
   );
 
   useEffect(() => {
@@ -136,9 +142,9 @@ function ZoomablePhotoSlide({
       scaleAnim.setValue(1);
       txAnim.setValue(0);
       tyAnim.setValue(0);
-      setIsZoomed(false);
+      updateZoomedState(false);
     }
-  }, [isActive, scaleAnim, txAnim, tyAnim]);
+  }, [isActive, scaleAnim, txAnim, tyAnim, updateZoomedState]);
 
   const gesture = useMemo(() => {
     const doubleTap = Gesture.Tap()
@@ -160,9 +166,7 @@ function ZoomablePhotoSlide({
         const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, startScaleRef.current * e.scale));
         scaleRef.current = next;
         scaleAnim.setValue(next);
-        const zoomed = next > 1.04;
-        setIsZoomed(zoomed);
-        onZoomChangeRef.current(zoomed);
+        updateZoomedState(next > 1.04);
       })
       .onEnd(() => {
         if (scaleRef.current <= 1.05) {
@@ -182,7 +186,7 @@ function ZoomablePhotoSlide({
         startTyRef.current = tyRef.current;
       })
       .onUpdate((e) => {
-        if (scaleRef.current <= 1.04) return;
+        if (!isZoomedRef.current || scaleRef.current <= 1.04) return;
         const clamped = clampTranslate(
           startTxRef.current + e.translationX,
           startTyRef.current + e.translationY,
@@ -196,7 +200,7 @@ function ZoomablePhotoSlide({
       .runOnJS(true);
 
     return Gesture.Exclusive(doubleTap, Gesture.Simultaneous(pinch, pan));
-  }, [animateTo, clampTranslate, isZoomed, scaleAnim, txAnim, tyAnim]);
+  }, [animateTo, clampTranslate, isZoomed, scaleAnim, txAnim, tyAnim, updateZoomedState]);
 
   return (
     <GestureDetector gesture={gesture}>
@@ -365,19 +369,23 @@ export function PhotoGalleryLightbox({
             onMomentumScrollEnd={handleMomentumScrollEnd}
             style={styles.pager}
           >
-            {photos.map((photo, idx) => (
-              <ZoomablePhotoSlide
-                key={photo.id}
-                item={photo}
-                width={width}
-                height={slideHeight}
-                isActive={idx === activeIndex}
-                reducedMotion={reducedMotion}
-                onZoomChange={(zoomed) => {
-                  if (idx === activeIndex) setIsZoomed(zoomed);
-                }}
-              />
-            ))}
+            {photos.map((photo, idx) =>
+              Math.abs(idx - activeIndex) <= 1 ? (
+                <ZoomablePhotoSlide
+                  key={photo.id}
+                  item={photo}
+                  width={width}
+                  height={slideHeight}
+                  isActive={idx === activeIndex}
+                  reducedMotion={reducedMotion}
+                  onZoomChange={(zoomed) => {
+                    if (idx === activeIndex) setIsZoomed(zoomed);
+                  }}
+                />
+              ) : (
+                <View key={photo.id} style={[styles.slide, { width, height: slideHeight }]} />
+              )
+            )}
           </ScrollView>
 
           {/* Bottom caption & hint */}

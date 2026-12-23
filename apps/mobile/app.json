@@ -58,6 +58,7 @@
       "./plugins/withAndroidShortcuts",
       "./plugins/withAndroidShareTarget",
       "./plugins/withPrivacyScreen",
+      "./plugins/withEditorMetricsBridge",
       "expo-secure-store",
       [
         "expo-local-authentication",

@@ -729,6 +729,24 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_pinned_echoes_created ON pinned_echoes(created_at DESC);
     `,
   },
+  {
+    version: 12,
+    description: 'UX audit hot-path indexes for live journal segments, media, vectors, and passages',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_segments_live_journal_date
+        ON journal_segments (journal_id, parent_date, position_index)
+        WHERE deleted_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_segments_live_created
+        ON journal_segments (created_at DESC)
+        WHERE deleted_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_diary_media_segment_status
+        ON diary_media (segment_id, processing_status);
+      CREATE INDEX IF NOT EXISTS idx_jsv_model_segment
+        ON journal_segment_vectors (model_id, segment_id);
+      CREATE INDEX IF NOT EXISTS idx_passages_book_chapter
+        ON passages (book_id, chapter);
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

@@ -256,7 +256,8 @@ try {
     'utf8'
   );
   assert.ok(
-    journalScreenSrc.includes('<ScrollView') &&
+    (journalScreenSrc.includes('<ScrollView') ||
+      journalScreenSrc.includes('<Animated.ScrollView')) &&
       journalScreenSrc.includes('<JournalTextBlock') &&
       !journalScreenSrc.includes('FlashList'),
     'JournalScreen must host live text editing in ScrollView + JournalTextBlock instead of recycled FlashList cells'
@@ -270,7 +271,8 @@ try {
     journalScreenSrc.includes('paddingBottom: keyboardHeight > 0 ? keyboardHeight : 0') &&
       journalScreenSrc.includes('ensureCaretVisible') &&
       journalScreenSrc.includes('computeScrollTargetForCaret') &&
-      journalScreenSrc.includes('itemYRef.current.get(segmentId)'),
+      (journalScreenSrc.includes('itemYRef.current.get(segmentId)') ||
+        journalScreenSrc.includes('itemYRef.current.get(req.segmentId)')),
     'JournalScreen must apply keyboardHeight padding on Android+iOS and resolve multi-day rowY + localCaretY via computeScrollTargetForCaret'
   );
   assert.ok(

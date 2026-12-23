@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'apps/mobile/src/**'
+      - 'apps/mobile/plugins/**'
       - 'apps/mobile/app.json'
       - 'packages/core/src/editor-helpers.ts'
       - 'packages/ui/**'

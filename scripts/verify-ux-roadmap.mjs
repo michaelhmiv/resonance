@@ -36,7 +36,7 @@ function loadMigrationsFromSchema() {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
   assert.ok(migrations.length >= 11, `Expected >= 11 migrations, got ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 11, 'Latest migration must be v11');
+  assert.ok(migrations[migrations.length - 1].version >= 11, 'Latest migration must be at least v11');
   return migrations;
 }
 
@@ -893,7 +893,7 @@ try {
   assertTokens('apps/mobile/src/components/DiaryCaptureBar.tsx', [
     'useKeepScreenAwake',
     'isMeteringEnabled',
-    'recorder.pause',
+    'recorderRef.current.pause',
     'downsampleWaveformPeaks',
     'autoStartVoiceNonce',
   ]);

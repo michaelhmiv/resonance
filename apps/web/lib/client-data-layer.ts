@@ -386,14 +386,15 @@ export class WebDataLayer implements DataLayer {
 
   async saveSegment(segment: JournalSegment): Promise<void> {
     if (segment.segment_type !== 'text') return;
-    // NOTE: id is omitted — Supabase journal_entries.id is UUID type.
-    // Client-generated string IDs (e.g. "1750834593-k4jf8x2a") are rejected.
-    // Let Supabase auto-generate the UUID; the response includes it.
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      segment.id
+    );
     const entry = await api<{ id: string; text: string; created_at: string; updated_at: string }>(
       '/api/journal/entries',
       {
         method: 'POST',
         body: JSON.stringify({
+          ...(isUuid ? { id: segment.id } : {}),
           text: segment.text ?? '',
           created_at: Math.floor(segment.created_at / 1000),
           updated_at: Math.floor(segment.updated_at / 1000),

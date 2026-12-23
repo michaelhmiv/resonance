@@ -49,6 +49,10 @@ import {
 } from '@resonance/ui';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
+import {
+  enqueueVoiceRecorderOp,
+  useVoiceRecordingStore,
+} from '../diary/voiceRecordingStore';
 import { CreditPacksModal } from './CreditPacksModal';
 import { BottomSheetModal } from './BottomSheetModal';
 
@@ -68,12 +72,25 @@ function formatDuration(ms: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+async function resetAudioModeSafe(): Promise<void> {
+  try {
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
 // ── Active Voice Recorder Strip (mounted only while recording) ──────────────
 
 function VoiceRecorderStrip({
+  sessionId,
   onFinished,
   onCancel,
 }: {
+  sessionId: number;
   onFinished: (uri: string, durationMs: number, waveformPeaks: number[]) => Promise<void>;
   onCancel: () => void;
 }): ReactNode {
@@ -90,44 +107,77 @@ function VoiceRecorderStrip({
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
+  const stoppedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+  const onFinishedRef = useRef(onFinished);
+  onFinishedRef.current = onFinished;
 
   const livePeaksRef = useRef<number[]>([]);
   const [liveBars, setLiveBars] = useState<number[]>(() => Array(LIVE_BAR_COUNT).fill(0.14));
 
+  const stopRecorderOnce = useCallback(async () => {
+    if (stoppedRef.current) return;
+    stoppedRef.current = true;
+    await enqueueVoiceRecorderOp(async () => {
+      try {
+        const rec = recorderRef.current;
+        if (rec.isRecording || pausedRef.current) {
+          await rec.stop();
+        }
+      } catch {
+        // ignore double/late stop errors
+      } finally {
+        pausedRef.current = false;
+        await resetAudioModeSafe();
+      }
+    });
+  }, []);
+
   useEffect(() => {
+    mountedRef.current = true;
+    stoppedRef.current = false;
     let active = true;
-    void (async () => {
+
+    void enqueueVoiceRecorderOp(async () => {
+      if (!active || stoppedRef.current) return;
       try {
         await setAudioModeAsync({
           allowsRecording: true,
           playsInSilentMode: true,
         });
-        await recorder.prepareToRecordAsync();
-        if (active) {
-          recorder.record();
+        if (!active || stoppedRef.current) {
+          await resetAudioModeSafe();
+          return;
         }
+        await recorderRef.current.prepareToRecordAsync();
+        if (!active || stoppedRef.current) {
+          await resetAudioModeSafe();
+          return;
+        }
+        recorderRef.current.record();
+        useVoiceRecordingStore.getState().setPhaseForSession(sessionId, 'recording');
       } catch (err) {
+        await resetAudioModeSafe();
         if (active) {
           Alert.alert(
             'Could not start recording',
             err instanceof Error ? err.message : 'Please try again.'
           );
-          onCancel();
+          onCancelRef.current();
         }
       }
-    })();
+    });
 
     return () => {
       active = false;
-      try {
-        if (recorder.isRecording || pausedRef.current) {
-          void recorder.stop();
-        }
-      } catch {
-        // ignore cleanup errors
-      }
+      mountedRef.current = false;
+      void stopRecorderOnce();
     };
-  }, [recorder, onCancel]);
+  }, [sessionId, stopRecorderOnce]);
 
   useEffect(() => {
     if (paused || !recorderState.isRecording) return;
@@ -141,58 +191,67 @@ function VoiceRecorderStrip({
   }, [paused, recorderState.isRecording, recorderState.metering, recorderState.durationMillis]);
 
   const handleTogglePause = useCallback(() => {
-    if (saving) return;
+    if (saving || stoppedRef.current) return;
     hapticSelection();
-    try {
-      if (paused) {
-        recorder.record();
-        setPaused(false);
-      } else {
-        recorder.pause();
-        setPaused(true);
+    const shouldResume = pausedRef.current;
+    void enqueueVoiceRecorderOp(async () => {
+      if (stoppedRef.current || !mountedRef.current) return;
+      try {
+        if (shouldResume) {
+          recorderRef.current.record();
+          pausedRef.current = false;
+          if (mountedRef.current) setPaused(false);
+          useVoiceRecordingStore.getState().setPhaseForSession(sessionId, 'recording');
+        } else {
+          recorderRef.current.pause();
+          pausedRef.current = true;
+          if (mountedRef.current) setPaused(true);
+          useVoiceRecordingStore.getState().setPhaseForSession(sessionId, 'paused');
+        }
+      } catch (err) {
+        showToast({
+          message: err instanceof Error ? err.message : 'Could not toggle pause.',
+          tone: 'warning',
+        });
       }
-    } catch (err) {
-      showToast({
-        message: err instanceof Error ? err.message : 'Could not toggle pause.',
-        tone: 'warning',
-      });
-    }
-  }, [saving, paused, recorder]);
+    });
+  }, [saving, sessionId]);
 
   const handleCancel = useCallback(async () => {
-    try {
-      await recorder.stop();
-    } catch {
-      // ignore
-    }
-    onCancel();
-  }, [recorder, onCancel]);
+    if (saving) return;
+    await stopRecorderOnce();
+    onCancelRef.current();
+  }, [saving, stopRecorderOnce]);
 
   const handleSave = useCallback(async () => {
-    if (saving) return;
+    if (saving || stoppedRef.current) return;
     setSaving(true);
+    useVoiceRecordingStore.getState().setPhaseForSession(sessionId, 'saving');
     const durationMs = recorderState.durationMillis ?? 0;
     const peaks = downsampleWaveformPeaks(livePeaksRef.current, 36);
     try {
-      await recorder.stop();
+      await stopRecorderOnce();
       hapticMedium();
-      const uri = recorder.uri ?? recorder.getStatus()?.url ?? null;
+      const rec = recorderRef.current;
+      const uri = rec.uri ?? rec.getStatus()?.url ?? null;
       if (!uri) {
         showToast({ message: 'Recording unavailable. Please try again.', tone: 'warning' });
-        onCancel();
+        onCancelRef.current();
         return;
       }
-      await onFinished(uri, Math.max(1000, durationMs), peaks);
+      await onFinishedRef.current(uri, Math.max(1000, durationMs), peaks);
     } catch (err) {
       showToast({
         message: err instanceof Error ? err.message : 'Could not save voice note.',
         tone: 'warning',
       });
-      onCancel();
+      onCancelRef.current();
     } finally {
-      setSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
-  }, [saving, recorder, recorderState.durationMillis, onFinished, onCancel]);
+  }, [saving, sessionId, recorderState.durationMillis, stopRecorderOnce]);
 
   return (
     <View style={styles.recordingFloatingWrap} pointerEvents="box-none">
@@ -274,6 +333,90 @@ function VoiceRecorderStrip({
   );
 }
 
+// ── Persistent Voice Recorder Host (lives outside toolbar swap ternary) ────
+
+export function VoiceRecorderHost({
+  onMediaAdded,
+}: {
+  onMediaAdded?: () => void;
+}): ReactNode {
+  const phase = useVoiceRecordingStore((s) => s.phase);
+  const sessionId = useVoiceRecordingStore((s) => s.sessionId);
+  const autoStartNonce = useVoiceRecordingStore((s) => s.autoStartNonce);
+  const addVoiceNote = useDiaryMediaStore((s) => s.addVoiceNote);
+  const lastAutoStartNonceRef = useRef(0);
+
+  const startFromPermission = useCallback(async () => {
+    if (useVoiceRecordingStore.getState().phase !== 'idle') return;
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Microphone permission needed',
+          'Allow microphone access in device Settings to record voice diary notes.'
+        );
+        return;
+      }
+      hapticLight();
+      useVoiceRecordingStore.getState().requestStart();
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Could not request microphone permission.',
+        tone: 'warning',
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      autoStartNonce > 0 &&
+      autoStartNonce !== lastAutoStartNonceRef.current &&
+      phase === 'idle'
+    ) {
+      lastAutoStartNonceRef.current = autoStartNonce;
+      void startFromPermission();
+    }
+  }, [autoStartNonce, phase, startFromPermission]);
+
+  const handleFinished = useCallback(
+    async (uri: string, durationMs: number, waveformPeaks: number[]) => {
+      try {
+        await addVoiceNote({
+          sourceUri: uri,
+          durationMs,
+          mimeType: 'audio/m4a',
+          waveformPeaks,
+        });
+        showToast({ message: 'Voice note saved', tone: 'success' });
+        onMediaAdded?.();
+      } catch (err) {
+        showToast({
+          message: err instanceof Error ? err.message : 'Could not save voice note.',
+          tone: 'warning',
+        });
+      } finally {
+        useVoiceRecordingStore.getState().endSession(sessionId);
+      }
+    },
+    [addVoiceNote, onMediaAdded, sessionId]
+  );
+
+  const handleCancel = useCallback(() => {
+    useVoiceRecordingStore.getState().endSession(sessionId);
+  }, [sessionId]);
+
+  if (phase === 'idle') return null;
+
+  return (
+    <VoiceRecorderStrip
+      key={sessionId}
+      sessionId={sessionId}
+      onFinished={handleFinished}
+      onCancel={handleCancel}
+    />
+  );
+}
+
 // ── Main Floating Icon Dock ─────────────────────────────────────────────────
 
 export function DiaryCaptureBar({
@@ -290,17 +433,17 @@ export function DiaryCaptureBar({
   const showCreditsEmptyPill =
     fundingSource === 'resonance_credits' && creditsExhausted;
 
-  const addVoiceNote = useDiaryMediaStore((s) => s.addVoiceNote);
+  const isRecordingActive = useVoiceRecordingStore((s) => s.phase !== 'idle');
   const addPhotos = useDiaryMediaStore((s) => s.addPhotos);
   const addVideo = useDiaryMediaStore((s) => s.addVideo);
 
-  const [isRecordingUi, setIsRecordingUi] = useState(false);
   const [pickerSheet, setPickerSheet] = useState<'photo' | 'video' | null>(null);
   const [topUpVisible, setTopUpVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const lastAutoStartNonceRef = useRef(0);
 
   const startVoiceRecording = useCallback(async () => {
+    if (useVoiceRecordingStore.getState().phase !== 'idle') return;
     try {
       const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
@@ -311,7 +454,7 @@ export function DiaryCaptureBar({
         return;
       }
       hapticLight();
-      setIsRecordingUi(true);
+      useVoiceRecordingStore.getState().requestStart();
     } catch (err) {
       showToast({
         message: err instanceof Error ? err.message : 'Could not request microphone permission.',
@@ -324,37 +467,12 @@ export function DiaryCaptureBar({
     if (
       autoStartVoiceNonce > 0 &&
       autoStartVoiceNonce !== lastAutoStartNonceRef.current &&
-      !isRecordingUi
+      !isRecordingActive
     ) {
       lastAutoStartNonceRef.current = autoStartVoiceNonce;
       void startVoiceRecording();
     }
-  }, [autoStartVoiceNonce, isRecordingUi, startVoiceRecording]);
-
-  const handleVoiceFinished = useCallback(
-    async (uri: string, durationMs: number, waveformPeaks: number[]) => {
-      setIsRecordingUi(false);
-      setBusy(true);
-      try {
-        await addVoiceNote({
-          sourceUri: uri,
-          durationMs,
-          mimeType: 'audio/m4a',
-          waveformPeaks,
-        });
-        showToast({ message: 'Voice note saved', tone: 'success' });
-        onMediaAdded?.();
-      } catch (err) {
-        showToast({
-          message: err instanceof Error ? err.message : 'Could not save voice note.',
-          tone: 'warning',
-        });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [addVoiceNote, onMediaAdded]
-  );
+  }, [autoStartVoiceNonce, isRecordingActive, startVoiceRecording]);
 
   const pickPhotoFromCamera = useCallback(async () => {
     setPickerSheet(null);
@@ -495,12 +613,7 @@ export function DiaryCaptureBar({
 
   return (
     <>
-      {isRecordingUi ? (
-        <VoiceRecorderStrip
-          onFinished={handleVoiceFinished}
-          onCancel={() => setIsRecordingUi(false)}
-        />
-      ) : (
+      {!isRecordingActive ? (
         <View style={styles.floatingWrap} pointerEvents="box-none">
           {canEchoActive ? (
             <Pressable
@@ -563,7 +676,7 @@ export function DiaryCaptureBar({
             ) : null}
           </View>
         </View>
-      )}
+      ) : null}
 
       {/* Photo / Video source chooser */}
       <BottomSheetModal

@@ -120,6 +120,35 @@ export function estimateReadingMinutes(wordCount: number, wpm = 210): number {
   return Math.max(1, Math.ceil(wordCount / wpm));
 }
 
+/**
+ * Precompute cumulative word counts (`prefix[i + 1] = sum of words in blocks[0..i]`)
+ * once per loaded document so remaining-time calculation during scrolling is O(1).
+ */
+export function buildCumulativeWordCounts(blocks: ReadingBlock[]): number[] {
+  const prefix = new Array<number>(blocks.length + 1);
+  prefix[0] = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i];
+    const words = !blk || blk.kind === 'divider' ? 0 : countReadingWords(blk.text);
+    prefix[i + 1] = prefix[i] + words;
+  }
+  return prefix;
+}
+
+export function estimateRemainingMinutesFromPrefix(
+  prefixSums: number[],
+  currentBlockIdx: number,
+  chapterEndIdx: number,
+  wpm = 210
+): number {
+  const count = prefixSums.length - 1;
+  if (count <= 0) return 1;
+  const start = Math.max(0, Math.min(currentBlockIdx, count - 1));
+  const end = Math.max(start, Math.min(chapterEndIdx, count - 1));
+  const remainingWords = Math.max(0, (prefixSums[end + 1] ?? 0) - (prefixSums[start] ?? 0));
+  return Math.max(1, Math.ceil(remainingWords / Math.max(1, wpm)));
+}
+
 export function estimateChapterRemainingMinutes(
   blocks: ReadingBlock[],
   chapters: BookChapter[],

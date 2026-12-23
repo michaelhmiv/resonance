@@ -339,6 +339,14 @@ try {
     StyleSheet: { create: (s) => s },
     TextInput: 'TextInput',
     View: 'View',
+    findNodeHandle: () => null,
+  };
+  const mockBridge = {
+    isNativeEditorMetricsAvailable: () => false,
+    isNativeImeInsetsAvailable: () => false,
+    measureCaretInView: async () => null,
+    hitTestTextView: async () => null,
+    subscribeImeFrame: () => () => {},
   };
 
   Module._load = function patchedLoad(request, parent, isMain) {
@@ -347,6 +355,7 @@ try {
     if (request === 'react-native') return mockRN;
     if (request === '@resonance/core') return editorHelpers;
     if (request === '@resonance/theme') return mockTheme;
+    if (request === '../utils/editorMetricsBridge') return mockBridge;
     return origLoad.apply(this, arguments);
   };
 

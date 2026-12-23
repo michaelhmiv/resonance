@@ -569,7 +569,286 @@ export function resolveScheduledTheme(
   return preference;
 }
 
-// ── 10. Caret & Scroll Viewport Math ────────────────────────────────────────
+// ── 10. Caret, Tap Hit-Testing & Scroll Viewport Math ───────────────────────
+
+/**
+ * Snap a UTF-16 character index off a trailing low surrogate so cursor
+ * placement never splits an emoji / supplementary Unicode code point.
+ */
+export function snapToCodePointBoundary(text: string, offset: number): number {
+  const clamped = Math.max(0, Math.min(text.length, Math.round(offset)));
+  if (clamped <= 0 || clamped >= text.length) return clamped;
+  const code = text.charCodeAt(clamped);
+  const prev = text.charCodeAt(clamped - 1);
+  if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+    return clamped - 1;
+  }
+  return clamped;
+}
+
+/**
+ * Approximate proportional glyph advance in ems tuned for serif body type
+ * (Cormorant Garamond / Georgia class) with CJK & emoji support.
+ */
+export function estimateCharAdvanceEm(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 32;
+  if (cp === 32 || cp === 9) return 0.25;
+  if (cp >= 0x1f000 || (cp >= 0x2600 && cp <= 0x27bf)) return 1.05; // emoji / symbols
+  if ((cp >= 0x2e80 && cp <= 0x9fff) || (cp >= 0xac00 && cp <= 0xd7af)) return 0.96; // CJK
+  if ('iIlj!.,:;\'|`'.includes(ch)) return 0.24;
+  if ('ftfr()[]{}'.includes(ch)) return 0.32;
+  if ('wmWM@%'.includes(ch)) {
+    return ch === 'W' || ch === 'M' ? 0.88 : 0.72;
+  }
+  if (cp >= 65 && cp <= 90) return 0.6; // other uppercase
+  if (cp >= 48 && cp <= 57) return 0.48; // digits
+  if (ch === '-' || ch === '—') return ch === '—' ? 0.9 : 0.32;
+  return 0.44; // average lowercase
+}
+
+export function estimateTextWidthPx(text: string, fontSize: number): number {
+  let em = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const pair = text.slice(i, i + 2);
+      em += estimateCharAdvanceEm(pair);
+      i += 1;
+    } else {
+      em += estimateCharAdvanceEm(text[i]);
+    }
+  }
+  return em * fontSize;
+}
+
+/**
+ * Count visual wrapped lines for a single logical line using word-boundary
+ * wrapping and proportional glyph widths.
+ */
+function countWrappedVisualLines(
+  line: string,
+  usableWidth: number,
+  fontSize: number
+): number {
+  if (line.length === 0) return 1;
+  let lines = 1;
+  let lineWidth = 0;
+  let i = 0;
+  while (i < line.length) {
+    const isSpace = line[i] === ' ' || line[i] === '\t';
+    let j = i;
+    while (j < line.length && (line[j] === ' ' || line[j] === '\t') === isSpace) {
+      j += 1;
+    }
+    const token = line.slice(i, j);
+    const tokenWidth = estimateTextWidthPx(token, fontSize);
+    if (lineWidth > 0 && lineWidth + tokenWidth > usableWidth) {
+      if (isSpace) {
+        lines += 1;
+        lineWidth = 0;
+      } else {
+        lines += 1;
+        lineWidth = tokenWidth <= usableWidth ? tokenWidth : Math.max(0, tokenWidth % usableWidth);
+        if (tokenWidth > usableWidth) {
+          lines += Math.floor(tokenWidth / usableWidth);
+        }
+      }
+    } else if (tokenWidth > usableWidth) {
+      // Single oversized token (e.g. URL) hard-wraps mid-word.
+      const extra = Math.floor((lineWidth + tokenWidth) / usableWidth);
+      lines += extra;
+      lineWidth = (lineWidth + tokenWidth) % usableWidth;
+    } else {
+      lineWidth += tokenWidth;
+    }
+    i = j;
+  }
+  return Math.max(1, lines);
+}
+
+export interface FormattedLineMap {
+  lineIndex: number;
+  rawStart: number;
+  rawEnd: number;
+  /** Offset in `rawLine` where rendered content starts (checkbox `contentStart` or quote `2`). */
+  contentPrefixLen: number;
+  renderedText: string;
+  /**
+   * Length `renderedText.length + 1`: `renderedToRaw[i]` maps rendered UTF-16
+   * index `i` (including the trailing end position) back to its exact UTF-16
+   * offset inside the full raw `segment.text`.
+   */
+  renderedToRaw: number[];
+}
+
+/**
+ * Build an exact mapping from every rendered character index in each
+ * `RichJournalSegmentView` logical line back to its UTF-16 offset in `rawText`,
+ * accounting for `\n`, checkbox prefixes, blockquote `> `, synthetic spaces
+ * around `scripture_ref` pills, and surrogate pairs.
+ */
+export function buildFormattedLineOffsetMap(rawText: string): FormattedLineMap[] {
+  const parsedLines = parseRichSegmentTokens(rawText);
+  const maps: FormattedLineMap[] = [];
+  let lineRawStart = 0;
+
+  for (const line of parsedLines) {
+    const rawEnd = lineRawStart + line.raw.length;
+    const isQuote = !line.checkbox && line.raw.startsWith('> ');
+    const contentPrefixLen = line.checkbox
+      ? line.checkbox.contentStart
+      : isQuote
+        ? 2
+        : 0;
+    const tokens = isQuote
+      ? (parseRichSegmentTokens(line.raw.slice(2))[0]?.tokens ?? [])
+      : line.tokens;
+
+    let renderedText = '';
+    const renderedToRaw: number[] = [];
+    const baseRaw = lineRawStart + contentPrefixLen;
+
+    for (const tok of tokens) {
+      const tokRawStart = baseRaw + tok.start;
+      if (tok.kind === 'scripture_ref') {
+        // RichJournalSegmentView renders `{` ${tok.text} `}` (1 leading & 1 trailing synthetic space).
+        renderedToRaw.push(tokRawStart);
+        renderedText += ' ';
+        for (let k = 0; k < tok.text.length; k++) {
+          renderedToRaw.push(tokRawStart + k);
+        }
+        renderedText += tok.text;
+        renderedToRaw.push(tokRawStart + tok.text.length);
+        renderedText += ' ';
+      } else {
+        for (let k = 0; k < tok.text.length; k++) {
+          renderedToRaw.push(tokRawStart + k);
+        }
+        renderedText += tok.text;
+      }
+    }
+    // End-of-line sentinel maps to the exact end of the raw line.
+    renderedToRaw.push(rawEnd);
+
+    maps.push({
+      lineIndex: line.lineIndex,
+      rawStart: lineRawStart,
+      rawEnd,
+      contentPrefixLen,
+      renderedText,
+      renderedToRaw,
+    });
+    lineRawStart = rawEnd + 1; // +1 for '\n'
+  }
+
+  return maps;
+}
+
+export interface TextLayoutLineBox {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Resolve a raw UTF-16 source offset from a tap `(tapX, tapY)` relative to a
+ * single logical line's `<Text onTextLayout={...}>` bounding boxes.
+ */
+export function resolveTapOffsetFromTextLayout(
+  lines: TextLayoutLineBox[],
+  tapX: number,
+  tapY: number,
+  lineMap: FormattedLineMap,
+  rawText?: string
+): number {
+  const mapIndex = (renderedIdx: number): number => {
+    const clamped = Math.max(0, Math.min(lineMap.renderedToRaw.length - 1, renderedIdx));
+    const rawOff = lineMap.renderedToRaw[clamped] ?? lineMap.rawEnd;
+    return rawText ? snapToCodePointBoundary(rawText, rawOff) : rawOff;
+  };
+
+  if (lineMap.renderedText.length === 0) {
+    return mapIndex(0);
+  }
+
+  if (!lines || lines.length === 0) {
+    return mapIndex(lineMap.renderedText.length);
+  }
+
+  // Pick the visual wrapped line whose vertical band contains `tapY` (or closest).
+  let chosenIdx = 0;
+  if (tapY <= lines[0].y) {
+    chosenIdx = 0;
+  } else if (tapY >= lines[lines.length - 1].y + lines[lines.length - 1].height) {
+    chosenIdx = lines.length - 1;
+  } else {
+    let bestDist = Infinity;
+    for (let i = 0; i < lines.length; i++) {
+      const box = lines[i];
+      if (tapY >= box.y && tapY <= box.y + box.height) {
+        chosenIdx = i;
+        bestDist = 0;
+        break;
+      }
+      const center = box.y + box.height * 0.5;
+      const dist = Math.abs(tapY - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        chosenIdx = i;
+      }
+    }
+  }
+
+  // Compute rendered start index for `chosenIdx` by walking prior visual lines.
+  let visualStart = 0;
+  for (let i = 0; i < chosenIdx; i++) {
+    const t = lines[i].text;
+    const found = lineMap.renderedText.indexOf(t, visualStart);
+    if (found >= visualStart) {
+      visualStart = found + t.length;
+    } else {
+      visualStart += t.length;
+    }
+  }
+
+  const chosen = lines[chosenIdx];
+  const lineText = chosen.text;
+  const relX = tapX - chosen.x;
+  if (lineText.length === 0 || relX <= 0) {
+    return mapIndex(visualStart);
+  }
+  if (chosen.width > 0 && relX >= chosen.width) {
+    return mapIndex(visualStart + lineText.length);
+  }
+
+  // Weighted proportional glyph advance inside the chosen visual line.
+  const weights: number[] = [];
+  let totalWeight = 0;
+  for (let k = 0; k < lineText.length; k++) {
+    const w = estimateCharAdvanceEm(lineText[k]);
+    weights.push(w);
+    totalWeight += w;
+  }
+  if (totalWeight <= 0 || chosen.width <= 0) {
+    return mapIndex(visualStart);
+  }
+
+  const targetWeight = (relX / chosen.width) * totalWeight;
+  let acc = 0;
+  let charInLine = lineText.length;
+  for (let k = 0; k < lineText.length; k++) {
+    const half = weights[k] * 0.5;
+    if (targetWeight < acc + half) {
+      charInLine = k;
+      break;
+    }
+    acc += weights[k];
+  }
+
+  return mapIndex(visualStart + charInLine);
+}
 
 export interface ComputeLocalCaretYInput {
   /** Current text inside the text block. */
@@ -584,15 +863,17 @@ export interface ComputeLocalCaretYInput {
   lineHeight: number;
   /** Top padding inside the TextInput before line 0 (default 8). */
   topPadding?: number;
+  /** Optional OS accessibility font scale multiplier (default 1). */
+  fontScale?: number;
 }
 
 /**
  * Compute the block-local Y coordinate of the caret baseline relative to the
  * top of its `JournalTextBlock`.
  *
- * Intentionally excludes any outer row offset (`rowY`): `JournalScreen` adds
- * `rowY` from the ScrollView-level `onLayout` map before comparing against
- * `scrollOffset` and `viewportHeight`.
+ * Uses proportional serif glyph widths and word-boundary wrapping rather than
+ * uniform average character width, and preserves `topPadding` separation so
+ * `JournalScreen` adds `rowY` from its ScrollView-level layout map.
  */
 export function computeLocalCaretY({
   text,
@@ -601,22 +882,26 @@ export function computeLocalCaretY({
   fontSize,
   lineHeight,
   topPadding = 8,
+  fontScale = 1,
 }: ComputeLocalCaretYInput): number {
   const safeOffset = Math.max(0, Math.min(text.length, caretOffset));
   const beforeCaret = text.slice(0, safeOffset);
   const explicitLines = beforeCaret.split('\n');
-  const usableWidth = Math.max(160, Number.isFinite(blockWidth) ? blockWidth : 320);
-  const safeFontSize = Math.max(8, Number.isFinite(fontSize) ? fontSize : 18);
-  const safeLineHeight = Math.max(safeFontSize, Number.isFinite(lineHeight) ? lineHeight : 28);
-  const approxCharsPerLine = Math.max(16, Math.floor(usableWidth / (safeFontSize * 0.48)));
+  const usableWidth = Math.max(120, Number.isFinite(blockWidth) ? blockWidth : 320);
+  const safeFontScale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const safeFontSize = Math.max(8, (Number.isFinite(fontSize) ? fontSize : 18) * safeFontScale);
+  const safeLineHeight = Math.max(
+    safeFontSize,
+    (Number.isFinite(lineHeight) ? lineHeight : 28) * safeFontScale
+  );
 
   let visualLine = 0;
   for (let i = 0; i < explicitLines.length; i++) {
-    const len = explicitLines[i].length;
+    const wrapped = countWrappedVisualLines(explicitLines[i], usableWidth, safeFontSize);
     if (i < explicitLines.length - 1) {
-      visualLine += Math.max(1, Math.ceil(Math.max(1, len) / approxCharsPerLine));
+      visualLine += wrapped;
     } else {
-      visualLine += Math.floor(len / approxCharsPerLine);
+      visualLine += Math.max(0, wrapped - 1);
     }
   }
   return topPadding + (visualLine + 1) * safeLineHeight;
@@ -635,14 +920,17 @@ export interface ComputeScrollTargetForCaretInput {
   topClearance?: number;
   /** Minimum clearance from the bottom of the viewport above keyboard/bar (default 124). */
   bottomClearance?: number;
+  /** Minimum single line height guaranteed to fit inside the visible band (default 28). */
+  lineHeight?: number;
 }
 
 /**
  * Compute the ScrollView `y` target needed to keep the caret comfortably inside
- * `[scrollOffset + topClearance, scrollOffset + viewportHeight - bottomClearance]`.
+ * `[scrollOffset + effectiveTop, scrollOffset + viewportHeight - effectiveBottom]`.
  *
- * Returns `null` when the caret is already visible (no `scrollTo` needed) or
- * when viewport/layout measurements are not yet available.
+ * Caps top/bottom clearances whenever `topClearance + bottomClearance + lineHeight`
+ * exceeds `viewportHeight` so small screens/landscape viewports always fit at least
+ * one full line and never oscillate between conflicting bounds.
  */
 export function computeScrollTargetForCaret({
   rowY,
@@ -651,6 +939,7 @@ export function computeScrollTargetForCaret({
   viewportHeight,
   topClearance = 56,
   bottomClearance = 124,
+  lineHeight = 28,
 }: ComputeScrollTargetForCaretInput): number | null {
   if (
     !Number.isFinite(rowY) ||
@@ -662,15 +951,27 @@ export function computeScrollTargetForCaret({
     return null;
   }
 
+  const safeLineHeight = Math.max(16, Number.isFinite(lineHeight) ? lineHeight : 28);
+  const rawTop = Math.max(0, topClearance);
+  const rawBottom = Math.max(0, bottomClearance);
+  const maxTotalClearance = Math.max(0, viewportHeight - safeLineHeight);
+  let effectiveTop = rawTop;
+  let effectiveBottom = rawBottom;
+  if (rawTop + rawBottom > maxTotalClearance) {
+    const scale = rawTop + rawBottom > 0 ? maxTotalClearance / (rawTop + rawBottom) : 0;
+    effectiveTop = rawTop * scale;
+    effectiveBottom = rawBottom * scale;
+  }
+
   const absoluteCaretY = rowY + localCaretY;
-  const visibleBottom = scrollOffset + viewportHeight - bottomClearance;
-  const visibleTop = scrollOffset + topClearance;
+  const visibleBottom = scrollOffset + viewportHeight - effectiveBottom;
+  const visibleTop = scrollOffset + effectiveTop;
 
   if (absoluteCaretY > visibleBottom) {
-    return Math.max(0, absoluteCaretY - (viewportHeight - bottomClearance));
+    return Math.max(0, absoluteCaretY - (viewportHeight - effectiveBottom));
   }
   if (absoluteCaretY < visibleTop) {
-    return Math.max(0, absoluteCaretY - topClearance);
+    return Math.max(0, absoluteCaretY - effectiveTop);
   }
   return null;
 }

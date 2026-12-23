@@ -6,14 +6,27 @@
  * gold star badge (#16), and collapsible long older entries (#39).
  */
 
-import { memo, useMemo, useState, type ReactNode } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  findNodeHandle,
+  type GestureResponderEvent,
+  type NativeSyntheticEvent,
+  type TextLayoutEventData,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import {
+  buildFormattedLineOffsetMap,
   countReadingWords,
   parseRichSegmentTokens,
+  resolveTapOffsetFromTextLayout,
   type JournalSegment,
   type RichInlineToken,
+  type TextLayoutLineBox,
 } from '@resonance/core';
 import {
   FONT_SCALE_CAPS,
@@ -25,6 +38,10 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 import { hapticMedium, hapticSelection } from '@resonance/ui';
+import {
+  hitTestTextView,
+  isNativeEditorMetricsAvailable,
+} from '../utils/editorMetricsBridge';
 
 export interface RichJournalSegmentViewProps {
   segment: JournalSegment;
@@ -37,7 +54,7 @@ export interface RichJournalSegmentViewProps {
   isToday: boolean;
   highlightQuery?: string;
   isActiveSearchMatch?: boolean;
-  onPressEdit: (segmentId: string) => void;
+  onPressEdit: (segmentId: string, cursorOffset?: number, tapPageY?: number) => void;
   onLongPressMenu: (segment: JournalSegment) => void;
   onToggleCheckbox: (segmentId: string, lineIndex: number) => void;
   onPressScriptureRef: (target: string) => void;
@@ -121,10 +138,16 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
 
   const text = segment.text ?? '';
   const parsedLines = useMemo(() => parseRichSegmentTokens(text), [text]);
+  const lineOffsetMaps = useMemo(() => buildFormattedLineOffsetMap(text), [text]);
   const wordCount = useMemo(
     () => (showWordCount ? countReadingWords(text) : 0),
     [showWordCount, text]
   );
+
+  const lineTextRefs = useRef<Map<number, Text | null>>(new Map());
+  const lineLayoutBoxesRef = useRef<Map<number, TextLayoutLineBox[]>>(new Map());
+  const lineWrapYRef = useRef<Map<number, number>>(new Map());
+  const linesWrapRef = useRef<View | null>(null);
 
   const shouldCollapse =
     collapseLong &&
@@ -137,6 +160,118 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
   const hiddenLines = parsedLines.length - visibleLines.length;
   const timeLabel = showTimestamp ? formatTimeShort(segment.created_at) : '';
   const hasMeta = Boolean(timeLabel || (showWordCount && wordCount > 0) || segment.starred);
+
+  const handleLineTextLayout = useCallback(
+    (lineIndex: number, e: NativeSyntheticEvent<TextLayoutEventData>) => {
+      const lines = e.nativeEvent?.lines;
+      if (Array.isArray(lines)) {
+        lineLayoutBoxesRef.current.set(
+          lineIndex,
+          lines.map((l) => ({
+            text: l.text ?? '',
+            x: l.x ?? 0,
+            y: l.y ?? 0,
+            width: l.width ?? 0,
+            height: l.height ?? lineHeight,
+          }))
+        );
+      }
+    },
+    [lineHeight]
+  );
+
+  const handlePressContainer = useCallback(
+    (e: GestureResponderEvent) => {
+      const pageX = e.nativeEvent?.pageX;
+      const pageY = e.nativeEvent?.pageY;
+      if (
+        !Number.isFinite(pageX) ||
+        !Number.isFinite(pageY) ||
+        visibleLines.length === 0 ||
+        !linesWrapRef.current?.measureInWindow
+      ) {
+        onPressEdit(segment.id, 0, pageY);
+        return;
+      }
+
+      linesWrapRef.current.measureInWindow((wrapX, wrapY) => {
+        const relWrapX = pageX - wrapX;
+        const relWrapY = pageY - wrapY;
+
+        // Pick the visible logical line closest to the tap's Y inside linesWrap.
+        let targetLine = visibleLines[0];
+        if (relWrapY <= 0) {
+          targetLine = visibleLines[0];
+        } else {
+          let bestDist = Infinity;
+          for (let i = 0; i < visibleLines.length; i++) {
+            const candidate = visibleLines[i];
+            const yStart = lineWrapYRef.current.get(candidate.lineIndex);
+            if (yStart === undefined) continue;
+            const nextCand = visibleLines[i + 1];
+            const nextY = nextCand ? lineWrapYRef.current.get(nextCand.lineIndex) : undefined;
+            if (relWrapY >= yStart && (nextY === undefined || relWrapY < nextY)) {
+              targetLine = candidate;
+              bestDist = 0;
+              break;
+            }
+            const dist = Math.abs(relWrapY - yStart);
+            if (dist < bestDist) {
+              bestDist = dist;
+              targetLine = candidate;
+            }
+          }
+        }
+
+        const lineMap = lineOffsetMaps[targetLine.lineIndex];
+        if (!lineMap) {
+          onPressEdit(segment.id, 0, pageY);
+          return;
+        }
+
+        const textNode = lineTextRefs.current.get(targetLine.lineIndex);
+        const computeJsFallbackOffset = (localX: number, localY: number): number => {
+          const boxes = lineLayoutBoxesRef.current.get(targetLine.lineIndex) ?? [];
+          return resolveTapOffsetFromTextLayout(boxes, localX, localY, lineMap, text);
+        };
+
+        if (textNode?.measureInWindow) {
+          textNode.measureInWindow((tx, ty) => {
+            const localX = Math.max(0, pageX - tx);
+            const localY = Math.max(0, pageY - ty);
+            if (isNativeEditorMetricsAvailable()) {
+              const tag = findNodeHandle(textNode);
+              void hitTestTextView(tag, localX, localY).then((renderedIdx) => {
+                if (renderedIdx != null) {
+                  const clamped = Math.max(
+                    0,
+                    Math.min(lineMap.renderedToRaw.length - 1, renderedIdx)
+                  );
+                  onPressEdit(
+                    segment.id,
+                    lineMap.renderedToRaw[clamped] ?? lineMap.rawEnd,
+                    pageY
+                  );
+                } else {
+                  onPressEdit(segment.id, computeJsFallbackOffset(localX, localY), pageY);
+                }
+              });
+            } else {
+              onPressEdit(segment.id, computeJsFallbackOffset(localX, localY), pageY);
+            }
+          });
+        } else {
+          const approxY = lineWrapYRef.current.get(targetLine.lineIndex) ?? 0;
+          onPressEdit(
+            segment.id,
+            computeJsFallbackOffset(Math.max(0, relWrapX), Math.max(0, relWrapY - approxY)),
+            pageY
+          );
+        }
+      });
+    },
+    [lineOffsetMaps, onPressEdit, segment.id, text, visibleLines]
+  );
 
   const renderToken = (tok: RichInlineToken, key: string): ReactNode => {
     switch (tok.kind) {
@@ -204,7 +339,7 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
 
   return (
     <Pressable
-      onPress={() => onPressEdit(segment.id)}
+      onPress={handlePressContainer}
       onLongPress={() => {
         hapticMedium();
         onLongPressMenu(segment);
@@ -236,7 +371,7 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
         </View>
       ) : null}
 
-      <View style={styles.linesWrap}>
+      <View ref={linesWrapRef} style={styles.linesWrap} collapsable={false}>
         {visibleLines.map((line) => {
           const isQuote = !line.checkbox && line.raw.startsWith('> ');
           const lineTokens = line.tokens;
@@ -244,7 +379,13 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
           if (line.checkbox) {
             const checked = line.checkbox.checked;
             return (
-              <View key={`l-${line.lineIndex}`} style={styles.checkboxRow}>
+              <View
+                key={`l-${line.lineIndex}`}
+                style={styles.checkboxRow}
+                onLayout={(ev) => {
+                  lineWrapYRef.current.set(line.lineIndex, ev.nativeEvent.layout.y);
+                }}
+              >
                 <Pressable
                   onPress={(e) => {
                     e.stopPropagation();
@@ -263,6 +404,10 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
                   />
                 </Pressable>
                 <Text
+                  ref={(node) => {
+                    lineTextRefs.current.set(line.lineIndex, node);
+                  }}
+                  onTextLayout={(ev) => handleLineTextLayout(line.lineIndex, ev)}
                   style={[
                     styles.bodyText,
                     { fontSize, lineHeight },
@@ -282,8 +427,18 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
             const stripped = line.raw.slice(2);
             const qTokens = parseRichSegmentTokens(stripped)[0]?.tokens ?? [];
             return (
-              <View key={`l-${line.lineIndex}`} style={styles.quoteRow}>
+              <View
+                key={`l-${line.lineIndex}`}
+                style={styles.quoteRow}
+                onLayout={(ev) => {
+                  lineWrapYRef.current.set(line.lineIndex, ev.nativeEvent.layout.y);
+                }}
+              >
                 <Text
+                  ref={(node) => {
+                    lineTextRefs.current.set(line.lineIndex, node);
+                  }}
+                  onTextLayout={(ev) => handleLineTextLayout(line.lineIndex, ev)}
                   style={[
                     styles.bodyText,
                     styles.quoteText,
@@ -301,6 +456,13 @@ export const RichJournalSegmentView = memo(function RichJournalSegmentView({
           return (
             <Text
               key={`l-${line.lineIndex}`}
+              ref={(node) => {
+                lineTextRefs.current.set(line.lineIndex, node);
+              }}
+              onLayout={(ev) => {
+                lineWrapYRef.current.set(line.lineIndex, ev.nativeEvent.layout.y);
+              }}
+              onTextLayout={(ev) => handleLineTextLayout(line.lineIndex, ev)}
               style={[styles.bodyText, { fontSize, lineHeight }]}
             >
               {line.raw.length === 0
@@ -367,6 +529,7 @@ function createStyles(colors: ThemeColors) {
     bodyText: {
       ...serifText,
       color: colors.textPrimary,
+      includeFontPadding: false,
     },
     checkboxRow: {
       flexDirection: 'row',

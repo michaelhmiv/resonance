@@ -1010,7 +1010,7 @@ export async function applyMergedStateToDatabase(params: {
   clearLibraryVectors();
   clearHighlightVectors();
   await Promise.all([
-    useJournalStore.getState().load(db),
+    useJournalStore.getState().load(db, { flushBeforeLoad: false, forceReplace: true }),
     useSettingsStore.getState().load(),
     useOpenRouterStore.getState().load(),
     useDiaryMediaStore.getState().loadAll(),

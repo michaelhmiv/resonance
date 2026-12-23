@@ -27,6 +27,7 @@ import {
   StyleSheet,
   TextInput,
   View,
+  findNodeHandle,
   type LayoutChangeEvent,
   type NativeSyntheticEvent,
   type TextInputContentSizeChangeEventData,
@@ -38,10 +39,15 @@ import {
   computeLocalCaretY,
   computeSmartListEnter,
   getActiveAutocompleteToken,
+  snapToCodePointBoundary,
   type AutocompleteToken,
   type JournalSegment,
 } from '@resonance/core';
 import { layout, serifText, type ThemeColors } from '@resonance/theme';
+import {
+  isNativeEditorMetricsAvailable,
+  measureCaretInView,
+} from '../utils/editorMetricsBridge';
 
 const SYNC_DEBOUNCE_MS = 220;
 const UNDO_STACK_MAX = 40;
@@ -53,7 +59,7 @@ interface UndoSnapshot {
 }
 
 export interface JournalTextBlockHandle {
-  focus: (cursorAtEnd?: boolean) => void;
+  focus: (cursorPos?: boolean | number) => void;
   blur: () => void;
   flushDraft: () => void;
   getCaretY: () => number;
@@ -73,26 +79,63 @@ export interface JournalTextBlockProps {
   colors: ThemeColors;
   showPlaceholder: boolean;
   shouldAutoFocus: boolean;
+  initialCursorPos?: number | null;
+  focusSessionId?: number;
   smartTypography?: boolean;
   onAutoFocusConsumed: (segmentId: string) => void;
   registerHandle: (segmentId: string, handle: JournalTextBlockHandle | null) => void;
   onSyncText: (segmentId: string, text: string) => void;
-  onFocusSegment: (segmentId: string) => void;
-  onBlurSegment: (segmentId: string) => void;
+  onFocusSegment: (segmentId: string, sessionId?: number) => void;
+  onBlurSegment: (segmentId: string, sessionId?: number) => void;
   onBackspaceAtStart: (segmentId: string) => void;
-  onCaretPositionY: (segmentId: string, caretY: number) => void;
+  onCaretPositionY: (segmentId: string, caretY: number, sessionId?: number) => void;
   onAutocompleteChange?: (segmentId: string, token: AutocompleteToken | null) => void;
   onUndoStateChange?: (segmentId: string, state: { canUndo: boolean; canRedo: boolean }) => void;
   onFirstLineCommit?: (segmentId: string, text: string) => void;
 }
 
-function findSingleInsertedIndex(prevText: string, nextText: string): number {
-  let i = 0;
+function findSingleInsertedIndex(
+  prevText: string,
+  nextText: string,
+  hintOffset?: number
+): number {
   const minLen = Math.min(prevText.length, nextText.length);
+  const deltaLen = nextText.length - prevText.length;
+  // Fast path: check right around the current selection hint first so ordinary
+  // typing on long entries runs in O(1) instead of scanning from index 0.
+  if (hintOffset !== undefined && Number.isFinite(hintOffset)) {
+    const startGuess = Math.max(0, Math.min(minLen, hintOffset - Math.max(0, deltaLen)));
+    if (
+      prevText.slice(0, startGuess) === nextText.slice(0, startGuess) &&
+      (startGuess === minLen || prevText[startGuess] !== nextText[startGuess])
+    ) {
+      return startGuess;
+    }
+    if (
+      startGuess > 0 &&
+      prevText.slice(0, startGuess - 1) === nextText.slice(0, startGuess - 1) &&
+      prevText[startGuess - 1] !== nextText[startGuess - 1]
+    ) {
+      return startGuess - 1;
+    }
+  }
+  let i = 0;
   while (i < minLen && prevText[i] === nextText[i]) {
     i += 1;
   }
   return i;
+}
+
+function applyNativeSelectionOnce(input: TextInput | null, offset: number): void {
+  if (!input) return;
+  const typed = input as TextInput & {
+    setSelection?: (start: number, end: number) => void;
+  };
+  if (typeof typed.setSelection === 'function') {
+    typed.setSelection(offset, offset);
+  } else {
+    input.setNativeProps({ selection: { start: offset, end: offset } });
+  }
 }
 
 export const JournalTextBlock = memo(function JournalTextBlock({
@@ -102,6 +145,8 @@ export const JournalTextBlock = memo(function JournalTextBlock({
   colors,
   showPlaceholder,
   shouldAutoFocus,
+  initialCursorPos = null,
+  focusSessionId = 0,
   smartTypography = false,
   onAutoFocusConsumed,
   registerHandle,
@@ -118,10 +163,19 @@ export const JournalTextBlock = memo(function JournalTextBlock({
   const localTextRef = useRef<string>(segment.text ?? '');
   const dirtyRef = useRef(false);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialPosClamped =
+    initialCursorPos != null
+      ? snapToCodePointBoundary(segment.text ?? '', initialCursorPos)
+      : (segment.text ?? '').length;
   const selectionRef = useRef<{ start: number; end: number }>({
-    start: (segment.text ?? '').length,
-    end: (segment.text ?? '').length,
+    start: initialPosClamped,
+    end: initialPosClamped,
   });
+  const pendingInitialSelectionRef = useRef<number | null>(
+    initialCursorPos != null ? initialPosClamped : null
+  );
+  const focusSessionIdRef = useRef(focusSessionId);
+  focusSessionIdRef.current = focusSessionId;
   const isFocusedRef = useRef(false);
   const blockWidthRef = useRef(320);
   const [externalSyncRev, setExternalSyncRev] = useState(0);
@@ -165,12 +219,21 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     [emitUndoState]
   );
 
-  // Sync only when an *external* store mutation (merge, undo, restore) changes
-  // `segment.text` away from what the native TextInput already holds.
+  const lastStoreTextRef = useRef(segment.text ?? '');
+  const lastSyncedTextRef = useRef(segment.text ?? '');
+
+  // Sync only when a genuine *external* store mutation (merge, undo, restore)
+  // changes `segment.text` away from both what we last saw in the store and
+  // what we last synced out. Stale echoes while `dirtyRef` is true are ignored.
   useEffect(() => {
     const incoming = segment.text ?? '';
+    const prevStore = lastStoreTextRef.current;
+    lastStoreTextRef.current = incoming;
+    if (incoming === prevStore) return;
+    if (dirtyRef.current && incoming === lastSyncedTextRef.current) return;
     if (incoming !== localTextRef.current) {
       localTextRef.current = incoming;
+      lastSyncedTextRef.current = incoming;
       dirtyRef.current = false;
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
@@ -187,6 +250,7 @@ export const JournalTextBlock = memo(function JournalTextBlock({
       syncTimerRef.current = null;
       if (dirtyRef.current) {
         dirtyRef.current = false;
+        lastSyncedTextRef.current = localTextRef.current;
         onSyncText(segment.id, localTextRef.current);
       }
     }, SYNC_DEBOUNCE_MS);
@@ -199,6 +263,7 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     }
     if (dirtyRef.current) {
       dirtyRef.current = false;
+      lastSyncedTextRef.current = localTextRef.current;
       onSyncText(segment.id, localTextRef.current);
     }
   }, [segment.id, onSyncText]);
@@ -239,15 +304,48 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     });
   }, [fontSize, lineHeight]);
 
+  const emitCaretY = useCallback(() => {
+    const sid = focusSessionIdRef.current;
+    if (isNativeEditorMetricsAvailable() && inputRef.current) {
+      const tag = findNodeHandle(inputRef.current);
+      if (tag != null && tag > 0) {
+        void measureCaretInView(tag, selectionRef.current.start).then((rect) => {
+          if (sid !== focusSessionIdRef.current || !isFocusedRef.current) return;
+          if (rect && Number.isFinite(rect.bottom)) {
+            onCaretPositionY(segment.id, rect.bottom + 2, sid);
+          } else {
+            onCaretPositionY(segment.id, computeCaretY(), sid);
+          }
+        });
+        return;
+      }
+    }
+    onCaretPositionY(segment.id, computeCaretY(), sid);
+  }, [computeCaretY, onCaretPositionY, segment.id]);
+
   // Register imperative handle with parent ScrollView coordinator
   useEffect(() => {
     const handle: JournalTextBlockHandle = {
-      focus: (cursorAtEnd?: boolean) => {
-        if (cursorAtEnd) {
+      focus: (cursorPos?: boolean | number) => {
+        if (typeof cursorPos === 'number' && Number.isFinite(cursorPos)) {
+          const clamped = snapToCodePointBoundary(localTextRef.current, cursorPos);
+          selectionRef.current = { start: clamped, end: clamped };
+          pendingInitialSelectionRef.current = clamped;
+        } else if (cursorPos === true) {
           const end = localTextRef.current.length;
           selectionRef.current = { start: end, end };
+          pendingInitialSelectionRef.current = end;
         }
         inputRef.current?.focus();
+        if (pendingInitialSelectionRef.current != null) {
+          const target = pendingInitialSelectionRef.current;
+          requestAnimationFrame(() => {
+            if (pendingInitialSelectionRef.current === target) {
+              applyNativeSelectionOnce(inputRef.current, target);
+              pendingInitialSelectionRef.current = null;
+            }
+          });
+        }
       },
       blur: () => {
         inputRef.current?.blur();
@@ -337,11 +435,24 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     };
   }, [segment.id, registerHandle, flushDraft, computeCaretY, applyNativeEdit, emitUndoState]);
 
+  // Keep pendingInitialSelection synced when parent requests a new tap offset
+  useEffect(() => {
+    if (initialCursorPos != null && shouldAutoFocus) {
+      const clamped = snapToCodePointBoundary(localTextRef.current, initialCursorPos);
+      selectionRef.current = { start: clamped, end: clamped };
+      pendingInitialSelectionRef.current = clamped;
+    }
+  }, [initialCursorPos, shouldAutoFocus, focusSessionId]);
+
   // Auto-focus newly created / explicitly requested segment cleanly once mounted
   useEffect(() => {
     if (!shouldAutoFocus) return;
     const raf = requestAnimationFrame(() => {
+      const pending = pendingInitialSelectionRef.current;
       inputRef.current?.focus();
+      if (pending != null) {
+        applyNativeSelectionOnce(inputRef.current, pending);
+      }
       onAutoFocusConsumed(segment.id);
     });
     return () => cancelAnimationFrame(raf);
@@ -355,7 +466,7 @@ export const JournalTextBlock = memo(function JournalTextBlock({
 
       const deltaLen = nextText.length - prevText.length;
       if (deltaLen === 1) {
-        const insIdx = findSingleInsertedIndex(prevText, nextText);
+        const insIdx = findSingleInsertedIndex(prevText, nextText, selectionRef.current.start);
         const insertedChar = nextText[insIdx];
         if (insertedChar === '\n') {
           onFirstLineCommitRef.current?.(segment.id, prevText);
@@ -383,7 +494,7 @@ export const JournalTextBlock = memo(function JournalTextBlock({
         selectionRef.current = { start: insIdx + 1, end: insIdx + 1 };
       } else {
         // Paste or multi-char delete: always push a clean undo snapshot
-        const diffIdx = findSingleInsertedIndex(prevText, nextText);
+        const diffIdx = findSingleInsertedIndex(prevText, nextText, selectionRef.current.start);
         const force = Math.abs(deltaLen) > 1;
         pushUndoSnapshot({ text: prevText, cursor: selectionRef.current.start }, force);
         const estCursor = Math.max(0, Math.min(nextText.length, diffIdx + Math.max(0, deltaLen)));
@@ -407,23 +518,23 @@ export const JournalTextBlock = memo(function JournalTextBlock({
       const { start, end } = e.nativeEvent.selection;
       selectionRef.current = { start, end };
       if (isFocusedRef.current) {
-        onCaretPositionY(segment.id, computeCaretY());
+        emitCaretY();
         onAutocompleteChangeRef.current?.(
           segment.id,
           getActiveAutocompleteToken(localTextRef.current, start)
         );
       }
     },
-    [segment.id, computeCaretY, onCaretPositionY]
+    [segment.id, emitCaretY]
   );
 
   const handleContentSizeChange = useCallback(
     (_e: NativeSyntheticEvent<TextInputContentSizeChangeEventData>) => {
       if (isFocusedRef.current) {
-        onCaretPositionY(segment.id, computeCaretY());
+        emitCaretY();
       }
     },
-    [segment.id, computeCaretY, onCaretPositionY]
+    [emitCaretY]
   );
 
   const handleKeyPress = useCallback(
@@ -442,17 +553,36 @@ export const JournalTextBlock = memo(function JournalTextBlock({
 
   const handleFocus = useCallback(() => {
     isFocusedRef.current = true;
-    onFocusSegment(segment.id);
+    const sid = focusSessionIdRef.current;
+    // Apply tapped cursor offset once right after native EditText acquires focus
+    // (Android's EditText.onFocusChanged often resets selection to 0 or end).
+    if (pendingInitialSelectionRef.current != null) {
+      const target = snapToCodePointBoundary(
+        localTextRef.current,
+        pendingInitialSelectionRef.current
+      );
+      selectionRef.current = { start: target, end: target };
+      applyNativeSelectionOnce(inputRef.current, target);
+      pendingInitialSelectionRef.current = null;
+      requestAnimationFrame(() => {
+        if (isFocusedRef.current && focusSessionIdRef.current === sid) {
+          applyNativeSelectionOnce(inputRef.current, target);
+        }
+      });
+    }
+    onFocusSegment(segment.id, sid);
     emitUndoState();
-    onCaretPositionY(segment.id, computeCaretY());
-  }, [segment.id, onFocusSegment, emitUndoState, onCaretPositionY, computeCaretY]);
+    emitCaretY();
+  }, [segment.id, onFocusSegment, emitUndoState, emitCaretY]);
 
   const handleBlur = useCallback(() => {
     isFocusedRef.current = false;
+    pendingInitialSelectionRef.current = null;
+    const sid = focusSessionIdRef.current;
     onAutocompleteChangeRef.current?.(segment.id, null);
     onFirstLineCommitRef.current?.(segment.id, localTextRef.current);
     flushDraft();
-    onBlurSegment(segment.id);
+    onBlurSegment(segment.id, sid);
   }, [segment.id, flushDraft, onBlurSegment]);
 
   const handleRowLayout = useCallback((e: LayoutChangeEvent) => {

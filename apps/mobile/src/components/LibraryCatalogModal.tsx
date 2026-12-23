@@ -40,6 +40,16 @@ interface LibraryCatalogModalProps {
 
 type FilterKey = 'all' | 'downloaded' | CatalogCollectionId;
 
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
 export function LibraryCatalogModal(props: LibraryCatalogModalProps): ReactNode {
   if (!props.visible) return null;
   return <LibraryCatalogModalInner {...props} />;
@@ -51,7 +61,7 @@ function LibraryCatalogModalInner({
   onOpenBook,
 }: LibraryCatalogModalProps): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   const corpusManifest = useOfflineEngineStore((s) => s.corpusManifest);
   const manifestSyncing = useOfflineEngineStore((s) => s.manifestSyncing);
@@ -111,6 +121,28 @@ function LibraryCatalogModalInner({
     }
     return map;
   }, [filteredWorks]);
+
+  const collectionStats = useMemo(() => {
+    const map = new Map<
+      string,
+      { total: number; installedCount: number; remainingBytes: number }
+    >();
+    for (const w of allWorks) {
+      const stat = map.get(w.collectionId) ?? {
+        total: 0,
+        installedCount: 0,
+        remainingBytes: 0,
+      };
+      stat.total += 1;
+      if (installedSet.has(w.id)) {
+        stat.installedCount += 1;
+      } else {
+        stat.remainingBytes += w.passagesBytes + w.vectorsBytes;
+      }
+      map.set(w.collectionId, stat);
+    }
+    return map;
+  }, [allWorks, installedSet]);
 
   const toggleCollection = (id: string) => {
     setExpandedCollections((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -333,15 +365,15 @@ function LibraryCatalogModalInner({
                 const works = worksByCollection.get(col.id) ?? [];
                 if (works.length === 0) return null;
 
-                const colAllWorks = allWorks.filter((w) => w.collectionId === col.id);
-                const installedCount = colAllWorks.filter((w) =>
-                  installedSet.has(w.id)
-                ).length;
-                const remainingBytes = colAllWorks
-                  .filter((w) => !installedSet.has(w.id))
-                  .reduce((acc, w) => acc + w.passagesBytes + w.vectorsBytes, 0);
+                const colStat = collectionStats.get(col.id) ?? {
+                  total: 0,
+                  installedCount: 0,
+                  remainingBytes: 0,
+                };
+                const installedCount = colStat.installedCount;
+                const remainingBytes = colStat.remainingBytes;
                 const allInstalled =
-                  colAllWorks.length > 0 && installedCount === colAllWorks.length;
+                  colStat.total > 0 && installedCount === colStat.total;
                 const expanded =
                   search.trim().length > 0 ||
                   filter !== 'all' ||
@@ -360,7 +392,7 @@ function LibraryCatalogModalInner({
                         </View>
                         <Text style={styles.colDesc}>{col.description}</Text>
                         <Text style={styles.colStats}>
-                          {installedCount}/{colAllWorks.length} installed ·{' '}
+                          {installedCount}/{colStat.total} installed ·{' '}
                           {formatBytes(col.totalBytes)} total
                         </Text>
                       </View>
@@ -389,7 +421,7 @@ function LibraryCatalogModalInner({
                         <View style={styles.installedBadge}>
                           <Feather name="check" size={13} color={colors.accent} />
                           <Text style={styles.installedBadgeText}>
-                            All {colAllWorks.length} books installed
+                            All {colStat.total} books installed
                           </Text>
                         </View>
                       )}

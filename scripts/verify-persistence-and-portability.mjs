@@ -581,7 +581,7 @@ try {
   while ((match = migRegex.exec(schemaSrc)) !== null) {
     migs.push({ version: Number(match[1]), sql: match[2] });
   }
-  assert.equal(migs[migs.length - 1].version, 11, 'Schema latest migration must be v11');
+  assert.ok(migs[migs.length - 1].version >= 11, 'Schema latest migration must be at least v11');
 
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = OFF;');

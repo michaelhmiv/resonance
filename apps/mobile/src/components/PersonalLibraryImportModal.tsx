@@ -109,6 +109,16 @@ const SORT_OPTIONS: Array<{ key: SortKey; label: string }> = [
 
 const PAGE_SIZE = 40;
 
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
 export function PersonalLibraryImportModal(
   props: PersonalLibraryImportModalProps
 ): ReactNode {
@@ -123,7 +133,7 @@ function PersonalLibraryImportModalInner({
   onImportedBook,
 }: PersonalLibraryImportModalProps): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
 
   // Granular Zustand selectors so unrelated background updates (e.g. embedding `works` ticks)
   // never trigger full modal re-renders while browsing files.
@@ -1971,7 +1981,7 @@ function MetadataFields(props: {
   onRemoveCover: () => void;
 }): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const authorRef = useRef<TextInput>(null);
   const eraRef = useRef<TextInput>(null);
   const collectionRef = useRef<TextInput>(null);
@@ -2221,7 +2231,7 @@ function MetadataFields(props: {
 
 function StatPill({ label, value }: { label: string; value: string }): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   return (
     <View style={styles.statPill}>
       <Text style={styles.statValue}>{value}</Text>

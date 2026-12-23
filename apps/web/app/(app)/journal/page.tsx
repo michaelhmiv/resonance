@@ -14,7 +14,7 @@ export default function JournalPage(): ReactNode {
   const dataLayer = useMemo(() => new WebDataLayer(), []);
   const router = useRouter();
 
-  const fetchVerseOfDay = async () => {
+  const fetchVerseOfDay = useCallback(async () => {
     try {
       // Use the shared cache so subsequent returns to /journal don't refetch.
       return await cachedApi<{
@@ -22,7 +22,7 @@ export default function JournalPage(): ReactNode {
         text: string; ref: string;
       }>('/api/bible/verse-of-day');
     } catch { return null; }
-  };
+  }, []);
 
   const handleNavigateToBook = useCallback((bookId: string, chapter?: number, verse?: number) => {
     // bookId is e.g. "web_Matthew" for scripture or "voice_100000" for library

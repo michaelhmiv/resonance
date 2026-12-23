@@ -30,6 +30,7 @@ import {
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   BackHandler,
   FlatList,
   Platform,
@@ -56,8 +57,10 @@ import {
 import {
   DEFAULT_READER_PREFERENCES,
   bindHighlightsToBlocks,
+  buildCumulativeWordCounts,
   buildScriptureBlocks,
   estimateChapterRemainingMinutes,
+  estimateRemainingMinutesFromPrefix,
   extractQuoteAffixes,
   formatPassageCitation,
   getSentenceRange,
@@ -183,6 +186,18 @@ interface ReadingViewProps {
   initialPassageId?: number;
   /** Optional bottom safe-area inset forwarded to full-screen reader modals. */
   bottomInset?: number;
+  /** Whether the Word tab is currently focused (scopes Android BackHandler and flushes reading progress). */
+  isTabFocused?: boolean;
+}
+
+const EMPTY_HIGHLIGHTS: Highlight[] = Object.freeze([]) as unknown as Highlight[];
+const CHAPTER_CACHE_MAX = 8;
+
+interface CachedChapterDoc {
+  blocks: ReadingBlock[];
+  chapters: BookChapter[];
+  totalWords: number;
+  libraryBook: LibraryBook | null;
 }
 
 interface ActiveSelectionState {
@@ -521,6 +536,7 @@ export function ReadingView({
   initialVerse,
   initialPassageId,
   bottomInset = 0,
+  isTabFocused = true,
 }: ReadingViewProps): ReactNode {
   const dataLayer = useDataLayer();
   const themeColors = useThemeColors();
@@ -534,6 +550,21 @@ export function ReadingView({
   const [totalWords, setTotalWords] = useState(0);
   const [libraryBook, setLibraryBook] = useState<LibraryBook | null>(null);
   const [loading, setLoading] = useState(true);
+  const loadSeqRef = useRef(0);
+  const isRestoredRef = useRef(false);
+  const chapterCacheRef = useRef<Map<string, CachedChapterDoc>>(new Map());
+  const chapterFadeAnim = useRef(new Animated.Value(1)).current;
+  const scrollRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingProgressRef = useRef<{
+    bookId: string;
+    chapterId: string;
+    chapterIndex: number;
+    blockIndex: number;
+    passageId: number | null;
+    verseNumber: number | null;
+    scrollPct: number;
+    updatedAt: number;
+  } | null>(null);
 
   // Reading preferences (follows app Light / Dark theme)
   const [prefs, setPrefs] = useState<ReaderPreferences>(DEFAULT_READER_PREFERENCES);
@@ -712,141 +743,236 @@ export function ReadingView({
     pinchHudTimerRef.current = setTimeout(() => setPinchHudPx(null), 2200);
   }, []);
 
-  // ── Android Hardware BackHandler ───────────────────────────────────────
+  // ── Flush pending reading progress immediately ─────────────────────────
+  const flushReadingProgress = useCallback(() => {
+    if (progressTimerRef.current) {
+      clearTimeout(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+    const pending = pendingProgressRef.current;
+    if (!pending) return;
+    pendingProgressRef.current = null;
+    void dataLayer.saveReadingProgress?.(pending)?.catch(() => {});
+  }, [dataLayer]);
+
+  useEffect(() => {
+    if (!isTabFocused) {
+      flushReadingProgress();
+    }
+  }, [isTabFocused, flushReadingProgress]);
+
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (previewState.visible) {
-        setPreviewState((prev) => ({ ...prev, visible: false }));
-        return true;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        flushReadingProgress();
       }
-      if (noteModal) {
-        setNoteModal(null);
-        return true;
-      }
-      if (echoesState.visible) {
-        echoesAbortRef.current?.abort();
-        setEchoesState((prev) => ({ ...prev, visible: false, loading: false }));
-        return true;
-      }
-      if (appearanceOpen) {
-        setAppearanceOpen(false);
-        return true;
-      }
-      if (drawerState.open) {
-        setDrawerState((prev) => ({ ...prev, open: false }));
-        return true;
-      }
-      if (findOpen) {
-        findAbortRef.current?.abort();
-        setFindOpen(false);
-        setFindQuery('');
-        setFindHits([]);
-        return true;
-      }
-      if (selection) {
-        setSelection(null);
-        return true;
-      }
-      if (immersive) {
-        setImmersive(false);
-        return true;
-      }
-      onBack();
-      return true;
     });
     return () => sub.remove();
-  }, [
-    previewState.visible,
-    noteModal,
-    echoesState.visible,
-    appearanceOpen,
-    drawerState.open,
-    findOpen,
-    selection,
-    immersive,
-    onBack,
-  ]);
+  }, [flushReadingProgress]);
 
-  // ── Load Book / Chapter Document ───────────────────────────────────────
+  // ── Android Hardware BackHandler (scoped strictly to focused tab) ──────
+  const backHandlerRef = useRef<() => boolean>(() => false);
+  backHandlerRef.current = () => {
+    if (previewState.visible) {
+      setPreviewState((prev) => ({ ...prev, visible: false }));
+      return true;
+    }
+    if (noteModal) {
+      setNoteModal(null);
+      return true;
+    }
+    if (echoesState.visible) {
+      echoesAbortRef.current?.abort();
+      setEchoesState((prev) => ({ ...prev, visible: false, loading: false }));
+      return true;
+    }
+    if (appearanceOpen) {
+      setAppearanceOpen(false);
+      return true;
+    }
+    if (drawerState.open) {
+      setDrawerState((prev) => ({ ...prev, open: false }));
+      return true;
+    }
+    if (findOpen) {
+      findAbortRef.current?.abort();
+      setFindOpen(false);
+      setFindQuery('');
+      setFindHits([]);
+      return true;
+    }
+    if (selection) {
+      setSelection(null);
+      return true;
+    }
+    if (immersive) {
+      setImmersive(false);
+      return true;
+    }
+    onBack();
+    return true;
+  };
+
   useEffect(() => {
+    if (Platform.OS === 'web' || isTabFocused === false) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () =>
+      backHandlerRef.current()
+    );
+    return () => sub.remove();
+  }, [isTabFocused]);
+
+  // ── Load Book / Chapter Document (retained display + LRU cache) ────────
+  useEffect(() => {
+    flushReadingProgress();
     let cancelled = false;
-    setLoading(true);
-    setBlocks([]);
-    setChapters([]);
-    setHighlights([]);
-    setCrossRefs({});
+    const seq = ++loadSeqRef.current;
+    isRestoredRef.current = false;
+
+    const cacheKey =
+      mode.kind === 'scripture'
+        ? `s:${mode.bookName}:${mode.translation}:${mode.chapter}`
+        : `l:${mode.bookId}`;
+
+    const readCachedDoc = (): CachedChapterDoc | null => {
+      const hit = chapterCacheRef.current.get(cacheKey);
+      if (!hit) return null;
+      chapterCacheRef.current.delete(cacheKey);
+      chapterCacheRef.current.set(cacheKey, hit);
+      return hit;
+    };
+
+    const writeCachedDoc = (key: string, doc: CachedChapterDoc) => {
+      if (chapterCacheRef.current.has(key)) {
+        chapterCacheRef.current.delete(key);
+      } else if (chapterCacheRef.current.size >= CHAPTER_CACHE_MAX) {
+        const oldestKey = chapterCacheRef.current.keys().next().value;
+        if (oldestKey !== undefined) chapterCacheRef.current.delete(oldestKey);
+      }
+      chapterCacheRef.current.set(key, doc);
+    };
+
+    const buildScriptureDoc = async (
+      bookName: string,
+      chapter: number,
+      translation: Translation
+    ): Promise<CachedChapterDoc> => {
+      const rawVerses = await dataLayer.getVerses(bookName, chapter, translation);
+      const merged = new Map<number, VersePassage>();
+      for (const p of rawVerses) {
+        const key = p.verse_start ?? 0;
+        const existing = merged.get(key);
+        if (existing) {
+          existing.text = `${existing.text} ${p.text}`;
+          if (
+            p.verse_end != null &&
+            (existing.verse_end == null || p.verse_end > existing.verse_end)
+          ) {
+            existing.verse_end = p.verse_end;
+          }
+        } else {
+          merged.set(key, { ...p });
+        }
+      }
+      const sortedVerses = Array.from(merged.values()).sort(
+        (a, b) => (a.verse_start ?? 0) - (b.verse_start ?? 0)
+      );
+      return {
+        blocks: buildScriptureBlocks(bookName, chapter, sortedVerses),
+        chapters: [],
+        totalWords: sortedVerses.reduce(
+          (acc, v) => acc + v.text.trim().split(/\s+/).length,
+          0
+        ),
+        libraryBook: null,
+      };
+    };
+
+    const runFadeIn = () => {
+      if (reducedMotion) {
+        chapterFadeAnim.setValue(1);
+        return;
+      }
+      chapterFadeAnim.setValue(0.85);
+      Animated.timing(chapterFadeAnim, {
+        toValue: 1,
+        duration: 140,
+        useNativeDriver: true,
+      }).start();
+    };
+
+    const prewarmAdjacent = () => {
+      if (mode.kind !== 'scripture') return;
+      const neighbors = [mode.chapter - 1, mode.chapter + 1].filter(
+        (ch) => ch >= 1 && ch <= mode.totalChapters
+      );
+      setTimeout(() => {
+        if (cancelled || loadSeqRef.current !== seq) return;
+        for (const ch of neighbors) {
+          const nKey = `s:${mode.bookName}:${mode.translation}:${ch}`;
+          if (chapterCacheRef.current.has(nKey)) continue;
+          void buildScriptureDoc(mode.bookName, ch, mode.translation)
+            .then((doc) => {
+              if (!cancelled && loadSeqRef.current === seq) {
+                writeCachedDoc(nKey, doc);
+              }
+            })
+            .catch(() => {});
+        }
+      }, 450);
+    };
+
     setSelection(null);
     setFindOpen(false);
     setFindQuery('');
     setFindHits([]);
     setCurrentChapterIdx(0);
     setCurrentBlockIdx(0);
-    if (mode.kind === 'scripture') {
-      setLibraryBook(null);
-    }
 
     const loadData = async () => {
+      const cached = readCachedDoc();
+      // Only show full-page loading state when we have nothing to display yet.
+      if (!cached && blocksRef.current.length === 0) {
+        setLoading(true);
+      }
       try {
-        let nextBlocks: ReadingBlock[] = [];
-        let nextChapters: BookChapter[] = [];
-        let nextWords = 0;
-
-        if (mode.kind === 'scripture') {
-          const rawVerses = await dataLayer.getVerses(
-            mode.bookName,
-            mode.chapter,
-            mode.translation
-          );
-          const merged = new Map<number, VersePassage>();
-          for (const p of rawVerses) {
-            const key = p.verse_start ?? 0;
-            const existing = merged.get(key);
-            if (existing) {
-              existing.text = `${existing.text} ${p.text}`;
-              if (
-                p.verse_end != null &&
-                (existing.verse_end == null || p.verse_end > existing.verse_end)
-              ) {
-                existing.verse_end = p.verse_end;
-              }
-            } else {
-              merged.set(key, { ...p });
-            }
-          }
-          const sortedVerses = Array.from(merged.values()).sort(
-            (a, b) => (a.verse_start ?? 0) - (b.verse_start ?? 0)
-          );
-          nextBlocks = buildScriptureBlocks(mode.bookName, mode.chapter, sortedVerses);
-          nextWords = sortedVerses.reduce(
-            (acc, v) => acc + v.text.trim().split(/\s+/).length,
-            0
-          );
+        let doc: CachedChapterDoc;
+        if (cached) {
+          doc = cached;
+        } else if (mode.kind === 'scripture') {
+          doc = await buildScriptureDoc(mode.bookName, mode.chapter, mode.translation);
+          writeCachedDoc(cacheKey, doc);
         } else {
           const [libPassages, book] = await Promise.all([
             dataLayer.getLibraryPassages(mode.bookId),
             dataLayer.getLibraryBook(mode.bookId),
           ]);
-          if (!cancelled) setLibraryBook(book);
           const reconstructed = reconstructBookDocument(
             mode.bookId,
             libPassages,
             book?.title ?? 'Opening'
           );
-          nextBlocks = reconstructed.blocks;
-          nextChapters = reconstructed.chapters;
-          nextWords = reconstructed.totalWords;
+          doc = {
+            blocks: reconstructed.blocks,
+            chapters: reconstructed.chapters,
+            totalWords: reconstructed.totalWords,
+            libraryBook: book,
+          };
+          writeCachedDoc(cacheKey, doc);
         }
 
-        if (cancelled) return;
-        setBlocks(nextBlocks);
-        setChapters(nextChapters);
-        setTotalWords(nextWords);
+        if (cancelled || loadSeqRef.current !== seq) return;
+        setBlocks(doc.blocks);
+        setChapters(doc.chapters);
+        setTotalWords(doc.totalWords);
+        setLibraryBook(doc.libraryBook);
         setLoading(false);
+        runFadeIn();
+        prewarmAdjacent();
 
         // Non-blocking: load highlights (both new anchorRef and legacy passage.id), bookmarks, cross-refs
         const refSet = new Set<string>();
-        for (const blk of nextBlocks) {
+        for (const blk of doc.blocks) {
           if (blk.anchorRef) refSet.add(blk.anchorRef);
           if (blk.legacyRef) refSet.add(blk.legacyRef);
         }
@@ -866,14 +992,14 @@ export function ReadingView({
 
         hlPromise
           .then((hl) => {
-            if (!cancelled) setHighlights(hl);
+            if (!cancelled && loadSeqRef.current === seq) setHighlights(hl);
           })
           .catch(() => {});
 
         dataLayer
           .getBookmarks()
           .then((bms) => {
-            if (!cancelled) setBookmarks(bms);
+            if (!cancelled && loadSeqRef.current === seq) setBookmarks(bms);
           })
           .catch(() => {});
 
@@ -881,13 +1007,15 @@ export function ReadingView({
           dataLayer
             .getCrossReferencesBatch(refsToLoad)
             .then((xrefMap) => {
-              if (!cancelled) setCrossRefs(xrefMap);
+              if (!cancelled && loadSeqRef.current === seq) setCrossRefs(xrefMap);
             })
             .catch(() => {});
+        } else if (mode.kind !== 'scripture') {
+          setCrossRefs({});
         }
       } catch (err) {
         console.error('[ReadingView] load failed:', err);
-        if (!cancelled) {
+        if (!cancelled && loadSeqRef.current === seq) {
           setBlocks([]);
           setLoading(false);
         }
@@ -898,18 +1026,20 @@ export function ReadingView({
     return () => {
       cancelled = true;
     };
-  }, [mode, bookId, dataLayer]);
+  }, [mode, bookId, dataLayer, flushReadingProgress, reducedMotion, chapterFadeAnim]);
 
   // ── Restore Exact Position or Deep-Link Scroll ─────────────────────────
   const restoreKey =
     mode.kind === 'scripture'
-      ? `s:${mode.bookName}:${mode.chapter}:${initialVerse ?? ''}`
+      ? `s:${mode.bookName}:${mode.translation}:${mode.chapter}:${initialVerse ?? ''}`
       : `l:${mode.bookId}:${initialPassageId ?? ''}`;
 
   useEffect(() => {
     if (loading || blocks.length === 0) return;
     if (restoredKeyRef.current === restoreKey) return;
     restoredKeyRef.current = restoreKey;
+    const seq = loadSeqRef.current;
+    let cancelled = false;
 
     const scrollToBlock = (idx: number, flash = false) => {
       if (idx < 0 || idx >= blocks.length) return;
@@ -917,6 +1047,7 @@ export function ReadingView({
       setCurrentChapterIdx(blocks[idx]?.chapterIndex ?? 0);
       if (idx > 0) {
         setTimeout(() => {
+          if (cancelled || loadSeqRef.current !== seq) return;
           listRef.current?.scrollToIndex({
             index: idx,
             animated: false,
@@ -933,6 +1064,7 @@ export function ReadingView({
       const idx = blocks.findIndex((b) => b.verseStart === initialVerse);
       if (idx >= 0) {
         scrollToBlock(idx, true);
+        isRestoredRef.current = true;
         return;
       }
     }
@@ -941,6 +1073,7 @@ export function ReadingView({
       const idx = blocks.findIndex((b) => b.passageId === initialPassageId);
       if (idx >= 0) {
         scrollToBlock(idx, true);
+        isRestoredRef.current = true;
         return;
       }
     }
@@ -950,18 +1083,30 @@ export function ReadingView({
       void dataLayer
         .getReadingProgress(bookId)
         .then((prog) => {
-          if (!prog) return;
-          if (prog.blockIndex > 0 && prog.blockIndex < blocks.length) {
-            scrollToBlock(prog.blockIndex);
-          } else if (prog.passageId != null) {
-            const idx = blocks.findIndex((b) => b.passageId === prog.passageId);
-            if (idx > 0) scrollToBlock(idx);
+          if (cancelled || loadSeqRef.current !== seq) return;
+          if (prog) {
+            if (prog.blockIndex > 0 && prog.blockIndex < blocks.length) {
+              scrollToBlock(prog.blockIndex);
+            } else if (prog.passageId != null) {
+              const idx = blocks.findIndex((b) => b.passageId === prog.passageId);
+              if (idx > 0) scrollToBlock(idx);
+            }
           }
+          isRestoredRef.current = true;
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled && loadSeqRef.current === seq) {
+            isRestoredRef.current = true;
+          }
+        });
     } else {
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      isRestoredRef.current = true;
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [loading, blocks, isScripture, initialVerse, initialPassageId, restoreKey, bookId, dataLayer]);
 
   // ── Record reading event ───────────────────────────────────────────────
@@ -989,6 +1134,7 @@ export function ReadingView({
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      if (!isRestoredRef.current) return;
       if (!viewableItems || viewableItems.length === 0) return;
       const first = viewableItems[0]?.item as ReadingBlock | undefined;
       if (!first) return;
@@ -996,32 +1142,37 @@ export function ReadingView({
       setCurrentBlockIdx(first.blockIndex);
       setCurrentChapterIdx(first.chapterIndex);
 
+      const total = Math.max(1, blocksRef.current.length);
+      const pct = Math.min(1, Math.max(0, first.blockIndex / total));
+      const ch = chaptersRef.current[first.chapterIndex];
+      pendingProgressRef.current = {
+        bookId: first.bookId,
+        chapterId: ch?.id ?? first.chapterId,
+        chapterIndex: first.chapterIndex,
+        blockIndex: first.blockIndex,
+        passageId: first.passageId ?? null,
+        verseNumber: first.verseStart ?? null,
+        scrollPct: pct,
+        updatedAt: Date.now(),
+      };
+
       if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
       progressTimerRef.current = setTimeout(() => {
-        const total = Math.max(1, blocksRef.current.length);
-        const pct = Math.min(1, Math.max(0, first.blockIndex / total));
-        const ch = chaptersRef.current[first.chapterIndex];
-        void dataLayer
-          .saveReadingProgress?.({
-            bookId: first.bookId,
-            chapterId: ch?.id ?? first.chapterId,
-            chapterIndex: first.chapterIndex,
-            blockIndex: first.blockIndex,
-            passageId: first.passageId ?? null,
-            verseNumber: first.verseStart ?? null,
-            scrollPct: pct,
-            updatedAt: Date.now(),
-          })
-          ?.catch(() => {});
+        progressTimerRef.current = null;
+        const payload = pendingProgressRef.current;
+        if (!payload) return;
+        pendingProgressRef.current = null;
+        void dataLayer.saveReadingProgress?.(payload)?.catch(() => {});
       }, 650);
     }
   ).current;
 
   useEffect(() => {
     return () => {
-      if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
+      flushReadingProgress();
+      if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
     };
-  }, []);
+  }, [flushReadingProgress]);
 
   // ── Memoized Highlight Lookups (Deterministic + Book-Wide W3C Quote Rescue) ─
   const boundHighlights = useMemo(
@@ -2038,21 +2189,28 @@ export function ReadingView({
     blocks.length > 1
       ? Math.min(100, Math.round((currentBlockIdx / (blocks.length - 1)) * 100))
       : 0;
-  const remainingMinutes = Math.max(
-    1,
-    Math.ceil(((totalWords * (100 - progressPct)) / 100) / 210)
+  const wordPrefixSums = useMemo(() => buildCumulativeWordCounts(blocks), [blocks]);
+  const remainingMinutes = estimateRemainingMinutesFromPrefix(
+    wordPrefixSums,
+    currentBlockIdx,
+    Math.max(0, blocks.length - 1),
+    210
   );
-  const chapterMinutesLeft = useMemo(
-    () =>
-      estimateChapterRemainingMinutes(
-        blocks,
-        chapters,
+  const chapterMinutesLeft = useMemo(() => {
+    if (blocks.length === 0) return 1;
+    if (isScripture || chapters.length <= 1) {
+      return estimateRemainingMinutesFromPrefix(
+        wordPrefixSums,
         currentBlockIdx,
-        currentChapterIdx,
-        isScripture
-      ),
-    [blocks, chapters, currentBlockIdx, currentChapterIdx, isScripture]
-  );
+        blocks.length - 1,
+        210
+      );
+    }
+    const ch = chapters[currentChapterIdx];
+    const nextCh = chapters[currentChapterIdx + 1];
+    const endIdx = nextCh ? Math.max(ch?.startBlockIndex ?? 0, nextCh.startBlockIndex - 1) : blocks.length - 1;
+    return estimateRemainingMinutesFromPrefix(wordPrefixSums, currentBlockIdx, endIdx, 210);
+  }, [blocks.length, chapters, currentBlockIdx, currentChapterIdx, isScripture, wordPrefixSums]);
   const stickyChapterLabel = useMemo(() => {
     if (mode.kind === 'scripture') return `${mode.bookName} ${mode.chapter}`;
     return chapters[currentChapterIdx]?.title ?? headerTitle;
@@ -2071,12 +2229,41 @@ export function ReadingView({
     [dataLayer]
   );
 
+  // Precompute per-block highlight arrays once so unchanged rows receive stable references.
+  const highlightsByBlockId = useMemo(() => {
+    const map = new Map<string, Highlight[]>();
+    for (const blk of blocks) {
+      const a = highlightsByRef.get(blk.anchorRef);
+      const l = blk.legacyRef ? highlightsByRef.get(blk.legacyRef) : undefined;
+      if (!a && !l) continue;
+      if (a && !l) {
+        map.set(blk.id, a);
+      } else if (!a && l) {
+        map.set(blk.id, l);
+      } else {
+        map.set(blk.id, [...(a ?? []), ...(l ?? [])]);
+      }
+    }
+    return map;
+  }, [blocks, highlightsByRef]);
+
+  const onLongPressCompareStable = useCallback(
+    (b: ReadingBlock) => {
+      void handleCompareTranslation(b);
+    },
+    [handleCompareTranslation]
+  );
+
+  const onPreviewCrossRefStable = useCallback(
+    (ref: string) => {
+      void handlePreviewCrossRef(ref);
+    },
+    [handlePreviewCrossRef]
+  );
+
   const renderBlockItem = useCallback(
     ({ item: blk }: { item: ReadingBlock }) => {
-      const hls = [
-        ...(highlightsByRef.get(blk.anchorRef) ?? []),
-        ...(blk.legacyRef ? highlightsByRef.get(blk.legacyRef) ?? [] : []),
-      ];
+      const hls = highlightsByBlockId.get(blk.id) ?? EMPTY_HIGHLIGHTS;
       return (
         <ReadingBlockRow
           block={blk}
@@ -2095,19 +2282,19 @@ export function ReadingView({
           expandedNoteIds={expandedNoteIds}
           crossRefList={crossRefs[blk.anchorRef]}
           onSelectBlock={handleSelectBlock}
-          onLongPressCompare={isScripture ? (b) => void handleCompareTranslation(b) : undefined}
+          onLongPressCompare={isScripture ? onLongPressCompareStable : undefined}
           onPressHighlight={handlePressHighlight}
           onToggleNote={handleToggleNoteAccordion}
           onEditNote={handleEditNote}
           onLoadCrossRefs={loadCrossRefsBatch}
           onNavigateScriptureRef={handleNavigateScriptureRef}
-          onPreviewCrossRef={(ref) => void handlePreviewCrossRef(ref)}
+          onPreviewCrossRef={onPreviewCrossRefStable}
           onPressFootnoteRef={handlePressFootnoteRef}
         />
       );
     },
     [
-      highlightsByRef,
+      highlightsByBlockId,
       isScripture,
       prefs,
       theme,
@@ -2120,13 +2307,13 @@ export function ReadingView({
       expandedNoteIds,
       crossRefs,
       handleSelectBlock,
-      handleCompareTranslation,
+      onLongPressCompareStable,
       handlePressHighlight,
       handleToggleNoteAccordion,
       handleEditNote,
       loadCrossRefsBatch,
       handleNavigateScriptureRef,
-      handlePreviewCrossRef,
+      onPreviewCrossRefStable,
       handlePressFootnoteRef,
     ]
   );
@@ -2629,7 +2816,6 @@ export function ReadingView({
             onSwipeNextChapter={goNextChapter}
             fontSize={prefs.fontSize}
             onPreviewFontSize={(px) => {
-              setPrefs((p) => ({ ...p, fontSize: px }));
               showPinchHud(px);
             }}
             onCommitFontSize={(px) => {
@@ -2637,34 +2823,45 @@ export function ReadingView({
               showPinchHud(px);
             }}
           >
-            <FlatList
-              ref={listRef}
-              data={blocks}
-              keyExtractor={(item) => item.id}
-              style={styles.passageList}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              contentContainerStyle={[
-                styles.passageListContent,
-                {
-                  paddingHorizontal: horizontalPad,
-                  paddingBottom: Platform.OS === 'web' ? 150 : 36,
-                },
-              ]}
-              renderItem={renderBlockItem}
-              ListFooterComponent={listFooter}
-              initialNumToRender={18}
-              maxToRenderPerBatch={14}
-              windowSize={9}
-              viewabilityConfig={viewabilityConfig}
-              onViewableItemsChanged={onViewableItemsChanged}
-              onScrollToIndexFailed={(info) => {
-                listRef.current?.scrollToOffset({
-                  offset: info.averageItemLength * info.index,
-                  animated: false,
-                });
-              }}
-            />
+            <Animated.View style={{ flex: 1, opacity: chapterFadeAnim }}>
+              <FlatList
+                ref={listRef}
+                data={blocks}
+                keyExtractor={(item) => item.id}
+                style={styles.passageList}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                contentContainerStyle={[
+                  styles.passageListContent,
+                  {
+                    paddingHorizontal: horizontalPad,
+                    paddingBottom: Platform.OS === 'web' ? 150 : 36,
+                  },
+                ]}
+                renderItem={renderBlockItem}
+                ListFooterComponent={listFooter}
+                initialNumToRender={18}
+                maxToRenderPerBatch={14}
+                windowSize={9}
+                viewabilityConfig={viewabilityConfig}
+                onViewableItemsChanged={onViewableItemsChanged}
+                onScrollToIndexFailed={(info) => {
+                  listRef.current?.scrollToOffset({
+                    offset: info.averageItemLength * info.index,
+                    animated: false,
+                  });
+                  if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+                  scrollRetryTimerRef.current = setTimeout(() => {
+                    scrollRetryTimerRef.current = null;
+                    listRef.current?.scrollToIndex({
+                      index: info.index,
+                      animated: false,
+                      viewPosition: 0.08,
+                    });
+                  }, 120);
+                }}
+              />
+            </Animated.View>
           </ReaderGestureLayer>
 
           {/* Optional one-handed edge-tap zones to turn chapters */}

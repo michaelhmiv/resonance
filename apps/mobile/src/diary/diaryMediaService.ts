@@ -148,7 +148,7 @@ interface DiaryMediaStoreState {
       ocrText?: string | null;
       locationLabel?: string | null;
     }
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   addPersonToMedia: (
     mediaId: string,
     name: string,
@@ -163,6 +163,7 @@ interface DiaryMediaStoreState {
   deleteMediaMemory: (mediaId: string) => Promise<void>;
   retryMediaProcessing: (mediaId: string) => Promise<void>;
   processPendingMediaQueue: (options?: { retryErrors?: boolean }) => Promise<void>;
+  patchMediaItem: (mediaId: string, patch: Partial<DiaryMediaItem>) => void;
   processingPaused: boolean;
   pauseMediaQueue: () => void;
   resumeMediaQueue: () => void;
@@ -309,6 +310,44 @@ export async function createWorkingPhotoDataUri(
     throw new Error('Could not encode photo for OpenRouter Vision.');
   }
   return `data:image/jpeg;base64,${result.base64}`;
+}
+
+async function createPhotoThumbnail(localUri: string, mediaId: string): Promise<string> {
+  try {
+    const thumbDir = `${DIARY_MEDIA_ROOT}/thumbs`;
+    await FileSystem.makeDirectoryAsync(thumbDir, { intermediates: true }).catch(() => {});
+    const result = await ImageManipulator.manipulateAsync(
+      localUri,
+      [{ resize: { width: 480 } }],
+      {
+        compress: 0.72,
+        format: ImageManipulator.SaveFormat.JPEG,
+      }
+    );
+    const destThumb = `${thumbDir}/${mediaId}.jpg`;
+    await FileSystem.copyAsync({ from: result.uri, to: destThumb });
+    return destThumb;
+  } catch {
+    return localUri;
+  }
+}
+
+const VOICE_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
+
+async function readBase64WithinLimit(
+  uri: string,
+  maxBytes = VOICE_UPLOAD_MAX_BYTES
+): Promise<string> {
+  const info = await FileSystem.getInfoAsync(uri);
+  const size = 'size' in info && typeof info.size === 'number' ? info.size : 0;
+  if (size > maxBytes) {
+    throw new Error(
+      `Voice recording exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB transcription limit.`
+    );
+  }
+  return FileSystem.readAsStringAsync(uri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
 }
 
 async function extractVideoKeyframeDataUris(
@@ -577,6 +616,26 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     });
   },
 
+  patchMediaItem(mediaId, patch) {
+    set((state) => {
+      let updated: DiaryMediaItem | null = null;
+      const nextAll = state.allMedia.map((it) => {
+        if (it.id !== mediaId) return it;
+        updated = { ...it, ...patch };
+        return updated;
+      });
+      if (!updated) return state;
+      const item = updated as DiaryMediaItem;
+      return {
+        allMedia: nextAll,
+        mediaBySegmentId: {
+          ...state.mediaBySegmentId,
+          [item.segmentId]: item,
+        },
+      };
+    });
+  },
+
   async addVoiceNote({ sourceUri, durationMs, mimeType = 'audio/m4a', parentDate, waveformPeaks = null }) {
     const db = getDatabase();
     if (!db) return null;
@@ -656,7 +715,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       isOpenRouterEnabledForFeature('photosAndVideos', 'journal');
     const initialStatus: DiaryProcessingStatus = cloudVisualReady ? 'queued' : 'ready';
 
-    const created: DiaryMediaItem[] = [];
+    const insertedSegIds: string[] = [];
     for (const asset of assets) {
       const mediaId = generateId('dm');
       const extMatch = asset.uri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
@@ -668,6 +727,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         'size' in info && typeof info.size === 'number'
           ? info.size
           : (asset.fileSize ?? 0);
+      const thumbUri = await createPhotoThumbnail(destUri, mediaId);
 
       const now = Date.now();
       const dateStr = parentDate ?? toParentDate(new Date(now));
@@ -693,7 +753,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
           mediaId,
           seg.id,
           destUri,
-          destUri,
+          thumbUri,
           asset.mimeType ?? 'image/jpeg',
           byteSize,
           asset.width ?? null,
@@ -704,12 +764,17 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
           now,
         ]
       );
-      await get().loadAll();
-      const item = get().mediaBySegmentId[seg.id];
-      if (item) created.push(item);
+      insertedSegIds.push(seg.id);
     }
 
-    if (created.length > 0) {
+    const created: DiaryMediaItem[] = [];
+    if (insertedSegIds.length > 0) {
+      await get().loadAll();
+      const bySeg = get().mediaBySegmentId;
+      for (const segId of insertedSegIds) {
+        const item = bySeg[segId];
+        if (item) created.push(item);
+      }
       notifyDurableDataChanged('diary_media');
     }
     if (cloudVisualReady) {
@@ -810,9 +875,9 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
 
   async updateMediaFields(mediaId, patch) {
     const db = getDatabase();
-    if (!db) return;
+    if (!db) return false;
     const current = get().allMedia.find((m) => m.id === mediaId);
-    if (!current) return;
+    if (!current) return false;
 
     const next = {
       caption: patch.caption !== undefined ? patch.caption : current.caption,
@@ -852,6 +917,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     if (searchable.length >= 12) {
       void storeSegmentVector(current.segmentId, searchable);
     }
+    return true;
   },
 
   async addPersonToMedia(mediaId, name, relationship = null) {
@@ -1049,19 +1115,22 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
           continue;
         }
 
+        const processingAt = Date.now();
         await db.runAsync(
           `UPDATE diary_media
            SET processing_status = 'processing', processing_error = NULL, updated_at = ?
            WHERE id = ?;`,
-          [Date.now(), item.id]
+          [processingAt, item.id]
         );
-        await get().loadAll();
+        get().patchMediaItem(item.id, {
+          processingStatus: 'processing',
+          processingError: null,
+          updatedAt: processingAt,
+        });
 
         try {
           if (item.kind === 'voice') {
-            const base64Audio = await FileSystem.readAsStringAsync(item.localUri, {
-              encoding: FileSystem.EncodingType.Base64,
-            });
+            const base64Audio = await readBase64WithinLimit(item.localUri);
             const format = guessAudioFormat(item.localUri, item.mimeType);
             const { text, modelUsed } = await transcribeAudioViaOpenRouter({
               base64Audio,
@@ -1075,6 +1144,13 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
                WHERE id = ?;`,
               [text, modelUsed, now, item.id]
             );
+            get().patchMediaItem(item.id, {
+              transcript: text,
+              aiModelUsed: modelUsed,
+              processingStatus: 'ready',
+              processingError: null,
+              updatedAt: now,
+            });
             const searchable = buildDiarySearchableText({
               ...item,
               transcript: text,
@@ -1105,6 +1181,15 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
                 item.id,
               ]
             );
+            get().patchMediaItem(item.id, {
+              aiSummary: analysis.sceneSummary || null,
+              ocrText: analysis.visibleTextOcr || null,
+              momentType: analysis.momentType || null,
+              aiModelUsed: analysis.modelUsed,
+              processingStatus: 'ready',
+              processingError: null,
+              updatedAt: now,
+            });
             const searchable = buildDiarySearchableText({
               ...item,
               aiSummary: analysis.sceneSummary,
@@ -1183,6 +1268,16 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
                 item.id,
               ]
             );
+            get().patchMediaItem(item.id, {
+              aiSummary: analysis.sceneSummary || null,
+              transcript: analysis.spokenTranscript || null,
+              ocrText: analysis.visibleTextOcr || null,
+              momentType: analysis.momentType || null,
+              aiModelUsed: analysis.modelUsed,
+              processingStatus: 'ready',
+              processingError: null,
+              updatedAt: now,
+            });
             const searchable = buildDiarySearchableText({
               ...item,
               aiSummary: analysis.sceneSummary,
@@ -1197,37 +1292,54 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         } catch (err) {
           if (err instanceof OpenRouterApiError && err.code === 'network') {
             // Stay queued offline so we auto-process seamlessly on reconnect!
+            const now = Date.now();
             await db.runAsync(
               `UPDATE diary_media
                SET processing_status = 'queued',
                    processing_error = 'Waiting for connection…',
                    updated_at = ?
                WHERE id = ?;`,
-              [Date.now(), item.id]
+              [now, item.id]
             );
+            get().patchMediaItem(item.id, {
+              processingStatus: 'queued',
+              processingError: 'Waiting for connection…',
+              updatedAt: now,
+            });
             break;
           }
           if (err instanceof OpenRouterApiError && err.code === 'insufficient_credits') {
+            const now = Date.now();
             await db.runAsync(
               `UPDATE diary_media
                SET processing_status = 'queued',
                    processing_error = 'Paused — OpenRouter credits exhausted.',
                    updated_at = ?
                WHERE id = ?;`,
-              [Date.now(), item.id]
+              [now, item.id]
             );
+            get().patchMediaItem(item.id, {
+              processingStatus: 'queued',
+              processingError: 'Paused — OpenRouter credits exhausted.',
+              updatedAt: now,
+            });
             break;
           }
           const msg = err instanceof Error ? err.message : 'Processing failed.';
+          const now = Date.now();
           await db.runAsync(
             `UPDATE diary_media
              SET processing_status = 'error', processing_error = ?, updated_at = ?
              WHERE id = ?;`,
-            [msg, Date.now(), item.id]
+            [msg, now, item.id]
           );
+          get().patchMediaItem(item.id, {
+            processingStatus: 'error',
+            processingError: msg,
+            updatedAt: now,
+          });
         }
 
-        await get().loadAll();
         notifyDurableDataChanged('diary_media');
       }
     } finally {

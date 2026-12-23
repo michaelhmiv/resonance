@@ -13,7 +13,7 @@ appId: app.resonance.journal
     direction: DOWN
     timeout: 30000
 - tapOn: ".*SEED_TODAY_ANCHOR.*"
-# Verify JournalKeyboardBar is visible above the soft keyboard
+# Verify JournalKeyboardBar is docked above the soft keyboard on first tap
 - extendedWaitUntil:
     visible:
       id: "journal-keyboard-done"
@@ -22,10 +22,15 @@ appId: app.resonance.journal
     id: "journal-keyboard-bullet"
 - assertVisible:
     id: "journal-keyboard-undo"
-# Insert a bullet via the keyboard toolbar and dismiss cleanly via Done
+- assertVisible:
+    id: "journal-keyboard-done"
+# Insert a bullet via the keyboard toolbar and verify dismissal via Done
 - tapOn:
     id: "journal-keyboard-bullet"
+- assertVisible: "[\\s\\S]*- [\\s\\S]*"
 - tapOn:
     id: "journal-keyboard-done"
-- assertNotVisible:
-    id: "journal-keyboard-done"
+- extendedWaitUntil:
+    notVisible:
+      id: "journal-keyboard-done"
+    timeout: 5000

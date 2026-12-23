@@ -36,13 +36,15 @@ export function PatternsScreen(): ReactNode {
   const allMedia = useDiaryMediaStore((s) => s.allMedia);
   const people = useDiaryMediaStore((s) => s.people);
 
-  // Re-tapping active Patterns tab scrolls back to top
+  // Re-tapping ALREADY-active Patterns tab scrolls back to top.
+  // Switching TO Patterns from another tab preserves scroll position.
   useEffect(() => {
     const unsub = (
       navigation as unknown as {
         addListener?: (event: string, cb: () => void) => () => void;
       }
     ).addListener?.('tabPress', () => {
+      if (!navigation.isFocused()) return;
       setScrollToTopSignal((n) => n + 1);
     });
     return () => unsub?.();
