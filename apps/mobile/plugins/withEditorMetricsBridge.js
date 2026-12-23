@@ -121,7 +121,15 @@ class ResonanceEditorMetricsModule(
         val density = view.resources.displayMetrics.density.toFloat().coerceAtLeast(1f)
         val xPx = xDp.toFloat() * density
         val yPx = yDp.toFloat() * density
-        val offset = view.getOffsetForPosition(xPx, yPx)
+        val localY = (yPx - view.totalPaddingTop + view.scrollY).toInt().coerceAtLeast(0)
+        val line = layout.getLineForVertical(localY)
+        val localX = xPx - view.totalPaddingLeft + view.scrollX
+        val offset = if (localX >= layout.getLineRight(line)) {
+          val lineEnd = layout.getLineEnd(line)
+          if (line < layout.lineCount - 1 && lineEnd > layout.getLineStart(line)) lineEnd - 1 else lineEnd
+        } else {
+          view.getOffsetForPosition(xPx, yPx)
+        }
         promise.resolve(offset)
       } catch (_: Throwable) {
         promise.resolve(null)

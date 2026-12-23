@@ -14,13 +14,17 @@ appId: app.resonance.journal
       text: ".*SEED_TODAY_ANCHOR.*"
     direction: DOWN
     timeout: 30000
-# Tap the seeded anchor to verify focus-gated tap-to-edit placement
-- tapOn: ".*SEED_TODAY_ANCHOR.*"
+# Tap the right end of the seeded anchor so the caret lands cleanly at the end
+- tapOn:
+    text: ".*SEED_TODAY_ANCHOR.*"
+    point: "95%,50%"
 # Wait for JournalKeyboardBar to appear cleanly above the soft keyboard
 - extendedWaitUntil:
     visible:
       id: "journal-keyboard-done"
     timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000
 - assertVisible:
     id: "journal-keyboard-bullet"
 # Type 3 lines and trailing Enters to guard against scroll jitter

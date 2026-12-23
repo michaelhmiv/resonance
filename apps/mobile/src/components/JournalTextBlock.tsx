@@ -220,20 +220,28 @@ export const JournalTextBlock = memo(function JournalTextBlock({
   );
 
   const lastStoreTextRef = useRef(segment.text ?? '');
-  const lastSyncedTextRef = useRef(segment.text ?? '');
+  const recentSyncedTextsRef = useRef<string[]>([]);
+
+  const recordSyncedText = useCallback((val: string) => {
+    const arr = recentSyncedTextsRef.current;
+    arr.push(val);
+    if (arr.length > 16) {
+      arr.splice(0, arr.length - 16);
+    }
+  }, []);
 
   // Sync only when a genuine *external* store mutation (merge, undo, restore)
   // changes `segment.text` away from both what we last saw in the store and
-  // what we last synced out. Stale echoes while `dirtyRef` is true are ignored.
+  // any recent value we emitted ourselves (even across overlapping renders).
   useEffect(() => {
     const incoming = segment.text ?? '';
     const prevStore = lastStoreTextRef.current;
     lastStoreTextRef.current = incoming;
     if (incoming === prevStore) return;
-    if (dirtyRef.current && incoming === lastSyncedTextRef.current) return;
+    if (recentSyncedTextsRef.current.includes(incoming)) return;
     if (incoming !== localTextRef.current) {
       localTextRef.current = incoming;
-      lastSyncedTextRef.current = incoming;
+      recentSyncedTextsRef.current = [];
       dirtyRef.current = false;
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
@@ -250,11 +258,11 @@ export const JournalTextBlock = memo(function JournalTextBlock({
       syncTimerRef.current = null;
       if (dirtyRef.current) {
         dirtyRef.current = false;
-        lastSyncedTextRef.current = localTextRef.current;
+        recordSyncedText(localTextRef.current);
         onSyncText(segment.id, localTextRef.current);
       }
     }, SYNC_DEBOUNCE_MS);
-  }, [segment.id, onSyncText]);
+  }, [segment.id, onSyncText, recordSyncedText]);
 
   const flushDraft = useCallback(() => {
     if (syncTimerRef.current) {
@@ -263,10 +271,10 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     }
     if (dirtyRef.current) {
       dirtyRef.current = false;
-      lastSyncedTextRef.current = localTextRef.current;
+      recordSyncedText(localTextRef.current);
       onSyncText(segment.id, localTextRef.current);
     }
-  }, [segment.id, onSyncText]);
+  }, [segment.id, onSyncText, recordSyncedText]);
 
   const applyNativeEdit = useCallback(
     (nextText: string, nextCursor: number, recordUndo = true) => {
@@ -337,14 +345,20 @@ export const JournalTextBlock = memo(function JournalTextBlock({
           pendingInitialSelectionRef.current = end;
         }
         inputRef.current?.focus();
-        if (pendingInitialSelectionRef.current != null) {
+        if (pendingInitialSelectionRef.current != null && localTextRef.current.length > 0) {
           const target = pendingInitialSelectionRef.current;
           requestAnimationFrame(() => {
-            if (pendingInitialSelectionRef.current === target) {
+            if (
+              pendingInitialSelectionRef.current === target &&
+              !dirtyRef.current &&
+              localTextRef.current.length > 0
+            ) {
               applyNativeSelectionOnce(inputRef.current, target);
               pendingInitialSelectionRef.current = null;
             }
           });
+        } else if (localTextRef.current.length === 0) {
+          pendingInitialSelectionRef.current = null;
         }
       },
       blur: () => {
@@ -450,8 +464,10 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     const raf = requestAnimationFrame(() => {
       const pending = pendingInitialSelectionRef.current;
       inputRef.current?.focus();
-      if (pending != null) {
+      if (pending != null && !dirtyRef.current && localTextRef.current.length > 0) {
         applyNativeSelectionOnce(inputRef.current, pending);
+      } else if (localTextRef.current.length === 0) {
+        pendingInitialSelectionRef.current = null;
       }
       onAutoFocusConsumed(segment.id);
     });
@@ -556,7 +572,11 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     const sid = focusSessionIdRef.current;
     // Apply tapped cursor offset once right after native EditText acquires focus
     // (Android's EditText.onFocusChanged often resets selection to 0 or end).
-    if (pendingInitialSelectionRef.current != null) {
+    if (
+      pendingInitialSelectionRef.current != null &&
+      !dirtyRef.current &&
+      localTextRef.current.length > 0
+    ) {
       const target = snapToCodePointBoundary(
         localTextRef.current,
         pendingInitialSelectionRef.current
@@ -565,10 +585,17 @@ export const JournalTextBlock = memo(function JournalTextBlock({
       applyNativeSelectionOnce(inputRef.current, target);
       pendingInitialSelectionRef.current = null;
       requestAnimationFrame(() => {
-        if (isFocusedRef.current && focusSessionIdRef.current === sid) {
+        if (
+          isFocusedRef.current &&
+          focusSessionIdRef.current === sid &&
+          !dirtyRef.current &&
+          localTextRef.current.length > 0
+        ) {
           applyNativeSelectionOnce(inputRef.current, target);
         }
       });
+    } else if (localTextRef.current.length === 0) {
+      pendingInitialSelectionRef.current = null;
     }
     onFocusSegment(segment.id, sid);
     emitUndoState();
@@ -582,6 +609,7 @@ export const JournalTextBlock = memo(function JournalTextBlock({
     onAutocompleteChangeRef.current?.(segment.id, null);
     onFirstLineCommitRef.current?.(segment.id, localTextRef.current);
     flushDraft();
+    recentSyncedTextsRef.current = [];
     onBlurSegment(segment.id, sid);
   }, [segment.id, flushDraft, onBlurSegment]);
 

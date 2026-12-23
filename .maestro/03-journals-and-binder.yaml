@@ -44,6 +44,8 @@ appId: app.resonance.journal
     visible:
       id: "journal-keyboard-done"
     timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000
 - inputText: "Quiet Binder smoke check"
 - assertVisible: "[\\s\\S]*Quiet Binder smoke check[\\s\\S]*"
 - tapOn:
