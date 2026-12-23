@@ -479,6 +479,143 @@ function main() {
       'backupSerializer.ts must yield cooperatively to the UI thread in heavy loops'
     );
 
+    // 9. Quiet Binder default for new side journals & existing journal layout conversion
+    let genCounter = 0;
+    const nextPageId = () => `page_conv_${++genCounter}`;
+
+    const streamToBinderPlan = segModel.planJournalLayoutConversion({
+      journalId: 'j_sermons',
+      targetMode: 'binder',
+      now: 9000,
+      generatePageId: nextPageId,
+      pages: [],
+      sections: [],
+      segments: [
+        {
+          id: 's_main',
+          journal_id: 'main',
+          page_id: null,
+          created_at: 1000,
+          updated_at: 1000,
+          segment_type: 'text',
+          text: 'Main journal untouched',
+          position_index: 0,
+          parent_date: '2026-12-18',
+        },
+        {
+          id: 's_day1_a',
+          journal_id: 'j_sermons',
+          page_id: null,
+          created_at: 2000,
+          updated_at: 2000,
+          segment_type: 'text',
+          text: 'Romans 8 Sermon Notes\nNo condemnation in Christ.',
+          position_index: 0,
+          parent_date: '2026-12-18',
+        },
+        {
+          id: 's_day1_b',
+          journal_id: 'j_sermons',
+          page_id: null,
+          created_at: 2500,
+          updated_at: 2500,
+          segment_type: 'photo',
+          text: null,
+          position_index: 1,
+          parent_date: '2026-12-18',
+        },
+        {
+          id: 's_day2_media',
+          journal_id: 'j_sermons',
+          page_id: null,
+          created_at: 3000,
+          updated_at: 3000,
+          segment_type: 'voice',
+          text: null,
+          position_index: 2,
+          parent_date: '2026-12-20',
+        },
+        {
+          id: 's_empty_stub',
+          journal_id: 'j_sermons',
+          page_id: null,
+          created_at: 4000,
+          updated_at: 4000,
+          segment_type: 'text',
+          text: '   ',
+          position_index: 3,
+          parent_date: '2026-12-23',
+        },
+      ],
+    });
+    assert.equal(streamToBinderPlan.createdPages.length, 2, 'Groups countable stream days into 2 Loose Pages');
+    assert.equal(streamToBinderPlan.createdPages[0].title, 'Romans 8 Sermon Notes');
+    assert.equal(streamToBinderPlan.createdPages[0].section_id, null);
+    assert.equal(streamToBinderPlan.createdPages[1].title, '2026-12-20', 'Media-only day falls back to YYYY-MM-DD');
+    assert.equal(streamToBinderPlan.updatedSegments.length, 3, 'Keeps all 3 countable segments');
+    assert.equal(streamToBinderPlan.updatedSegments[0].page_id, streamToBinderPlan.createdPages[0].id);
+    assert.equal(streamToBinderPlan.updatedSegments[1].page_id, streamToBinderPlan.createdPages[0].id);
+    assert.equal(streamToBinderPlan.updatedSegments[2].page_id, streamToBinderPlan.createdPages[1].id);
+    assert.deepEqual(streamToBinderPlan.droppedEmptyStubIds, ['s_empty_stub']);
+
+    const binderToStreamPlan = segModel.planJournalLayoutConversion({
+      journalId: 'j_sermons',
+      targetMode: 'stream',
+      now: 10000,
+      generatePageId: nextPageId,
+      pages: streamToBinderPlan.createdPages,
+      sections: [
+        {
+          id: 'sec_1',
+          journal_id: 'j_sermons',
+          name: 'Sunday',
+          sort_order: 0,
+          created_at: 1000,
+          updated_at: 1000,
+        },
+      ],
+      segments: streamToBinderPlan.updatedSegments,
+    });
+    assert.equal(binderToStreamPlan.createdPages.length, 0);
+    assert.equal(binderToStreamPlan.updatedSegments.length, 3);
+    assert.ok(
+      binderToStreamPlan.updatedSegments.every((s) => s.page_id === null),
+      'Flattening binder -> stream clears page_id on all segments'
+    );
+    assert.equal(binderToStreamPlan.deletedPageIds.length, 2);
+    assert.deepEqual(binderToStreamPlan.deletedSectionIds, ['sec_1']);
+
+    assert.throws(
+      () =>
+        segModel.planJournalLayoutConversion({
+          journalId: 'main',
+          targetMode: 'binder',
+          segments: [],
+          pages: [],
+          sections: [],
+          generatePageId: nextPageId,
+        }),
+      /Main Journal/,
+      'Main Journal must never be converted to binder'
+    );
+
+    assert.ok(
+      switcherSrc.includes("useState<JournalLayoutMode>('binder')") &&
+        switcherSrc.includes('onChangeLayoutMode') &&
+        switcherSrc.includes('Use Binder') &&
+        switcherSrc.includes('Use Stream'),
+      'JournalSwitcherSheet must default new side journals to Quiet Binder and expose layout conversion'
+    );
+    assert.ok(
+      storeSrc.includes("createJournal: async (rawName, layoutMode = 'binder'") &&
+        storeSrc.includes('setJournalLayoutMode: async (journalId, targetMode)'),
+      'journalStore must default createJournal to binder and implement setJournalLayoutMode'
+    );
+    assert.ok(
+      switcherSrc.includes('useJournalStore((s) => s.setJournalLayoutMode)'),
+      'JournalSwitcherSheet must wire setJournalLayoutMode via granular store selector'
+    );
+
     console.log('✓ All Quiet Binder & Responsiveness contract checks passed.');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

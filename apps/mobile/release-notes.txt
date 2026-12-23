@@ -1,3 +1,3 @@
-Journal Caret & Scroll Stability + 3-Layer Android QC:
-- Fixed multi-day Journal scroll-jitter where typing or pressing Enter at the bottom of a multi-day stream could yank the viewport back toward Day 1: `JournalTextBlock` now reports block-local caret Y via pure `computeLocalCaretY` in `@resonance/core`, and `JournalScreen` resolves scroll targets against each row's ScrollView-level `rowY` via `computeScrollTargetForCaret` (skipping `scrollTo` until row layout is measured).
-- Added Layer 1 behavioral unit & mounted component tests (`verify:journal-editor`) plus Layer 2 Maestro Android emulator E2E flows gating preview APK distribution.
+Quiet Binder Default & Existing Journal Conversion:
+- New side journals now default to Quiet Binder (collapsible sections + titled pages) in the Journal Switcher and Move-to-Journal creation flows, with Daily Stream still available as an option.
+- Added a "Use Binder" / "Use Stream" layout switch in the journal row menu so existing side journals can be converted between Daily Stream and Quiet Binder without losing writing, media, or Echoes (stream entries group into Loose Pages by date; binder pages flatten chronologically).
