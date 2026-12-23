@@ -14,6 +14,8 @@ import {
   MAIN_JOURNAL_ID,
   type Journal,
   type JournalLayoutMode,
+  type JournalPage,
+  type JournalSection,
   type JournalSegment,
   type SegmentType,
 } from './types';
@@ -386,4 +388,158 @@ export function resolveStreamTodayState(
     last && isTextSegment(last) && last.parent_date === todayDate ? last.id : null;
 
   return { hasToday, todayTailTextSegmentId, staleEmptyStubIds };
+}
+
+// ── Journal Layout Mode Conversion Helper ────────────────────────────────────
+
+export interface JournalLayoutConversionPlan {
+  targetMode: JournalLayoutMode;
+  /** Newly created Loose Pages when converting stream -> binder (one per calendar day with entries). */
+  createdPages: JournalPage[];
+  /** Reindexed segments for this journal with page_id assigned (binder) or cleared (stream). */
+  updatedSegments: JournalSegment[];
+  /** Empty placeholder stub segment IDs in this journal to delete. */
+  droppedEmptyStubIds: string[];
+  /** Existing binder page IDs in this journal to delete & tombstone (binder -> stream). */
+  deletedPageIds: string[];
+  /** Existing binder section IDs in this journal to delete & tombstone (binder -> stream). */
+  deletedSectionIds: string[];
+}
+
+function deriveDayPageTitle(daySegments: JournalSegment[], fallbackDate: string): string {
+  for (const s of daySegments) {
+    const raw = (s.text ?? '').trim();
+    if (raw.length > 0) {
+      const firstLine = raw.split(/\r?\n/)[0].trim();
+      if (firstLine.length > 0) {
+        return firstLine.length > 48 ? `${firstLine.slice(0, 47).trimEnd()}…` : firstLine;
+      }
+    }
+  }
+  return fallbackDate || 'Untitled page';
+}
+
+/**
+ * Pure, deterministic conversion planner for switching an existing non-main
+ * journal between `'stream'` (Daily Stream) and `'binder'` (Quiet Binder):
+ *
+ * - `stream -> binder`: Groups countable entries by calendar day into Loose Pages
+ *   (titled from the day's first line, falling back to `YYYY-MM-DD`), assigns
+ *   `page_id` to every kept segment, and drops untouched empty stubs.
+ * - `binder -> stream`: Flattens all countable entries chronologically with
+ *   `page_id = null`, drops empty stubs, and marks existing binder pages and
+ *   sections for deletion + sync tombstoning.
+ *
+ * Never mutates input arrays and refuses to convert the built-in Main Journal.
+ */
+export function planJournalLayoutConversion(params: {
+  journalId: string;
+  targetMode: JournalLayoutMode;
+  segments: JournalSegment[];
+  pages: JournalPage[];
+  sections: JournalSection[];
+  generatePageId: () => string;
+  now?: number;
+}): JournalLayoutConversionPlan {
+  const {
+    journalId,
+    targetMode,
+    segments,
+    pages,
+    sections,
+    generatePageId,
+    now = Date.now(),
+  } = params;
+
+  if (journalId === MAIN_JOURNAL_ID) {
+    throw new Error('Cannot change layout mode of the built-in Main Journal.');
+  }
+
+  const journalSegs = segments.filter(
+    (s) => getSegmentJournalId(s) === journalId && s.deleted_at == null
+  );
+  const countable = journalSegs.filter(isCountableEntrySegment);
+  const droppedEmptyStubIds = journalSegs
+    .filter((s) => !isCountableEntrySegment(s))
+    .map((s) => s.id);
+
+  if (targetMode === 'binder') {
+    const sorted = [...countable].sort((a, b) => {
+      const dayA = segmentChronoDate(a);
+      const dayB = segmentChronoDate(b);
+      if (dayA !== dayB) return dayA.localeCompare(dayB);
+      if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+      if (a.position_index !== b.position_index) return a.position_index - b.position_index;
+      return a.id.localeCompare(b.id);
+    });
+
+    const byDay = new Map<string, JournalSegment[]>();
+    for (const seg of sorted) {
+      const day = segmentChronoDate(seg);
+      const bucket = byDay.get(day);
+      if (bucket) {
+        bucket.push(seg);
+      } else {
+        byDay.set(day, [seg]);
+      }
+    }
+
+    const createdPages: JournalPage[] = [];
+    const updatedSegments: JournalSegment[] = [];
+    let posIndex = 0;
+    let pageSort = 0;
+
+    for (const [day, daySegs] of byDay.entries()) {
+      const pageId = generatePageId();
+      const firstCreated = daySegs[0]?.created_at ?? now;
+      createdPages.push({
+        id: pageId,
+        journal_id: journalId,
+        section_id: null,
+        title: deriveDayPageTitle(daySegs, day),
+        sort_order: pageSort++,
+        pinned: false,
+        deleted_at: null,
+        created_at: firstCreated,
+        updated_at: now,
+      });
+
+      for (const seg of daySegs) {
+        updatedSegments.push({
+          ...seg,
+          journal_id: journalId,
+          page_id: pageId,
+          position_index: posIndex++,
+          updated_at: now,
+        });
+      }
+    }
+
+    return {
+      targetMode: 'binder',
+      createdPages,
+      updatedSegments,
+      droppedEmptyStubIds,
+      deletedPageIds: [],
+      deletedSectionIds: [],
+    };
+  }
+
+  // targetMode === 'stream'
+  const updatedSegments = insertChronologically([], countable, journalId, now, null);
+  const deletedPageIds = pages
+    .filter((p) => p.journal_id === journalId)
+    .map((p) => p.id);
+  const deletedSectionIds = sections
+    .filter((s) => s.journal_id === journalId)
+    .map((s) => s.id);
+
+  return {
+    targetMode: 'stream',
+    createdPages: [],
+    updatedSegments,
+    droppedEmptyStubIds,
+    deletedPageIds,
+    deletedSectionIds,
+  };
 }

@@ -20,6 +20,7 @@ import {
   getSegmentPageId,
   insertChronologically,
   isCountableEntrySegment,
+  planJournalLayoutConversion,
   reindexPositionsByJournal,
   type Journal,
   type JournalLayoutMode,
@@ -29,6 +30,7 @@ import {
 
 import type { DatabaseConnection } from '../db/database';
 import {
+  convertJournalLayoutModeRow,
   createMainJournalRecord,
   deleteJournalMovingEntriesToMain,
   deleteJournalPageRow,
@@ -113,12 +115,17 @@ export interface JournalStoreState {
   setActiveJournal: (journalId: string) => void;
   /** Open a Quiet Binder page (or pass `null` to return to the binder index, pruning untouched empty stubs). */
   setActivePage: (pageId: string | null) => void;
-  /** Create a new user journal (`'stream'` by default, or `'binder'` for Quiet Binder). */
+  /** Create a new user journal (`'binder'` Quiet Binder by default, or `'stream'` for Daily Stream). */
   createJournal: (
     name: string,
     layoutMode?: JournalLayoutMode,
     appearance?: { accent_color?: string | null; icon?: string | null }
   ) => Promise<Journal>;
+  /** Convert an existing non-main journal between Daily Stream and Quiet Binder without losing writing. */
+  setJournalLayoutMode: (
+    journalId: string,
+    targetMode: JournalLayoutMode
+  ) => Promise<void>;
   /** Rename a non-main journal. */
   renameJournal: (journalId: string, name: string) => Promise<void>;
   /** Archive a non-main journal (sets archived_at = Date.now()). */
@@ -734,7 +741,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     void setLastActivePageId(resolvedId, dbRef);
   },
 
-  createJournal: async (rawName, layoutMode = 'stream', appearance) => {
+  createJournal: async (rawName, layoutMode = 'binder', appearance) => {
     const name = rawName.trim();
     if (!name) {
       throw new Error('Journal name cannot be empty.');
@@ -766,6 +773,74 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       }));
       throw err;
     }
+  },
+
+  setJournalLayoutMode: async (journalId, targetMode) => {
+    if (journalId === MAIN_JOURNAL_ID) return;
+    await flushPending();
+
+    const { journals, sections, pages, segments, activeJournalId, activePageId } = get();
+    const journal = journals.find((j) => j.id === journalId);
+    if (!journal || journal.is_main) return;
+    const currentMode = getJournalLayoutMode(journal);
+    if (currentMode === targetMode) return;
+
+    const now = Date.now();
+    const plan = planJournalLayoutConversion({
+      journalId,
+      targetMode,
+      segments,
+      pages,
+      sections,
+      generatePageId,
+      now,
+    });
+
+    await convertJournalLayoutModeRow({
+      journalId,
+      targetMode,
+      createdPages: plan.createdPages,
+      updatedSegments: plan.updatedSegments,
+      droppedEmptyStubIds: plan.droppedEmptyStubIds,
+      deletedPageIds: plan.deletedPageIds,
+      deletedSectionIds: plan.deletedSectionIds,
+      updatedAt: now,
+      dbOverride: dbRef,
+    });
+
+    for (const stubId of plan.droppedEmptyStubIds) {
+      pendingUpserts.delete(stubId);
+      pendingDeletes.delete(stubId);
+    }
+    for (const pid of plan.deletedPageIds) {
+      pendingPageTouches.delete(pid);
+    }
+
+    const deletedPageSet = new Set(plan.deletedPageIds);
+    const deletedSectionSet = new Set(plan.deletedSectionIds);
+    const otherSegments = segments.filter((s) => getSegmentJournalId(s) !== journalId);
+    const nextSegments = sortAllSegments([...otherSegments, ...plan.updatedSegments]);
+    const nextPages = [
+      ...plan.createdPages,
+      ...pages.filter((p) => !deletedPageSet.has(p.id)),
+    ];
+    const nextSections = sections.filter((s) => !deletedSectionSet.has(s.id));
+    const nextJournals = journals.map((j) =>
+      j.id === journalId ? { ...j, layout_mode: targetMode, updated_at: now } : j
+    );
+
+    const nextActivePageId = activeJournalId === journalId ? null : activePageId;
+    set({
+      journals: nextJournals,
+      sections: nextSections,
+      pages: nextPages,
+      segments: nextSegments,
+      activePageId: nextActivePageId,
+    });
+    if (activeJournalId === journalId) {
+      void setLastActivePageId(null, dbRef);
+    }
+    notifyFlushListeners();
   },
 
   renameJournal: async (journalId, rawName) => {

@@ -37,6 +37,7 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 import { hapticSelection } from '@resonance/ui';
+import { useJournalStore } from '../journal/journalStore';
 import { BottomSheetModal } from './BottomSheetModal';
 import { JOURNAL_ACCENT_PALETTE, JOURNAL_ICON_OPTIONS } from './journalAppearance';
 
@@ -55,6 +56,10 @@ export interface JournalSwitcherSheetProps {
     appearance?: { accent_color?: string | null; icon?: string | null }
   ) => Promise<Journal>;
   onRenameJournal: (journalId: string, name: string) => Promise<void>;
+  onChangeLayoutMode?: (
+    journalId: string,
+    layoutMode: JournalLayoutMode
+  ) => Promise<void>;
   onArchiveJournal: (journalId: string) => Promise<void>;
   onUnarchiveJournal: (journalId: string) => Promise<void>;
   onDeleteJournal: (journalId: string) => Promise<void>;
@@ -128,6 +133,7 @@ function JournalSwitcherSheetInner({
   onSelectJournal,
   onCreateJournal,
   onRenameJournal,
+  onChangeLayoutMode,
   onArchiveJournal,
   onUnarchiveJournal,
   onDeleteJournal,
@@ -142,7 +148,7 @@ function JournalSwitcherSheetInner({
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newLayoutMode, setNewLayoutMode] = useState<JournalLayoutMode>('stream');
+  const [newLayoutMode, setNewLayoutMode] = useState<JournalLayoutMode>('binder');
   const [newColor, setNewColor] = useState<string | null>(null);
   const [newIcon, setNewIcon] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -218,7 +224,7 @@ function JournalSwitcherSheetInner({
         icon: newIcon,
       });
       setNewName('');
-      setNewLayoutMode('stream');
+      setNewLayoutMode('binder');
       setNewColor(null);
       setNewIcon(null);
       setCreating(false);
@@ -257,6 +263,50 @@ function JournalSwitcherSheetInner({
       setSubmitting(false);
     }
   }, [renamingId, renameText, submitting, onRenameJournal]);
+
+  const storeSetJournalLayoutMode = useJournalStore((s) => s.setJournalLayoutMode);
+  const effectiveChangeLayoutMode = onChangeLayoutMode ?? storeSetJournalLayoutMode;
+
+  const handleRequestLayoutSwitch = useCallback(
+    (journal: Journal) => {
+      setMenuJournalId(null);
+      setErrorText(null);
+      const currentMode = getJournalLayoutMode(journal);
+      const targetMode: JournalLayoutMode = currentMode === 'binder' ? 'stream' : 'binder';
+      const count = entryCounts.get(journal.id) ?? 0;
+
+      const runConvert = () => {
+        void effectiveChangeLayoutMode(journal.id, targetMode).catch((err) => {
+          setErrorText(
+            err instanceof Error ? err.message : 'Could not change journal layout.'
+          );
+        });
+      };
+
+      if (count === 0 && targetMode === 'binder') {
+        runConvert();
+        return;
+      }
+
+      const title =
+        targetMode === 'binder'
+          ? `Switch “${journal.name}” to Quiet Binder?`
+          : `Switch “${journal.name}” to Daily Stream?`;
+      const message =
+        targetMode === 'binder'
+          ? `Your existing ${count === 1 ? 'entry' : `${count} entries`} will be organized into Loose Pages by date so you can file them into sections. Nothing will be deleted.`
+          : 'Your pages and sections will be flattened into a chronological daily stream by date. All of your writing and media will be kept.';
+
+      Alert.alert(title, message, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: targetMode === 'binder' ? 'Switch to Binder' : 'Switch to Stream',
+          onPress: runConvert,
+        },
+      ]);
+    },
+    [entryCounts, effectiveChangeLayoutMode]
+  );
 
   const handleRequestDelete = useCallback(
     (journal: Journal) => {
@@ -605,6 +655,26 @@ function JournalSwitcherSheetInner({
               <Text style={styles.trayBtnText}>Rename</Text>
             </Pressable>
 
+            <Pressable
+              onPress={() => handleRequestLayoutSwitch(journal)}
+              style={({ pressed }) => [styles.trayBtn, pressed && styles.rowPressed]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                getJournalLayoutMode(journal) === 'binder'
+                  ? `Switch ${displayName} to Daily Stream`
+                  : `Switch ${displayName} to Quiet Binder`
+              }
+            >
+              <Feather
+                name={getJournalLayoutMode(journal) === 'binder' ? 'align-left' : 'folder'}
+                size={14}
+                color={colors.textSecondary}
+              />
+              <Text style={styles.trayBtnText}>
+                {getJournalLayoutMode(journal) === 'binder' ? 'Use Stream' : 'Use Binder'}
+              </Text>
+            </Pressable>
+
             {onUpdateAppearance ? (
               <Pressable
                 onPress={() => {
@@ -796,7 +866,7 @@ function JournalSwitcherSheetInner({
                 onPress={() => {
                   setCreating(false);
                   setNewName('');
-                  setNewLayoutMode('stream');
+                  setNewLayoutMode('binder');
                   setNewColor(null);
                   setNewIcon(null);
                   setErrorText(null);
@@ -810,25 +880,6 @@ function JournalSwitcherSheetInner({
               </Pressable>
             </View>
             <View style={styles.layoutToggleRow}>
-              <Pressable
-                onPress={() => setNewLayoutMode('stream')}
-                disabled={submitting}
-                style={[
-                  styles.layoutToggleOption,
-                  newLayoutMode === 'stream' && styles.layoutToggleOptionActive,
-                ]}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: newLayoutMode === 'stream' }}
-              >
-                <Text
-                  style={[
-                    styles.layoutToggleText,
-                    newLayoutMode === 'stream' && styles.layoutToggleTextActive,
-                  ]}
-                >
-                  Daily Stream
-                </Text>
-              </Pressable>
               <Pressable
                 onPress={() => setNewLayoutMode('binder')}
                 disabled={submitting}
@@ -846,6 +897,25 @@ function JournalSwitcherSheetInner({
                   ]}
                 >
                   Quiet Binder
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setNewLayoutMode('stream')}
+                disabled={submitting}
+                style={[
+                  styles.layoutToggleOption,
+                  newLayoutMode === 'stream' && styles.layoutToggleOptionActive,
+                ]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: newLayoutMode === 'stream' }}
+              >
+                <Text
+                  style={[
+                    styles.layoutToggleText,
+                    newLayoutMode === 'stream' && styles.layoutToggleTextActive,
+                  ]}
+                >
+                  Daily Stream
                 </Text>
               </Pressable>
             </View>

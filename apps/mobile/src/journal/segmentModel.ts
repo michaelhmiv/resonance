@@ -22,6 +22,8 @@ export {
   isCountableEntrySegment,
   countJournalEntries,
   sortJournalsForSwitcher,
+  planJournalLayoutConversion,
+  type JournalLayoutConversionPlan,
   type JournalLayoutMode,
   type JournalSection,
   type JournalPage,
