@@ -85,15 +85,16 @@ function MoveToJournalSheetInner({
 
   useEffect(() => {
     if (!creating) return;
-    const scrollToBottom = () => {
-      scrollRef.current?.scrollToEnd({ animated: true });
+    let scrolled = false;
+    const scrollOnce = () => {
+      if (scrolled) return;
+      scrolled = true;
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollToEnd({ animated: false });
+      });
     };
-    const t1 = setTimeout(scrollToBottom, 60);
-    const t2 = setTimeout(scrollToBottom, 260);
-    const kbSub = Keyboard.addListener('keyboardDidShow', scrollToBottom);
+    const kbSub = Keyboard.addListener('keyboardDidShow', scrollOnce);
     return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
       kbSub.remove();
     };
   }, [creating]);

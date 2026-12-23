@@ -49,16 +49,18 @@ export async function createJournalEntry(text: string, id?: string, createdAt?: 
   const tsUpdated = updatedAt ? new Date(updatedAt * 1000).toISOString() : timestamp;
 
   if (id) {
-    // Upsert
-    const { data } = await sb.from('journal_entries')
-      .upsert({ id, user_id: uid, text, created_at: timestamp, updated_at: tsUpdated })
+    // Idempotent upsert keyed by client-generated UUID v4.
+    const { data, error } = await sb.from('journal_entries')
+      .upsert({ id, user_id: uid, text, created_at: timestamp, updated_at: tsUpdated }, { onConflict: 'id' })
       .select().single();
+    if (error) throw error;
     return data;
   }
 
-  const { data } = await sb.from('journal_entries')
+  const { data, error } = await sb.from('journal_entries')
     .insert({ user_id: uid, text, created_at: timestamp, updated_at: tsUpdated })
     .select().single();
+  if (error) throw error;
   return data;
 }
 

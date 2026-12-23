@@ -14,14 +14,20 @@ appId: app.resonance.journal
       text: ".*SEED_TODAY_ANCHOR.*"
     direction: DOWN
     timeout: 30000
-# Tap switches focus-gated RichJournalSegmentView -> JournalTextBlock
-- tapOn: ".*SEED_TODAY_ANCHOR.*"
-# Wait for JournalKeyboardBar to appear above the soft keyboard
+# Tap the right end of the seeded anchor so the caret lands cleanly at the end
+- tapOn:
+    text: ".*SEED_TODAY_ANCHOR.*"
+    point: "95%,50%"
+# Wait for JournalKeyboardBar to appear cleanly above the soft keyboard
 - extendedWaitUntil:
     visible:
       id: "journal-keyboard-done"
     timeout: 10000
-# Type 3 lines + 5 Enters (short tokens avoid Android emulator keystroke drops)
+- waitForAnimationToEnd:
+    timeout: 2000
+- assertVisible:
+    id: "journal-keyboard-bullet"
+# Type 3 lines and trailing Enters to guard against scroll jitter
 - pressKey: Enter
 - inputText: "Line1"
 - pressKey: Enter
@@ -31,7 +37,6 @@ appId: app.resonance.journal
 - pressKey: Enter
 - pressKey: Enter
 # Match across newlines in multiline EditText via [\s\S]*.
-# If the PR #184 caret-Y scroll-jitter bug regresses, the ScrollView yanks back to Day 1.
 - assertVisible: "[\\s\\S]*SEED_TODAY_ANCHOR[\\s\\S]*"
 - assertVisible: "[\\s\\S]*Line3[\\s\\S]*"
 - assertNotVisible: "[\\s\\S]*SEED_OLDEST_DAY_ANCHOR[\\s\\S]*"

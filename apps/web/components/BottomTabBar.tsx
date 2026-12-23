@@ -97,6 +97,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-around',
     height: BOTTOM_TAB_BAR_HEIGHT,
+    paddingBottom: 'env(safe-area-inset-bottom, 0px)' as unknown as number,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
     backgroundColor: colors.background,

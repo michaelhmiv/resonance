@@ -28,7 +28,7 @@ appId: app.resonance.journal
 - extendedWaitUntil:
     visible: ".*QC Binder.*"
     timeout: 10000
-# Add a page in Quiet Binder, tap the writing area below the centered Templates pill, and navigate back cleanly
+# Add a page in Quiet Binder and focus the writing area on the FIRST tap (no retry workaround)
 - extendedWaitUntil:
     visible: "New page"
     timeout: 10000
@@ -40,18 +40,14 @@ appId: app.resonance.journal
     timeout: 3000
 - tapOn:
     point: "50%,75%"
-- runFlow:
-    when:
-      notVisible:
-        id: "journal-keyboard-done"
-    commands:
-      - tapOn:
-          point: "50%,75%"
 - extendedWaitUntil:
     visible:
       id: "journal-keyboard-done"
     timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000
 - inputText: "Quiet Binder smoke check"
+- assertVisible: "[\\s\\S]*Quiet Binder smoke check[\\s\\S]*"
 - tapOn:
     id: "journal-keyboard-done"
 - tapOn: "Back to binder index"

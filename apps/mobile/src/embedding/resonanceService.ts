@@ -2014,13 +2014,53 @@ export async function findResonance(
   const scriptureEssenceHits: RawHit[] = [];
   const nonScriptureEssenceHits: RawHit[] = [];
 
+  const scriptureCap = hasEssenceLenses ? 14 : STRATIFIED_SCRIPTURE_K;
+  const nonScriptureCap = hasEssenceLenses ? 18 : STRATIFIED_WITNESS_K;
+  const pushTopK = (buf: RawHit[], hit: RawHit, cap: number) => {
+    if (cap <= 0) return;
+    if (buf.length >= cap && hit.denseScore <= buf[buf.length - 1].denseScore) return;
+    let lo = 0;
+    let hi = buf.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (buf[mid].denseScore >= hit.denseScore) lo = mid + 1;
+      else hi = mid;
+    }
+    buf.splice(lo, 0, hit);
+    if (buf.length > cap) buf.pop();
+  };
+
+  // Precompute normalized book-ID & highlight lookup caches once per scoring run.
+  const canonicalBookCache = new Map<string, string>();
+  const recentBoostCache = new Map<string, number>();
+  const getRecencyBoost = (bookId: string): number => {
+    if (recentBooks.size === 0) return 0;
+    let cached = recentBoostCache.get(bookId);
+    if (cached !== undefined) return cached;
+    const bookKey = bookId.toLowerCase();
+    let canonical = canonicalBookCache.get(bookId);
+    if (canonical === undefined) {
+      canonical = bookId.replace(/^[A-Za-z]+_/, '').replace(/_/g, ' ').toLowerCase();
+      canonicalBookCache.set(bookId, canonical);
+    }
+    cached = recentBooks.get(bookKey) ?? recentBooks.get(canonical) ?? 0;
+    recentBoostCache.set(bookId, cached);
+    return cached;
+  };
+
   // Stage 1: Stratified Per-Library Fetch with Local Multi-Facet Scoring
   // (`0.65 * fullSim + 0.35 * maxSentenceSim`, proven +37.5% AnyEcho@5 & 50% less hubness)
   // + optional Union Essence/HyDE Lens Pool (preserves exact Bible recall AND metaphor hits)
+  let scannedCount = 0;
   for (const mat of matrices) {
     const dim = mat.dim;
     if (dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
+      if ((++scannedCount & 2047) === 0) {
+        if (signal?.aborted) return null;
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (signal?.aborted) return null;
+      }
       const m = mat.meta[i];
       if (isCandidateDismissed(dismissedPenalties, m.passageId, m.source)) continue;
       const offset = i * dim;
@@ -2069,66 +2109,69 @@ export async function findResonance(
       }
 
       // Soft decaying recency boost for books currently being read
-      if (recentBooks.size > 0) {
-        const bookKey = m.bookId.toLowerCase();
-        const canonicalBook = m.bookId.replace(/^[A-Za-z]+_/, '').replace(/_/g, ' ').toLowerCase();
-        const recBoost = recentBooks.get(bookKey) ?? recentBooks.get(canonicalBook) ?? 0;
-        if (recBoost > 0 && anchorSim >= 0.22) {
-          affinityBoost += recBoost;
-          if (!provenance) provenance = 'From your recent reading';
-        }
+      const recBoost = getRecencyBoost(m.bookId);
+      if (recBoost > 0 && anchorSim >= 0.22) {
+        affinityBoost += recBoost;
+        if (!provenance) provenance = 'From your recent reading';
       }
 
       const dismissedPenalty = getDismissedBookPenalty(dismissedPenalties, m.bookId, m.source);
 
       if (multiFacetSim >= MIN_SIMILARITY) {
-        const hit: RawHit = {
-          library: mat.library,
-          passageId: m.passageId,
-          bookId: m.bookId,
-          workId: m.workId,
-          source: m.source,
-          text: m.text,
-          translation: m.translation,
-          denseScore: multiFacetSim + affinityBoost - dismissedPenalty,
-          provenance,
-        };
-        if (mat.library === 'scripture') scriptureHits.push(hit);
-        else nonScriptureHits.push(hit);
+        const score = multiFacetSim + affinityBoost - dismissedPenalty;
+        const targetBuf = mat.library === 'scripture' ? scriptureHits : nonScriptureHits;
+        const targetCap = mat.library === 'scripture' ? scriptureCap : nonScriptureCap;
+        if (targetBuf.length < targetCap || score > targetBuf[targetBuf.length - 1].denseScore) {
+          pushTopK(
+            targetBuf,
+            {
+              library: mat.library,
+              passageId: m.passageId,
+              bookId: m.bookId,
+              workId: m.workId,
+              source: m.source,
+              text: m.text,
+              translation: m.translation,
+              denseScore: score,
+              provenance,
+            },
+            targetCap
+          );
+        }
       }
 
       if (hasEssenceLenses && essenceSim >= MIN_SIMILARITY) {
-        const eHit: RawHit = {
-          library: mat.library,
-          passageId: m.passageId,
-          bookId: m.bookId,
-          workId: m.workId,
-          source: m.source,
-          text: m.text,
-          translation: m.translation,
-          denseScore: Math.max(multiFacetSim, essenceSim) + affinityBoost - dismissedPenalty,
-          provenance,
-        };
-        if (mat.library === 'scripture') scriptureEssenceHits.push(eHit);
-        else nonScriptureEssenceHits.push(eHit);
+        const eScore = Math.max(multiFacetSim, essenceSim) + affinityBoost - dismissedPenalty;
+        const eBuf = mat.library === 'scripture' ? scriptureEssenceHits : nonScriptureEssenceHits;
+        const eCap = mat.library === 'scripture' ? 14 : 18;
+        if (eBuf.length < eCap || eScore > eBuf[eBuf.length - 1].denseScore) {
+          pushTopK(
+            eBuf,
+            {
+              library: mat.library,
+              passageId: m.passageId,
+              bookId: m.bookId,
+              workId: m.workId,
+              source: m.source,
+              text: m.text,
+              translation: m.translation,
+              denseScore: eScore,
+              provenance,
+            },
+            eCap
+          );
+        }
       }
     }
-  }
-
-  scriptureHits.sort((a, b) => b.denseScore - a.denseScore);
-  nonScriptureHits.sort((a, b) => b.denseScore - a.denseScore);
-  if (hasEssenceLenses) {
-    scriptureEssenceHits.sort((a, b) => b.denseScore - a.denseScore);
-    nonScriptureEssenceHits.sort((a, b) => b.denseScore - a.denseScore);
   }
 
   // Union stratified candidate pool: preserves exact Scripture precision AND adds metaphorical hits
   const topScripturePool = hasEssenceLenses
     ? mergeUnionPools(scriptureHits, scriptureEssenceHits, 14, 14)
-    : scriptureHits.slice(0, STRATIFIED_SCRIPTURE_K);
+    : scriptureHits;
   const topNonScripturePool = hasEssenceLenses
     ? mergeUnionPools(nonScriptureHits, nonScriptureEssenceHits, 18, 18)
-    : nonScriptureHits.slice(0, STRATIFIED_WITNESS_K);
+    : nonScriptureHits;
 
   const pool: RawHit[] = [...topScripturePool, ...topNonScripturePool];
   const hitById = new Map<string, RawHit>();
@@ -3047,14 +3090,16 @@ async function findResonantPastEntries(
 export async function searchDiarySemantic(
   query: string,
   limit = 25,
-  options?: { journalId?: string | null; excludeJournalIds?: string[] }
+  options?: { journalId?: string | null; excludeJournalIds?: string[]; signal?: AbortSignal }
 ): Promise<Array<{ segmentId: string; similarity: number }>> {
+  const signal = options?.signal;
   const cleaned = query.trim();
-  if (cleaned.length < 2 || !(await ensureEmbeddingReady('journal'))) {
+  if (signal?.aborted || cleaned.length < 2 || !(await ensureEmbeddingReady('journal'))) {
     return [];
   }
+  if (signal?.aborted) return [];
   const embedRes = await embedQueryWithSpace(cleaned, 'journal');
-  if (!embedRes.vector) return [];
+  if (signal?.aborted || !embedRes.vector) return [];
 
   const db = getDatabase();
   if (!db) return [];
@@ -3085,12 +3130,14 @@ export async function searchDiarySemantic(
       `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob
        FROM journal_segment_vectors jsv
        JOIN journal_segments js ON js.id = jsv.segment_id
-       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+       WHERE js.deleted_at IS NULL
+         AND js.segment_type IN ('text', 'voice', 'photo', 'video')
          AND jsv.model_id IN (${placeholders})${journalFilterSql}
        ORDER BY js.created_at DESC
        LIMIT 1000;`,
       params
     );
+    if (signal?.aborted) return { rowCount: rows.length, hits: [] };
 
     const best = new Map<string, number>();
     for (const row of rows) {
@@ -3114,16 +3161,17 @@ export async function searchDiarySemantic(
   try {
     const primary = await runQueryInSpace(embedRes.vector, embedRes.modelId);
     if (
+      signal?.aborted ||
       primary.rowCount > 0 ||
       isVoyage4SharedSpace(embedRes.modelId) ||
       !isLocalEmbedderAvailable()
     ) {
-      return primary.hits;
+      return signal?.aborted ? [] : primary.hits;
     }
     const localVec = await embedTextLocalOnly(cleaned, 'query');
-    if (!localVec) return primary.hits;
+    if (signal?.aborted || !localVec) return signal?.aborted ? [] : primary.hits;
     const fallback = await runQueryInSpace(localVec, DEFAULT_LOCAL_EMBEDDING_MODEL);
-    return fallback.hits;
+    return signal?.aborted ? [] : fallback.hits;
   } catch {
     return [];
   }

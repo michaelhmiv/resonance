@@ -30,6 +30,7 @@ import {
   searchBlocksKeyword,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
+import { isLibrarySeeded, waitForLibrarySeed } from '../db/libraryLoader';
 import { useJournalStore } from '../journal/journalStore';
 import { getBooks, getChapters, getVerses, searchPassages } from '../db/queries/bibleQueries';
 import {
@@ -91,18 +92,22 @@ import {
 
 export class MobileDataLayer implements DataLayer {
   async getBooks(translation: Translation) {
+    if (!isLibrarySeeded()) await waitForLibrarySeed();
     return getBooks(translation);
   }
 
   async getChapters(bookName: string, translation: Translation) {
+    if (!isLibrarySeeded()) await waitForLibrarySeed();
     return getChapters(bookName, translation);
   }
 
   async getVerses(bookName: string, chapter: number, translation: Translation) {
+    if (!isLibrarySeeded()) await waitForLibrarySeed();
     return getVerses(bookName, chapter, translation);
   }
 
   async searchPassages(query: string, scope: SearchScope) {
+    if (!isLibrarySeeded()) await waitForLibrarySeed();
     return searchPassages(query, scope);
   }
 

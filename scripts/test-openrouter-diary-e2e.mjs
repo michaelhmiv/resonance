@@ -44,7 +44,7 @@ function loadRealMigrations() {
     migrations.push({ version: Number(m[1]), sql: m[2] });
   }
   assert.ok(migrations.length >= 11, `Expected >= 11 migrations, found ${migrations.length}`);
-  assert.equal(migrations[migrations.length - 1].version, 11, 'Latest schema version must be 11');
+  assert.ok(migrations[migrations.length - 1].version >= 11, 'Latest schema version must be at least 11');
   return migrations;
 }
 

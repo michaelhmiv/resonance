@@ -10,7 +10,8 @@
  *    full-screen photo lightbox, inline `expo-video` playback, and `✦ Echoes`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { create } from 'zustand';
 import {
   ActivityIndicator,
   Alert,
@@ -107,32 +108,170 @@ function formatTimeShort(ts: number): string {
 
 // ── Inline Audio Player Strip ───────────────────────────────────────────────
 
+const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
+function getStyles(colors: ThemeColors) {
+  let cached = stylesCache.get(colors);
+  if (!cached) {
+    cached = createStyles(colors);
+    stylesCache.set(colors, cached);
+  }
+  return cached;
+}
+
+const useActiveVoicePlayerStore = create<{
+  activeVoiceMediaId: string | null;
+  setActiveVoiceMediaId: (id: string | null) => void;
+}>((set) => ({
+  activeVoiceMediaId: null,
+  setActiveVoiceMediaId: (id) => set({ activeVoiceMediaId: id }),
+}));
+
 function VoicePlayerStrip({
+  mediaId,
   uri,
   durationMs,
   waveformPeaks,
 }: {
+  mediaId: string;
   uri: string;
   durationMs: number | null;
   waveformPeaks?: number[] | null;
 }): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
+  const isActive = useActiveVoicePlayerStore((s) => s.activeVoiceMediaId === mediaId);
+  const setActive = useActiveVoicePlayerStore((s) => s.setActiveVoiceMediaId);
+  const bars = useMemo(
+    () => buildWaveformBars(uri, waveformPeaks, 32),
+    [uri, waveformPeaks]
+  );
+
+  if (isActive) {
+    return (
+      <ActiveVoicePlayer
+        mediaId={mediaId}
+        uri={uri}
+        durationMs={durationMs}
+        bars={bars}
+        onDeactivate={() => {
+          if (useActiveVoicePlayerStore.getState().activeVoiceMediaId === mediaId) {
+            setActive(null);
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.audioRow}>
+      <Pressable
+        onPress={() => {
+          hapticSelection();
+          setActive(mediaId);
+        }}
+        style={({ pressed }) => [styles.playCircle, pressed && styles.pressed]}
+        hitSlop={4}
+        accessibilityRole="button"
+        accessibilityLabel="Play voice note"
+      >
+        <Feather name="play" size={16} color={colors.surface} />
+      </Pressable>
+      <View style={styles.audioTrackWrap}>
+        <Pressable
+          onPress={() => {
+            hapticSelection();
+            setActive(mediaId);
+          }}
+          style={styles.waveformScrubArea}
+          accessibilityRole="button"
+          accessibilityLabel="Activate voice note playback"
+        >
+          <View style={styles.waveformRow}>
+            {bars.map((amp, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.waveformBar,
+                  {
+                    height: Math.max(4, Math.round(amp * 28)),
+                    backgroundColor: colors.border,
+                  },
+                ]}
+              />
+            ))}
+          </View>
+        </Pressable>
+        <View style={styles.audioTimeRow}>
+          <Text style={styles.audioTime} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            {formatDurationSec(0)}
+          </Text>
+          <Text style={styles.audioTime} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+            {formatDurationSec(durationMs ?? 0)}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.speedPill}>
+        <Text style={styles.speedPillText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
+          1x
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function ActiveVoicePlayer({
+  mediaId: _mediaId,
+  uri,
+  durationMs,
+  bars,
+  onDeactivate: _onDeactivate,
+}: {
+  mediaId: string;
+  uri: string;
+  durationMs: number | null;
+  bars: number[];
+  onDeactivate: () => void;
+}): ReactNode {
+  const { colors } = useTheme();
+  const styles = getStyles(colors);
   const player = useAudioPlayer(uri, { updateInterval: 120 });
   const status = useAudioPlayerStatus(player);
   const trackWidthRef = useRef(0);
   const [speedIdx, setSpeedIdx] = useState(0);
   const playbackRate = PLAYBACK_SPEEDS[speedIdx];
   const [scrubPct, setScrubPct] = useState<number | null>(null);
-
-  const bars = useMemo(
-    () => buildWaveformBars(uri, waveformPeaks, 32),
-    [uri, waveformPeaks]
-  );
+  const autoPlayedRef = useRef(false);
 
   const totalSec = status.duration > 0 ? status.duration : (durationMs ?? 0) / 1000;
   const currentSec = scrubPct != null ? scrubPct * totalSec : (status.currentTime ?? 0);
   const pct = totalSec > 0 ? Math.min(1, Math.max(0, currentSec / totalSec)) : 0;
+
+  useEffect(() => {
+    if (autoPlayedRef.current) return;
+    autoPlayedRef.current = true;
+    void (async () => {
+      try {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: 'doNotMix',
+        });
+        player.setActiveForLockScreen(
+          true,
+          {
+            title: 'Voice note',
+            artist: 'Resonance',
+            albumTitle: 'Resonance Journal',
+          },
+          { showSeekForward: true, showSeekBackward: true }
+        );
+      } catch {
+        // Best-effort lock-screen activation
+      }
+      player.play();
+    })();
+  }, [player]);
 
   const applyPlaybackRate = useCallback(
     (rate: number) => {
@@ -302,7 +441,7 @@ function InlineVideoPlayer({
   durationMs?: number | null;
 }): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
     p.timeUpdateEventInterval = 0.25;
@@ -442,7 +581,7 @@ function InlineVideoPlayer({
 
 // ── Main Card ───────────────────────────────────────────────────────────────
 
-export function DiaryMediaCard({
+export const DiaryMediaCard = memo(function DiaryMediaCard({
   item,
   onSelectPerson,
   onTriggerEchoes,
@@ -453,7 +592,7 @@ export function DiaryMediaCard({
   onInsertTextBelow,
 }: Props): ReactNode {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
 
   const updateMediaFields = useDiaryMediaStore((s) => s.updateMediaFields);
@@ -475,29 +614,130 @@ export function DiaryMediaCard({
   const personModalKbHeight = useKeyboardHeight(personModalOpen);
   const [personQuery, setPersonQuery] = useState('');
 
+  type MediaDraftField = 'caption' | 'transcript' | 'summary' | 'ocr' | 'location';
+  const dirtyFieldsRef = useRef<Record<MediaDraftField, boolean>>({
+    caption: false,
+    transcript: false,
+    summary: false,
+    ocr: false,
+    location: false,
+  });
+  const focusedFieldRef = useRef<MediaDraftField | null>(null);
+  const draftsRef = useRef({
+    caption: item.caption ?? '',
+    transcript: item.transcript ?? '',
+    summary: item.aiSummary ?? '',
+    ocr: item.ocrText ?? '',
+    location: item.locationLabel ?? '',
+  });
+  draftsRef.current = {
+    caption: captionDraft,
+    transcript: transcriptDraft,
+    summary: summaryDraft,
+    ocr: ocrDraft,
+    location: locationDraft,
+  };
+  const itemRef = useRef(item);
+  itemRef.current = item;
+
+  // Sync each field independently so an incoming background transcript/summary/OCR
+  // update NEVER clobbers an unrelated dirty or focused draft.
   useEffect(() => {
-    setCaptionDraft(item.caption ?? '');
-    setTranscriptDraft(item.transcript ?? '');
-    setSummaryDraft(item.aiSummary ?? '');
-    setOcrDraft(item.ocrText ?? '');
-    setLocationDraft(item.locationLabel ?? '');
-  }, [item.caption, item.transcript, item.aiSummary, item.ocrText, item.locationLabel]);
+    if (!dirtyFieldsRef.current.caption && focusedFieldRef.current !== 'caption') {
+      setCaptionDraft(item.caption ?? '');
+    }
+  }, [item.caption]);
 
-  const handleSaveCaption = useCallback(() => {
-    const trimmed = captionDraft.trim();
-    if (trimmed !== (item.caption ?? '')) {
-      void updateMediaFields(item.id, { caption: trimmed || null });
+  useEffect(() => {
+    if (!dirtyFieldsRef.current.transcript && focusedFieldRef.current !== 'transcript') {
+      setTranscriptDraft(item.transcript ?? '');
+    }
+  }, [item.transcript]);
+
+  useEffect(() => {
+    if (!dirtyFieldsRef.current.summary && focusedFieldRef.current !== 'summary') {
+      setSummaryDraft(item.aiSummary ?? '');
+    }
+  }, [item.aiSummary]);
+
+  useEffect(() => {
+    if (!dirtyFieldsRef.current.ocr && focusedFieldRef.current !== 'ocr') {
+      setOcrDraft(item.ocrText ?? '');
+    }
+  }, [item.ocrText]);
+
+  useEffect(() => {
+    if (!dirtyFieldsRef.current.location && focusedFieldRef.current !== 'location') {
+      setLocationDraft(item.locationLabel ?? '');
+    }
+  }, [item.locationLabel]);
+
+  const handleFieldChange = useCallback((field: MediaDraftField, value: string) => {
+    dirtyFieldsRef.current[field] = true;
+    switch (field) {
+      case 'caption':
+        setCaptionDraft(value);
+        break;
+      case 'transcript':
+        setTranscriptDraft(value);
+        break;
+      case 'summary':
+        setSummaryDraft(value);
+        break;
+      case 'ocr':
+        setOcrDraft(value);
+        break;
+      case 'location':
+        setLocationDraft(value);
+        break;
+    }
+  }, []);
+
+  const handleSaveCaption = useCallback(async () => {
+    if (focusedFieldRef.current === 'caption') focusedFieldRef.current = null;
+    const trimmed = draftsRef.current.caption.trim();
+    const current = itemRef.current.caption ?? '';
+    if (trimmed === current) {
+      dirtyFieldsRef.current.caption = false;
+      return;
+    }
+    try {
+      const ok = await updateMediaFields(itemRef.current.id, { caption: trimmed || null });
+      if (!ok) {
+        showToast({ message: 'Could not save caption. Please retry.', tone: 'warning' });
+        return;
+      }
+      if (draftsRef.current.caption.trim() === trimmed) {
+        dirtyFieldsRef.current.caption = false;
+      }
       showToast({ message: 'Caption saved', tone: 'success' });
+    } catch {
+      showToast({ message: 'Could not save caption. Please retry.', tone: 'warning' });
     }
-  }, [captionDraft, item.caption, item.id, updateMediaFields]);
+  }, [updateMediaFields]);
 
-  const handleSaveTranscript = useCallback(() => {
-    const trimmed = transcriptDraft.trim();
-    if (trimmed !== (item.transcript ?? '')) {
-      void updateMediaFields(item.id, { transcript: trimmed || null });
-      showToast({ message: 'Transcript saved & re-indexed', tone: 'success' });
+  const handleSaveTranscript = useCallback(async () => {
+    if (focusedFieldRef.current === 'transcript') focusedFieldRef.current = null;
+    const trimmed = draftsRef.current.transcript.trim();
+    const current = itemRef.current.transcript ?? '';
+    if (trimmed === current) {
+      dirtyFieldsRef.current.transcript = false;
+      return;
     }
-  }, [transcriptDraft, item.transcript, item.id, updateMediaFields]);
+    try {
+      const ok = await updateMediaFields(itemRef.current.id, { transcript: trimmed || null });
+      if (!ok) {
+        showToast({ message: 'Could not save transcript. Please retry.', tone: 'warning' });
+        return;
+      }
+      if (draftsRef.current.transcript.trim() === trimmed) {
+        dirtyFieldsRef.current.transcript = false;
+      }
+      showToast({ message: 'Transcript saved & re-indexed', tone: 'success' });
+    } catch {
+      showToast({ message: 'Could not save transcript. Please retry.', tone: 'warning' });
+    }
+  }, [updateMediaFields]);
 
   const handleCopyOcr = useCallback(async (text: string) => {
     const cleaned = text.trim();
@@ -510,13 +750,66 @@ export function DiaryMediaCard({
     });
   }, []);
 
-  const handleSaveMemoryDetails = useCallback(() => {
-    void updateMediaFields(item.id, {
-      aiSummary: summaryDraft.trim() || null,
-      ocrText: ocrDraft.trim() || null,
-      locationLabel: locationDraft.trim() || null,
-    });
-  }, [item.id, summaryDraft, ocrDraft, locationDraft, updateMediaFields]);
+  const handleSaveMemoryDetails = useCallback(
+    async (blurredField?: MediaDraftField) => {
+      if (blurredField && focusedFieldRef.current === blurredField) {
+        focusedFieldRef.current = null;
+      }
+      const nextSummary = draftsRef.current.summary.trim();
+      const nextOcr = draftsRef.current.ocr.trim();
+      const nextLocation = draftsRef.current.location.trim();
+      const cur = itemRef.current;
+
+      const patch: {
+        aiSummary?: string | null;
+        ocrText?: string | null;
+        locationLabel?: string | null;
+      } = {};
+      if (nextSummary !== (cur.aiSummary ?? '')) patch.aiSummary = nextSummary || null;
+      if (nextOcr !== (cur.ocrText ?? '')) patch.ocrText = nextOcr || null;
+      if (nextLocation !== (cur.locationLabel ?? '')) patch.locationLabel = nextLocation || null;
+
+      if (Object.keys(patch).length === 0) {
+        dirtyFieldsRef.current.summary = false;
+        dirtyFieldsRef.current.ocr = false;
+        dirtyFieldsRef.current.location = false;
+        return;
+      }
+      try {
+        const ok = await updateMediaFields(cur.id, patch);
+        if (!ok) {
+          showToast({ message: 'Could not save memory details. Please retry.', tone: 'warning' });
+          return;
+        }
+        if (patch.aiSummary !== undefined && draftsRef.current.summary.trim() === nextSummary) {
+          dirtyFieldsRef.current.summary = false;
+        }
+        if (patch.ocrText !== undefined && draftsRef.current.ocr.trim() === nextOcr) {
+          dirtyFieldsRef.current.ocr = false;
+        }
+        if (
+          patch.locationLabel !== undefined &&
+          draftsRef.current.location.trim() === nextLocation
+        ) {
+          dirtyFieldsRef.current.location = false;
+        }
+        showToast({ message: 'Details saved', tone: 'success' });
+      } catch {
+        showToast({ message: 'Could not save memory details. Please retry.', tone: 'warning' });
+      }
+    },
+    [updateMediaFields]
+  );
+
+  // Flush any dirty drafts if unmounted before blur.
+  useEffect(() => {
+    return () => {
+      const d = dirtyFieldsRef.current;
+      if (d.caption) void handleSaveCaption();
+      if (d.transcript) void handleSaveTranscript();
+      if (d.summary || d.ocr || d.location) void handleSaveMemoryDetails();
+    };
+  }, [handleSaveCaption, handleSaveTranscript, handleSaveMemoryDetails]);
 
   const handleAddPerson = useCallback(
     async (name: string) => {
@@ -645,14 +938,18 @@ export function DiaryMediaCard({
         {item.kind === 'voice' ? (
           <>
             <VoicePlayerStrip
+              mediaId={item.id}
               uri={item.localUri}
               durationMs={item.durationMs}
               waveformPeaks={item.waveformPeaks}
             />
             <TextInput
               value={transcriptDraft}
-              onChangeText={setTranscriptDraft}
-              onBlur={handleSaveTranscript}
+              onFocus={() => {
+                focusedFieldRef.current = 'transcript';
+              }}
+              onChangeText={(val) => handleFieldChange('transcript', val)}
+              onBlur={() => void handleSaveTranscript()}
               multiline
               placeholder={
                 item.processingStatus === 'processing'
@@ -697,7 +994,7 @@ export function DiaryMediaCard({
             accessibilityLabel="View photo full screen"
           >
             <Image
-              source={{ uri: item.localUri }}
+              source={{ uri: item.thumbUri ?? item.localUri }}
               style={styles.photoPreview}
               resizeMode="cover"
             />
@@ -745,8 +1042,11 @@ export function DiaryMediaCard({
         {item.kind !== 'voice' ? (
           <TextInput
             value={captionDraft}
-            onChangeText={setCaptionDraft}
-            onBlur={handleSaveCaption}
+            onFocus={() => {
+              focusedFieldRef.current = 'caption';
+            }}
+            onChangeText={(val) => handleFieldChange('caption', val)}
+            onBlur={() => void handleSaveCaption()}
             multiline
             placeholder="Add a note or caption about this moment…"
             placeholderTextColor={colors.placeholder}
@@ -886,8 +1186,11 @@ export function DiaryMediaCard({
                 <Text style={styles.detailLabel}>Place / Location</Text>
                 <TextInput
                   value={locationDraft}
-                  onChangeText={setLocationDraft}
-                  onBlur={handleSaveMemoryDetails}
+                  onFocus={() => {
+                    focusedFieldRef.current = 'location';
+                  }}
+                  onChangeText={(val) => handleFieldChange('location', val)}
+                  onBlur={() => void handleSaveMemoryDetails('location')}
                   placeholder="e.g. Front porch, Lake Trail, St. Jude's"
                   placeholderTextColor={colors.placeholder}
                   style={styles.detailInput}
@@ -896,8 +1199,11 @@ export function DiaryMediaCard({
                 <Text style={styles.detailLabel}>Visual summary (searchable)</Text>
                 <TextInput
                   value={summaryDraft}
-                  onChangeText={setSummaryDraft}
-                  onBlur={handleSaveMemoryDetails}
+                  onFocus={() => {
+                    focusedFieldRef.current = 'summary';
+                  }}
+                  onChangeText={(val) => handleFieldChange('summary', val)}
+                  onBlur={() => void handleSaveMemoryDetails('summary')}
                   multiline
                   placeholder="No visual summary yet"
                   placeholderTextColor={colors.placeholder}
@@ -909,8 +1215,11 @@ export function DiaryMediaCard({
                     <Text style={styles.detailLabel}>Spoken transcript</Text>
                     <TextInput
                       value={transcriptDraft}
-                      onChangeText={setTranscriptDraft}
-                      onBlur={handleSaveTranscript}
+                      onFocus={() => {
+                        focusedFieldRef.current = 'transcript';
+                      }}
+                      onChangeText={(val) => handleFieldChange('transcript', val)}
+                      onBlur={() => void handleSaveTranscript()}
                       multiline
                       placeholder="No speech detected"
                       placeholderTextColor={colors.placeholder}
@@ -922,8 +1231,11 @@ export function DiaryMediaCard({
                 <Text style={styles.detailLabel}>Handwritten / visible text (OCR)</Text>
                 <TextInput
                   value={ocrDraft}
-                  onChangeText={setOcrDraft}
-                  onBlur={handleSaveMemoryDetails}
+                  onFocus={() => {
+                    focusedFieldRef.current = 'ocr';
+                  }}
+                  onChangeText={(val) => handleFieldChange('ocr', val)}
+                  onBlur={() => void handleSaveMemoryDetails('ocr')}
                   multiline
                   placeholder="No visible text extracted"
                   placeholderTextColor={colors.placeholder}
@@ -1087,7 +1399,7 @@ export function DiaryMediaCard({
       </Modal>
     </Pressable>
   );
-}
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({

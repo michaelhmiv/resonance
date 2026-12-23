@@ -2,22 +2,21 @@
  * Reusable BottomSheetModal for mobile sheets (PersonalLibraryImportModal,
  * LibraryCatalogModal, OfflineEngineSheet, JournalSwitcherSheet, MoveToJournalSheet).
  *
- * Guarantees reliable dismissal and keyboard responsiveness on Android
- * (including API 35/36 edge-to-edge) & iOS:
- *   1. Unmounts completely when `visible={false}` (zero background renders/subscriptions).
- *   2. Tappable dimmed backdrop closes immediately.
- *   3. Interactive swipe-down gesture on the handle + header bar smoothly drags
- *      the sheet down and dismisses when pulled > 80px or flicked (vy > 0.45).
- *   4. Generous 44×44 Close button + Android hardware Back (`onRequestClose`).
- *   5. Uses `KeyboardAvoidingView behavior="padding"` on iOS and explicit
- *      `Keyboard.addListener` bottom offset on Android so translucent modals
- *      never collapse auto-height sheets when the soft keyboard opens.
+ * Guarantees single-owner animation, live Reduced Motion compliance, and
+ * reliable dismissal/keyboard behavior across Android & iOS:
+ *   1. Unmounts completely when `visible={false}`.
+ *   2. Uses `<Modal animationType="none">` so this component's single
+ *      `Animated.Value` owns both open & dismiss across drag, backdrop,
+ *      close button, and Android hardware Back (`onRequestClose`).
+ *   3. Uses `useWindowDimensions().height` instead of module-load Dimensions.
+ *   4. Respects `useReducedMotion()` via a live ref inside `PanResponder`.
+ *   5. Dismisses keyboard on every close trigger and guards against double-close
+ *      via `dismissingRef`.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
-  Dimensions,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -26,12 +25,18 @@ import {
   Pressable,
   StyleSheet,
   View,
+  useWindowDimensions,
   type DimensionValue,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { layout, spacing, useTheme, type ThemeColors } from '@resonance/theme';
+import {
+  layout,
+  spacing,
+  useReducedMotion,
+  useTheme,
+  type ThemeColors,
+} from '@resonance/theme';
 
-const SCREEN_HEIGHT = Dimensions.get('window').height;
 const DISMISS_DISTANCE = 80;
 const DISMISS_VELOCITY = 0.45;
 
@@ -74,9 +79,18 @@ export function BottomSheetModal({
   const { colors } = useTheme();
   const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
-  const translateY = useRef(new Animated.Value(0)).current;
+  const { height: windowHeight } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
+
+  const translateY = useRef(new Animated.Value(windowHeight)).current;
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+  const windowHeightRef = useRef(windowHeight);
+  windowHeightRef.current = windowHeight;
+  const dismissingRef = useRef(false);
 
   const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
 
@@ -84,14 +98,34 @@ export function BottomSheetModal({
   const resolvedHeight: DimensionValue | undefined =
     height !== undefined ? height : maxHeight === undefined ? '92%' : undefined;
 
-  // Reset sheet position whenever it opens
+  // Single-owner entrance animation when opening
   useEffect(() => {
     if (visible) {
-      translateY.setValue(0);
+      dismissingRef.current = false;
+      if (reducedMotionRef.current) {
+        translateY.setValue(0);
+        backdropOpacity.setValue(1);
+      } else {
+        translateY.setValue(windowHeightRef.current);
+        backdropOpacity.setValue(0);
+        Animated.parallel([
+          Animated.timing(translateY, {
+            toValue: 0,
+            duration: 210,
+            useNativeDriver: true,
+          }),
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 180,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
     } else {
+      dismissingRef.current = false;
       setAndroidKeyboardHeight(0);
     }
-  }, [visible, translateY]);
+  }, [visible, translateY, backdropOpacity]);
 
   // On Android edge-to-edge translucent modals, KeyboardAvoidingView behavior="height"
   // fights adjustResize and can collapse auto-height sheets. Track keyboard height directly.
@@ -113,16 +147,37 @@ export function BottomSheetModal({
     };
   }, [visible, avoidKeyboard]);
 
-  const animateDismiss = useCallback(() => {
-    Keyboard.dismiss();
-    Animated.timing(translateY, {
-      toValue: SCREEN_HEIGHT,
-      duration: 180,
-      useNativeDriver: true,
-    }).start(() => {
-      onCloseRef.current();
-    });
-  }, [translateY]);
+  const animateDismiss = useCallback(
+    (duration = 175) => {
+      if (dismissingRef.current) return;
+      dismissingRef.current = true;
+      Keyboard.dismiss();
+      if (reducedMotionRef.current) {
+        translateY.setValue(windowHeightRef.current);
+        backdropOpacity.setValue(0);
+        onCloseRef.current();
+        return;
+      }
+      Animated.parallel([
+        Animated.timing(translateY, {
+          toValue: windowHeightRef.current,
+          duration,
+          useNativeDriver: true,
+        }),
+        Animated.timing(backdropOpacity, {
+          toValue: 0,
+          duration: Math.max(120, duration - 25),
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        onCloseRef.current();
+      });
+    },
+    [translateY, backdropOpacity]
+  );
+
+  const animateDismissRef = useRef(animateDismiss);
+  animateDismissRef.current = animateDismiss;
 
   const panResponder = useRef(
     PanResponder.create({
@@ -135,23 +190,20 @@ export function BottomSheetModal({
       onMoveShouldSetPanResponderCapture: (_evt, gestureState) =>
         gestureState.dy > 14 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx) * 1.3,
       onPanResponderMove: (_evt, gestureState) => {
+        if (dismissingRef.current) return;
         if (gestureState.dy > 0) {
           translateY.setValue(gestureState.dy);
         }
       },
       onPanResponderRelease: (_evt, gestureState) => {
+        if (dismissingRef.current) return;
         if (
           gestureState.dy > DISMISS_DISTANCE ||
           gestureState.vy > DISMISS_VELOCITY
         ) {
-          Keyboard.dismiss();
-          Animated.timing(translateY, {
-            toValue: SCREEN_HEIGHT,
-            duration: 170,
-            useNativeDriver: true,
-          }).start(() => {
-            onCloseRef.current();
-          });
+          animateDismissRef.current(165);
+        } else if (reducedMotionRef.current) {
+          translateY.setValue(0);
         } else {
           Animated.spring(translateY, {
             toValue: 0,
@@ -161,11 +213,16 @@ export function BottomSheetModal({
         }
       },
       onPanResponderTerminate: () => {
-        Animated.spring(translateY, {
-          toValue: 0,
-          useNativeDriver: true,
-          bounciness: 4,
-        }).start();
+        if (dismissingRef.current) return;
+        if (reducedMotionRef.current) {
+          translateY.setValue(0);
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 4,
+          }).start();
+        }
       },
     })
   ).current;
@@ -185,12 +242,14 @@ export function BottomSheetModal({
         },
       ]}
     >
-      <Pressable
-        style={styles.backdrop}
-        onPress={animateDismiss}
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss sheet"
-      />
+      <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => animateDismiss(180)}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss sheet"
+        />
+      </Animated.View>
       <Animated.View
         style={[
           styles.sheet,
@@ -227,8 +286,8 @@ export function BottomSheetModal({
       visible={visible}
       transparent
       statusBarTranslucent
-      animationType="slide"
-      onRequestClose={onClose}
+      animationType="none"
+      onRequestClose={() => animateDismiss(170)}
     >
       {avoidKeyboard && Platform.OS === 'ios' ? (
         <KeyboardAvoidingView behavior="padding" style={styles.flexOne}>
@@ -249,18 +308,21 @@ function createStyles(colors: ThemeColors) {
     overlay: {
       flex: 1,
       justifyContent: 'flex-end',
-      backgroundColor: colors.overlayBackdrop,
     },
     backdrop: {
-      flex: 1,
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      backgroundColor: 'rgba(18, 16, 13, 0.45)',
     },
     sheet: {
       backgroundColor: colors.background,
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
-      paddingHorizontal: layout.screenPaddingX,
       overflow: 'hidden',
     },
     dragZone: {
@@ -271,16 +333,18 @@ function createStyles(colors: ThemeColors) {
       paddingVertical: 8,
     },
     handle: {
-      width: 40,
+      width: 38,
       height: 4,
       borderRadius: 2,
       backgroundColor: colors.border,
     },
     body: {
       flex: 1,
+      paddingHorizontal: layout.screenPaddingX,
     },
     bodyAuto: {
       flexShrink: 1,
+      paddingHorizontal: layout.screenPaddingX,
     },
   });
 }

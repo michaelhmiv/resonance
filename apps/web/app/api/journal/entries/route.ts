@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import {
   getJournalEntries,
   createJournalEntry,
@@ -39,24 +39,41 @@ export async function POST(req: NextRequest) {
     if (!entry?.id) {
       return NextResponse.json({ error: 'Failed to create entry' }, { status: 500 });
     }
-    const node = await upsertJournalResonanceNode(entry);
-    await appendResonanceEvent({
-      eventType: 'journal.created',
-      sourceNodeId: node.id,
-      sourceType: 'journal_entry',
-      sourceId: entry.id,
-      payload: { entry_id: entry.id },
+
+    let resonanceJobId: string | null = null;
+    try {
+      const node = await upsertJournalResonanceNode(entry);
+      await appendResonanceEvent({
+        eventType: 'journal.created',
+        sourceNodeId: node.id,
+        sourceType: 'journal_entry',
+        sourceId: entry.id,
+        payload: { entry_id: entry.id },
+      });
+      const job = await enqueueResonanceJob({
+        sourceNodeId: node.id,
+        sourceId: entry.id,
+        payload: { event: 'journal.created' },
+      });
+      resonanceJobId = job.id;
+    } catch (err) {
+      // Never return 500 after the journal entry itself was durably committed.
+      console.error('[api/journal/entries] durable queue step failed:', err);
+    }
+
+    const origin = requestOrigin(req);
+    after(async () => {
+      try {
+        await precomputeJournalEntryResonance({ entry, origin });
+      } catch (err) {
+        console.error('[api/journal/entries] background precompute failed:', err);
+      }
     });
-    const job = await enqueueResonanceJob({
-      sourceNodeId: node.id,
-      sourceId: entry.id,
-      payload: { event: 'journal.created' },
-    });
-    const resonance = await precomputeJournalEntryResonance({
-      entry,
-      origin: requestOrigin(req),
-    });
-    return NextResponse.json({ ...entry, resonance_job_id: job.id, resonance_precomputed: resonance }, { status: 201 });
+
+    return NextResponse.json(
+      { ...entry, resonance_job_id: resonanceJobId, resonance_precomputed: null },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json({ error: 'Failed to create entry' }, { status: 500 });
   }

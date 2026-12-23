@@ -45,7 +45,7 @@ export default function RootLayout({ children }: { children: ReactNode }): React
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    minHeight: '100vh',
+    minHeight: '100dvh' as unknown as '100%',
     backgroundColor: '#faf9f6',
   },
 });

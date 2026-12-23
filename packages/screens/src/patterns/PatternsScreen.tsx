@@ -101,6 +101,10 @@ export function PatternsScreen({
   const [loadingDay, setLoadingDay] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentMonth, setCurrentMonth] = useState(new Date());
+  const summarySeqRef = useRef(0);
+  const daySeqRef = useRef(0);
+  const pinnedEchoesRef = useRef<PinnedEcho[]>([]);
+  pinnedEchoesRef.current = pinnedEchoes;
 
   const loadPinnedEchoes = useCallback(async () => {
     if (!dataLayer.getPinnedEchoes) return;
@@ -113,6 +117,7 @@ export function PatternsScreen({
   }, [dataLayer]);
 
   const loadSummary = useCallback(async (opts?: { silent?: boolean }) => {
+    const seq = ++summarySeqRef.current;
     const { start, end } = monthWindow(currentMonth);
     if (!opts?.silent) setLoading(true);
     setError(null);
@@ -128,23 +133,29 @@ export function PatternsScreen({
         if (!res.ok) throw new Error(`Patterns API ${res.status}`);
         next = (await res.json()) as PatternsSummary;
       }
+      if (summarySeqRef.current !== seq) return;
       setSummary(next);
     } catch (err) {
+      if (summarySeqRef.current !== seq) return;
       const message = err instanceof Error ? err.message : 'Patterns unavailable';
       setError(message);
       const fallback = await buildFallbackSummary(dataLayer, currentMonth, timeframe).catch(
         () => null,
       );
+      if (summarySeqRef.current !== seq) return;
       if (fallback) setSummary(fallback);
     } finally {
-      if (!opts?.silent) setLoading(false);
+      if (summarySeqRef.current === seq && !opts?.silent) setLoading(false);
     }
   }, [currentMonth, timeframe, dataLayer]);
 
   useEffect(() => {
     void loadSummary();
+  }, [loadSummary]);
+
+  useEffect(() => {
     void loadPinnedEchoes();
-  }, [loadSummary, loadPinnedEchoes]);
+  }, [loadPinnedEchoes]);
 
   useEffect(() => {
     if (!scrollToTopSignal) return;
@@ -162,31 +173,40 @@ export function PatternsScreen({
 
   const handleUnpinEcho = useCallback(
     async (id: string) => {
-      const removed = pinnedEchoes.find((p) => p.id === id) ?? null;
-      setPinnedEchoes((prev) => prev.filter((p) => p.id !== id));
+      let removed: PinnedEcho | null = null;
+      setPinnedEchoes((prev) => {
+        removed = prev.find((p) => p.id === id) ?? null;
+        return prev.filter((p) => p.id !== id);
+      });
+      if (!removed) {
+        removed = pinnedEchoesRef.current.find((p) => p.id === id) ?? null;
+      }
       try {
         await dataLayer.unpinEcho?.(id);
         if (removed) {
+          const restored = removed;
           showToast({
             message: 'Removed saved echo',
             actionLabel: 'Undo',
             onAction: () => {
-              setPinnedEchoes((prev) => [removed, ...prev]);
-              void dataLayer.pinEcho?.(removed);
+              setPinnedEchoes((prev) => [restored, ...prev]);
+              void dataLayer.pinEcho?.(restored);
             },
           });
         }
       } catch {
         if (removed) {
-          setPinnedEchoes((prev) => [removed, ...prev]);
+          const restored = removed;
+          setPinnedEchoes((prev) => [restored, ...prev]);
         }
       }
     },
-    [pinnedEchoes, dataLayer],
+    [dataLayer],
   );
 
   const handleSelectDay = useCallback(
     async (day: PatternDaySummary) => {
+      const seq = ++daySeqRef.current;
       setSelectedDate(day.date);
       setDayDetail(null);
       setLoadingDay(true);
@@ -199,8 +219,10 @@ export function PatternsScreen({
           if (!res.ok) throw new Error(`Day API ${res.status}`);
           detail = (await res.json()) as PatternDayDetail;
         }
+        if (daySeqRef.current !== seq) return;
         setDayDetail(detail);
       } catch {
+        if (daySeqRef.current !== seq) return;
         setDayDetail({
           date: day.date,
           counts: day.counts,
@@ -212,7 +234,7 @@ export function PatternsScreen({
           connections: [],
         });
       } finally {
-        setLoadingDay(false);
+        if (daySeqRef.current === seq) setLoadingDay(false);
       }
     },
     [dataLayer],

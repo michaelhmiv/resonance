@@ -55,6 +55,7 @@ import { useMarkdownMirrorStore } from './src/export/markdownMirrorService';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppLockGate } from './src/components/AppLockGate';
 import { useNetworkStore } from './src/utils/networkStore';
+import { cancelAllQuietWork, scheduleQuietWork } from './src/utils/foregroundScheduler';
 import { purgeExpiredTrash } from './src/db/queries/journalQueries';
 import { setPrivacyScreenNative } from './src/native/privacyScreenBridge';
 
@@ -98,6 +99,7 @@ function AppContent(): ReactNode {
 
     let cancelled = false;
     let bootDeferTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelBootWork: (() => void) | null = null;
 
     setLoading();
     openDatabase()
@@ -120,14 +122,18 @@ function AppContent(): ReactNode {
           // so cold boot never contends with SQLite or stalls journal taps.
           InteractionManager.runAfterInteractions(() => {
             if (cancelled) return;
-            bootDeferTimer = setTimeout(() => {
-              if (cancelled) return;
-              void useReembedStore.getState().resumePendingReembed();
-              void useDiaryMediaStore.getState().processPendingMediaQueue();
-              void purgeExpiredTrash(Date.now() - 30 * 24 * 60 * 60 * 1000).catch(() => {});
-              void replayUnfinishedPurchasesOnLaunch();
-              void syncCreditBalanceIfNeeded();
-            }, 1500);
+            cancelBootWork = scheduleQuietWork(
+              () => {
+                if (cancelled) return;
+                void useReembedStore.getState().resumePendingReembed();
+                void useDiaryMediaStore.getState().processPendingMediaQueue();
+                void purgeExpiredTrash(Date.now() - 30 * 24 * 60 * 60 * 1000).catch(() => {});
+                void replayUnfinishedPurchasesOnLaunch();
+                void syncCreditBalanceIfNeeded();
+              },
+              1500,
+              { shouldDefer: () => usePersonalLibraryStore.getState().batchImporting }
+            );
           });
         });
         return db;
@@ -142,6 +148,7 @@ function AppContent(): ReactNode {
     return () => {
       cancelled = true;
       if (bootDeferTimer) clearTimeout(bootDeferTimer);
+      cancelBootWork?.();
     };
   }, [fontsLoaded, setLoading, setReady, setError]);
 
@@ -152,11 +159,16 @@ function AppContent(): ReactNode {
   useEffect(() => {
     if (status !== 'ready') return;
     const foregroundTimers: Array<ReturnType<typeof setTimeout>> = [];
+    const foregroundCancels: Array<() => void> = [];
     const clearForegroundTimers = () => {
       while (foregroundTimers.length > 0) {
         const t = foregroundTimers.pop();
         if (t) clearTimeout(t);
       }
+      while (foregroundCancels.length > 0) {
+        foregroundCancels.pop()?.();
+      }
+      cancelAllQuietWork();
     };
 
     const unsubReady = useOfflineEngineStore.getState().registerOnReady(() => {
@@ -188,27 +200,44 @@ function AppContent(): ReactNode {
       } else if (nextState === 'active') {
         clearForegroundTimers();
         InteractionManager.runAfterInteractions(() => {
-          foregroundTimers.push(
-            setTimeout(() => {
-              void usePersonalLibraryStore.getState().resumeBackgroundWork();
-              void useReembedStore.getState().resumePendingReembed();
-            }, 250),
-            setTimeout(() => {
-              void useDiaryMediaStore.getState().processPendingMediaQueue();
-              void syncCreditBalanceIfNeeded();
-            }, 750),
-            setTimeout(() => {
-              void usePersonalLibraryStore
-                .getState()
-                .runAutoScanIfDue({ trigger: 'foreground' });
-              void backfillUnembeddedHighlights();
-            }, 1300),
-            setTimeout(() => {
-              if (!usePersonalLibraryStore.getState().batchImporting) {
-                void useBackupStore.getState().runAutoBackupIfDue();
-                void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
-              }
-            }, 2000)
+          const isImporting = () => usePersonalLibraryStore.getState().batchImporting;
+          foregroundCancels.push(
+            scheduleQuietWork(
+              () => {
+                void usePersonalLibraryStore.getState().resumeBackgroundWork();
+                void useReembedStore.getState().resumePendingReembed();
+              },
+              250,
+              { shouldDefer: isImporting }
+            ),
+            scheduleQuietWork(
+              () => {
+                void useDiaryMediaStore.getState().processPendingMediaQueue();
+                void syncCreditBalanceIfNeeded();
+              },
+              750,
+              { shouldDefer: isImporting }
+            ),
+            scheduleQuietWork(
+              () => {
+                void usePersonalLibraryStore
+                  .getState()
+                  .runAutoScanIfDue({ trigger: 'foreground' });
+                void backfillUnembeddedHighlights();
+              },
+              1300,
+              { shouldDefer: isImporting }
+            ),
+            scheduleQuietWork(
+              () => {
+                if (!isImporting()) {
+                  void useBackupStore.getState().runAutoBackupIfDue();
+                  void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+                }
+              },
+              2000,
+              { shouldDefer: isImporting }
+            )
           );
         });
       }

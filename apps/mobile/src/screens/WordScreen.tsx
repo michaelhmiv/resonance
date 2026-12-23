@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useIsFocused, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { LibraryBook, PersonalWorkMetadata } from '@resonance/core';
 import { DataLayerProvider } from '@resonance/core/data-layer-context';
 import { WordScreen as SharedWordScreen, type WordBackgroundStatus } from '@resonance/screens';
@@ -20,6 +20,7 @@ import {
 
 export function WordScreen(): ReactNode {
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
   const route = useRoute<RouteProp<TabParamList, 'Word'>>();
   const insets = useSafeAreaInsets();
   const dataLayer = useMemo(() => new MobileDataLayer(), []);
@@ -58,13 +59,15 @@ export function WordScreen(): ReactNode {
     }
   }, [routeParams]);
 
-  // Tapping the active Word tab resets ReadingView/Search back to browse
+  // Tapping the ALREADY-active Word tab resets ReadingView/Search back to browse.
+  // Switching TO Word from another tab must preserve reading position.
   useEffect(() => {
     const unsub = (
       navigation as unknown as {
         addListener?: (event: string, cb: () => void) => () => void;
       }
     ).addListener?.('tabPress', () => {
+      if (!navigation.isFocused()) return;
       setLocalDeepLink(null);
       setResetSignal((n) => n + 1);
     });
@@ -177,6 +180,7 @@ export function WordScreen(): ReactNode {
         deepLinkNonce={localDeepLink?.nonce}
         onExitReading={handleExitReading}
         bottomInset={insets.bottom}
+        isTabFocused={isFocused}
       />
       <LibraryCatalogModal
         visible={catalogVisible}

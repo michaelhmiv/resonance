@@ -43,10 +43,24 @@ bash scripts/seed-emulator-journal.sh
 
 echo "[qc] Maestro version: $(maestro --version)"
 
+# Capture DB remote path & app UID once so every flow starts from a clean seeded snapshot
+PKG="app.resonance.journal"
+DB_REMOTE="$(adb shell "find /data/data/${PKG} -name 'resonance.db' 2>/dev/null | head -n 1" | tr -d '\r\n')"
+DB_DIR="$(dirname "$DB_REMOTE")"
+APP_UID="$(adb shell stat -c '%u:%g' "$DB_DIR" | tr -d '\r\n')"
+SEED_SNAPSHOT="/tmp/resonance-seed/resonance.db"
+
+restore_clean_db() {
+  adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  adb shell "rm -f '${DB_REMOTE}-wal' '${DB_REMOTE}-shm'"
+  adb push "$SEED_SNAPSHOT" "$DB_REMOTE" >/dev/null
+  adb shell "chown ${APP_UID} '${DB_REMOTE}' && chmod 660 '${DB_REMOTE}'"
+}
+
 OVERALL_STATUS=0
-DIAG_DONE=0
 for flow in .maestro/*.yaml; do
   name="$(basename "$flow" .yaml)"
+  restore_clean_db
   echo "[qc] Running flow: ${name}"
   set +e
   maestro test "$flow" \
@@ -60,17 +74,15 @@ for flow in .maestro/*.yaml; do
     echo "::notice::Maestro flow PASSED [${name}]"
   else
     OVERALL_STATUS=1
-    if [ "$DIAG_DONE" -eq 0 ]; then
-      DIAG_DONE=1
-      maestro hierarchy > "${OUT_DIR}/maestro-hierarchy.txt" 2>&1 || true
-      python3 - "${OUT_DIR}/maestro-hierarchy.txt" <<'PY' || true
+    maestro hierarchy > "${OUT_DIR}/maestro-hierarchy-${name}.txt" 2>&1 || true
+    python3 - "${OUT_DIR}/maestro-hierarchy-${name}.txt" "$name" <<'PY' || true
 import sys
 txt = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
+name = sys.argv[2]
 lines = txt.splitlines()
-hits = [l.strip() for l in lines if any(k in l.lower() for k in ("seed", "line ", "typing", "today", "day "))]
-print(f"::notice::MAESTRO-TEXT-HITS: {' | '.join(hits[:8])[:450]}")
+hits = [l.strip() for l in lines if any(k in l.lower() for k in ("seed", "line", "binder", "typing", "today", "resonance", "qc "))]
+print(f"::notice::MAESTRO-TEXT-HITS [{name}]: {' | '.join(hits[:10])[:500]}")
 PY
-    fi
     python3 - "${OUT_DIR}/maestro-${name}.xml" "$name" <<'PY' || true
 import os, sys, xml.etree.ElementTree as ET
 report_path, name = sys.argv[1:3]

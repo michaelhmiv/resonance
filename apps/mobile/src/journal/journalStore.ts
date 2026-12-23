@@ -16,6 +16,7 @@ import {
   MAIN_JOURNAL_ID,
   createSegment,
   getJournalLayoutMode,
+  extractHashtags,
   getSegmentJournalId,
   getSegmentPageId,
   insertChronologically,
@@ -102,15 +103,32 @@ export interface JournalStoreState {
   activePageId: string | null;
   /** Ordered segments across all journals (per-journal contiguous position_index). */
   segments: JournalSegment[];
+  /** Incremental per-journal segment slices (untouched journals keep referential identity). */
+  segmentsByJournalId: Record<string, JournalSegment[]>;
+  /** Incremental per-journal hashtag index slices. */
+  tagsByJournalId: Record<string, string[]>;
+  /** Incremental per-journal sorted unique parent_date slices. */
+  datesByJournalId: Record<string, string[]>;
   /** True while the initial load from SQLite is in flight. */
   loading: boolean;
+  /** True after the first successful SQLite load completes. */
+  hasLoadedOnce: boolean;
+  /** Monotonic counter bumped on every segment array mutation. */
+  segmentsRevision: number;
+  /** Resolved startup behavior from app_settings on cold load. */
+  startupBehavior: 'resume_last' | 'always_today';
   /** True while a debounced flush is writing to SQLite. */
   saving: boolean;
   /** Ms timestamp of the last successful flush (null until first save). */
   lastSavedAt: number | null;
 
   /** Load journals, sections, pages, segments, and last active journal from SQLite. */
-  load: (db: DatabaseConnection) => Promise<void>;
+  load: (
+    db: DatabaseConnection,
+    options?: { flushBeforeLoad?: boolean; forceReplace?: boolean }
+  ) => Promise<void>;
+  /** Discard pending SQLite write queues (used strictly before full backup restore). */
+  clearPendingQueues: () => void;
   /** Switch the active journal (pruning any untouched empty stub in the previous journal). */
   setActiveJournal: (journalId: string) => void;
   /** Open a Quiet Binder page (or pass `null` to return to the binder index, pruning untouched empty stubs). */
@@ -243,8 +261,51 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingUpserts = new Map<string, JournalSegment>();
 const pendingDeletes = new Set<string>();
 const pendingPageTouches = new Map<string, number>();
+const editRevisions = new Map<string, number>();
+const committedRevisions = new Map<string, number>();
+let nextRevision = 1;
 let activeFlushPromise: Promise<void> | null = null;
 const flushListeners = new Set<() => void>();
+const draftDrainers = new Set<() => void>();
+
+/**
+ * Register a synchronous editor draft drainer (e.g. `JournalScreen.flushAllDrafts`
+ * or dirty media caption inputs). Invoked at the start of every `flushPending()`
+ * call so `App.tsx`'s AppState listener and `load()` always drain keystrokes
+ * still sitting inside debounce timers before committing or reading SQLite.
+ */
+export function registerDraftDrainer(drainer: () => void): () => void {
+  draftDrainers.add(drainer);
+  return () => {
+    draftDrainers.delete(drainer);
+  };
+}
+
+function drainRegisteredDrafts(): void {
+  for (const fn of draftDrainers) {
+    try {
+      fn();
+    } catch {
+      // non-fatal
+    }
+  }
+}
+
+export function clearPendingWriteQueues(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  pendingUpserts.clear();
+  pendingDeletes.clear();
+  pendingPageTouches.clear();
+  editRevisions.clear();
+  committedRevisions.clear();
+}
+
+export function getSegmentEditRevision(id: string): number {
+  return editRevisions.get(id) ?? 0;
+}
 
 /**
  * Subscribe to successful journal SQLite flushes (used by BackupCoordinator
@@ -279,6 +340,7 @@ function scheduleSave(): void {
 /** Upsert a single segment (and cancel any pending delete for it). */
 function markDirty(seg: JournalSegment): void {
   const pid = getSegmentPageId(seg);
+  editRevisions.set(seg.id, nextRevision++);
   pendingDeletes.delete(seg.id);
   pendingUpserts.set(seg.id, {
     ...seg,
@@ -293,6 +355,7 @@ function markDirty(seg: JournalSegment): void {
 
 /** Queue a segment for deletion (and drop any pending upsert). */
 function markDeleted(id: string): void {
+  editRevisions.set(id, nextRevision++);
   pendingDeletes.add(id);
   pendingUpserts.delete(id);
   scheduleSave();
@@ -339,6 +402,10 @@ function sortAllSegments(segments: JournalSegment[]): JournalSegment[] {
  *    removed from the queues, and the loop immediately drains any newer edits.
  */
 export async function flushPending(): Promise<void> {
+  // Always drain active editor drafts (e.g. JournalTextBlock 220ms debounce)
+  // before snapshotting queues so backgrounding/refresh commits the latest keys.
+  drainRegisteredDrafts();
+
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -378,6 +445,13 @@ export async function flushPending(): Promise<void> {
         const batchUpserts = new Map(pendingUpserts);
         const batchDeletes = new Set(pendingDeletes);
         const batchPageTouches = new Map(pendingPageTouches);
+        const batchRevisions = new Map<string, number>();
+        for (const id of batchUpserts.keys()) {
+          batchRevisions.set(id, editRevisions.get(id) ?? 0);
+        }
+        for (const id of batchDeletes) {
+          batchRevisions.set(id, editRevisions.get(id) ?? 0);
+        }
 
         await db.withTransactionAsync(async () => {
           for (const seg of batchUpserts.values()) {
@@ -426,10 +500,18 @@ export async function flushPending(): Promise<void> {
           if (pendingUpserts.get(id) === committedSeg) {
             pendingUpserts.delete(id);
           }
+          const rev = batchRevisions.get(id) ?? 0;
+          if (rev > (committedRevisions.get(id) ?? 0)) {
+            committedRevisions.set(id, rev);
+          }
         }
         for (const id of batchDeletes) {
           if (!pendingUpserts.has(id)) {
             pendingDeletes.delete(id);
+          }
+          const rev = batchRevisions.get(id) ?? 0;
+          if (rev > (committedRevisions.get(id) ?? 0)) {
+            committedRevisions.set(id, rev);
           }
         }
         for (const [pageId, ts] of batchPageTouches.entries()) {
@@ -440,7 +522,9 @@ export async function flushPending(): Promise<void> {
         wroteAny = true;
       }
 
-      useJournalStore.setState({ saving: false, lastSavedAt: Date.now() });
+      useJournalStore.setState(
+        wroteAny ? { saving: false, lastSavedAt: Date.now() } : { saving: false }
+      );
       if (wroteAny) {
         notifyFlushListeners();
       }
@@ -492,7 +576,10 @@ function applyStructure(
     }
   }
 
-  useJournalStore.setState({ segments: reindexed });
+  useJournalStore.setState((state) => ({
+    segments: reindexed,
+    segmentsRevision: state.segmentsRevision + 1,
+  }));
 }
 
 function deriveMovedPageTitle(segs: JournalSegment[], fallback = 'Moved note'): string {
@@ -561,21 +648,132 @@ function pruneEmptyBinderPageStub(
   };
 }
 
-export const useJournalStore = create<JournalStoreState>((set, get) => ({
+function computeIncrementalSlices(
+  prevSegments: JournalSegment[],
+  prevByJournal: Record<string, JournalSegment[]>,
+  prevTags: Record<string, string[]>,
+  prevDates: Record<string, string[]>,
+  nextSegments: JournalSegment[]
+): {
+  segmentsByJournalId: Record<string, JournalSegment[]>;
+  tagsByJournalId: Record<string, string[]>;
+  datesByJournalId: Record<string, string[]>;
+} {
+  const nextGrouped = new Map<string, JournalSegment[]>();
+  for (const seg of nextSegments) {
+    const jid = getSegmentJournalId(seg);
+    let bucket = nextGrouped.get(jid);
+    if (!bucket) {
+      bucket = [];
+      nextGrouped.set(jid, bucket);
+    }
+    bucket.push(seg);
+  }
+
+  const nextByJournal: Record<string, JournalSegment[]> = {};
+  const nextTags: Record<string, string[]> = {};
+  const nextDates: Record<string, string[]> = {};
+
+  for (const [jid, list] of nextGrouped.entries()) {
+    const prevList = prevByJournal[jid];
+    const unchanged =
+      prevList !== undefined &&
+      prevList.length === list.length &&
+      prevList.every((item, idx) => item === list[idx]);
+
+    if (unchanged) {
+      nextByJournal[jid] = prevList;
+      nextTags[jid] = prevTags[jid] ?? [];
+      nextDates[jid] = prevDates[jid] ?? [];
+    } else {
+      nextByJournal[jid] = list;
+      const tagSet = new Set<string>();
+      const dateSet = new Set<string>();
+      for (const seg of list) {
+        if (seg.parent_date) dateSet.add(seg.parent_date);
+        if (seg.text) {
+          for (const t of extractHashtags(seg.text)) tagSet.add(t);
+        }
+      }
+      nextTags[jid] = Array.from(tagSet).sort();
+      nextDates[jid] = Array.from(dateSet).sort();
+    }
+  }
+
+  // Keep reference stability when no journal bucket actually changed.
+  if (
+    prevSegments.length === nextSegments.length &&
+    Object.keys(prevByJournal).length === Object.keys(nextByJournal).length &&
+    Object.keys(nextByJournal).every((jid) => nextByJournal[jid] === prevByJournal[jid])
+  ) {
+    return {
+      segmentsByJournalId: prevByJournal,
+      tagsByJournalId: prevTags,
+      datesByJournalId: prevDates,
+    };
+  }
+
+  return {
+    segmentsByJournalId: nextByJournal,
+    tagsByJournalId: nextTags,
+    datesByJournalId: nextDates,
+  };
+}
+
+export const useJournalStore = create<JournalStoreState>((rawSet, get) => {
+  const set: typeof rawSet = (partial, replace) => {
+    rawSet((state) => {
+      const patch =
+        typeof partial === 'function'
+          ? (partial as (s: JournalStoreState) => Partial<JournalStoreState> | JournalStoreState)(state)
+          : partial;
+      if (!patch || !('segments' in patch) || !patch.segments || patch.segments === state.segments) {
+        return patch as Partial<JournalStoreState>;
+      }
+      const slices = computeIncrementalSlices(
+        state.segments,
+        state.segmentsByJournalId,
+        state.tagsByJournalId,
+        state.datesByJournalId,
+        patch.segments
+      );
+      return { ...(patch as Partial<JournalStoreState>), ...slices };
+    }, replace as false);
+  };
+
+  return {
   journals: [createMainJournalRecord()],
   sections: [],
   pages: [],
   activeJournalId: MAIN_JOURNAL_ID,
   activePageId: null,
   segments: [],
+  segmentsByJournalId: {},
+  tagsByJournalId: {},
+  datesByJournalId: {},
   loading: false,
+  hasLoadedOnce: false,
+  segmentsRevision: 0,
+  startupBehavior: 'resume_last',
   saving: false,
   lastSavedAt: null,
 
-  load: async (db) => {
+  clearPendingQueues: clearPendingWriteQueues,
+
+  load: async (db, options) => {
+    const flushBeforeLoad = options?.flushBeforeLoad ?? true;
+    const forceReplace = options?.forceReplace ?? false;
     dbRef = db;
     set({ loading: true });
     try {
+      // Drain active editor drafts & commit queued SQLite writes before reading
+      // so pull-to-refresh or reload never overwrites recent edits with stale rows.
+      if (flushBeforeLoad) {
+        await flushPending();
+      } else if (forceReplace) {
+        clearPendingWriteQueues();
+      }
+
       const [journals, sections, pages, rows, savedActiveId, savedActivePageId, startupRow] = await Promise.all([
         getAllJournals(db),
         getAllJournalSections(db).catch(() => []),
@@ -596,26 +794,76 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       ]);
 
       const validJournalIds = new Set(journals.map((j) => j.id));
-      const segments = sortAllSegments(
-        rows.map((r) => {
-          const seg = rowToSegment(r);
-          const jid = getSegmentJournalId(seg);
-          return validJournalIds.has(jid)
-            ? seg
-            : { ...seg, journal_id: MAIN_JOURNAL_ID, page_id: null };
-        })
-      );
+      const loadedSegments = rows.map((r) => {
+        const seg = rowToSegment(r);
+        const jid = getSegmentJournalId(seg);
+        return validJournalIds.has(jid)
+          ? seg
+          : { ...seg, journal_id: MAIN_JOURNAL_ID, page_id: null };
+      });
 
-      const isColdLoad = get().segments.length === 0 && get().activePageId === null;
-      const alwaysToday = startupRow?.value === 'always_today';
+      // Merge by edit revision when reloading in place so typing that occurred
+      // while the SQLite read was in flight is never overwritten by older DB text.
+      let segments: JournalSegment[];
+      if (forceReplace) {
+        segments = sortAllSegments(loadedSegments);
+      } else {
+        const currentById = new Map(get().segments.map((s) => [s.id, s]));
+        const loadedIds = new Set<string>();
+        const merged: JournalSegment[] = [];
+        for (const dbSeg of loadedSegments) {
+          loadedIds.add(dbSeg.id);
+          const editRev = editRevisions.get(dbSeg.id) ?? 0;
+          const committedRev = committedRevisions.get(dbSeg.id) ?? 0;
+          const localSeg = currentById.get(dbSeg.id);
+          if (localSeg && editRev > committedRev && !pendingDeletes.has(dbSeg.id)) {
+            merged.push(localSeg);
+          } else if (!pendingDeletes.has(dbSeg.id)) {
+            merged.push(dbSeg);
+          }
+        }
+        // Keep brand-new locally inserted segments not yet committed to SQLite.
+        for (const [id, pendingSeg] of pendingUpserts.entries()) {
+          if (!loadedIds.has(id) && !pendingDeletes.has(id) && !pendingSeg.deleted_at) {
+            const jid = getSegmentJournalId(pendingSeg);
+            merged.push(
+              validJournalIds.has(jid)
+                ? pendingSeg
+                : { ...pendingSeg, journal_id: MAIN_JOURNAL_ID, page_id: null }
+            );
+          }
+        }
+        segments = sortAllSegments(merged);
+      }
 
-      // Keep current activeJournalId if valid, else saved pref, else 'main'
-      // On cold load with startup_behavior === 'always_today', open Main Journal Today.
+      const isColdLoad = !get().hasLoadedOnce;
+      const startupBehavior: 'resume_last' | 'always_today' =
+        startupRow?.value === 'always_today' ? 'always_today' : 'resume_last';
+
       let nextActive: string;
       let nextPageId: string | null;
-      if (isColdLoad && alwaysToday) {
-        nextActive = MAIN_JOURNAL_ID;
-        nextPageId = null;
+      if (isColdLoad) {
+        if (startupBehavior === 'always_today') {
+          nextActive = MAIN_JOURNAL_ID;
+          nextPageId = null;
+        } else {
+          const savedJournal =
+            savedActiveId &&
+            journals.some((j) => j.id === savedActiveId && j.archived_at == null)
+              ? savedActiveId
+              : MAIN_JOURNAL_ID;
+          nextActive = savedJournal;
+          nextPageId =
+            savedActivePageId &&
+            pages.some(
+              (p) =>
+                p.id === savedActivePageId &&
+                p.journal_id === nextActive &&
+                p.deleted_at == null
+            )
+              ? savedActivePageId
+              : null;
+        }
       } else {
         const currentActive = get().activeJournalId;
         nextActive = validJournalIds.has(currentActive)
@@ -624,15 +872,20 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
             ? savedActiveId
             : MAIN_JOURNAL_ID;
 
-        const candidatePageId = get().activePageId ?? savedActivePageId;
+        const candidatePageId = get().activePageId;
         nextPageId =
           candidatePageId &&
-          pages.some((p) => p.id === candidatePageId && p.journal_id === nextActive)
+          pages.some(
+            (p) =>
+              p.id === candidatePageId &&
+              p.journal_id === nextActive &&
+              p.deleted_at == null
+          )
             ? candidatePageId
             : null;
       }
 
-      set({
+      set((state) => ({
         journals,
         sections,
         pages,
@@ -640,8 +893,10 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
         activePageId: nextPageId,
         segments,
         loading: false,
-        lastSavedAt: Date.now(),
-      });
+        hasLoadedOnce: true,
+        segmentsRevision: state.segmentsRevision + 1,
+        startupBehavior,
+      }));
     } catch (err) {
       set({ loading: false });
       // eslint-disable-next-line no-console
@@ -1652,14 +1907,18 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     });
     const changedPageId = changed ? getSegmentPageId(changed) : null;
     if (changedPageId) {
-      set({
+      set((state) => ({
         segments: nextSegs,
-        pages: get().pages.map((p) =>
+        segmentsRevision: state.segmentsRevision + 1,
+        pages: state.pages.map((p) =>
           p.id === changedPageId ? { ...p, updated_at: now } : p
         ),
-      });
-    } else {
-      set({ segments: nextSegs });
+      }));
+    } else if (changed) {
+      set((state) => ({
+        segments: nextSegs,
+        segmentsRevision: state.segmentsRevision + 1,
+      }));
     }
     if (changed) {
       markDirty(changed);
@@ -1705,5 +1964,10 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
 
   flush: flushPending,
 
-  _replaceSegments: (segs) => set({ segments: sortAllSegments(segs) }),
-}));
+  _replaceSegments: (segs) =>
+    set((state) => ({
+      segments: sortAllSegments(segs),
+      segmentsRevision: state.segmentsRevision + 1,
+    })),
+  };
+});

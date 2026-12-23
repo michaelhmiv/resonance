@@ -24,6 +24,7 @@
  */
 
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -130,7 +131,7 @@ import {
 import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 import { useNetworkStore } from '../utils/networkStore';
 import { recordOfflinePatternFeedback } from '../embedding/offlinePatternsStore';
-import { useJournalStore } from '../journal/journalStore';
+import { registerDraftDrainer, useJournalStore } from '../journal/journalStore';
 import { useFocusStore } from '../journal/focusManager';
 import { useReadingTextStyle, useSettingsStore } from '../settings/settingsStore';
 import { useOpenRouterStore } from '../openrouter/openrouterStore';
@@ -138,12 +139,14 @@ import {
   buildDiarySearchableText,
   useDiaryMediaStore,
 } from '../diary/diaryMediaService';
+import { useVoiceRecordingStore } from '../diary/voiceRecordingStore';
 import {
   findResonance,
   searchDiarySemantic,
 } from '../embedding/resonanceService';
 import { useKeyboardHeight } from '../utils/useKeyboardHeight';
-import { DiaryCaptureBar } from '../components/DiaryCaptureBar';
+import { markUserInteraction } from '../utils/foregroundScheduler';
+import { DiaryCaptureBar, VoiceRecorderHost } from '../components/DiaryCaptureBar';
 import {
   JournalTextBlock,
   type JournalTextBlockHandle,
@@ -162,8 +165,6 @@ import { BinderIndexView } from '../components/BinderIndexView';
 import { JournalSwitcherSheet } from '../components/JournalSwitcherSheet';
 import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
 import { MoveToJournalSheet } from '../components/MoveToJournalSheet';
-import { JournalCalendarModal } from '../components/JournalCalendarModal';
-import { JournalDateScrubber } from '../components/JournalDateScrubber';
 import { ScripturePreviewPopover } from '../components/ScripturePreviewPopover';
 import {
   JournalTemplatesSheet,
@@ -172,7 +173,18 @@ import {
 import { EntryExportSheet } from '../components/EntryExportSheet';
 import { TrashRecoverySheet } from '../components/TrashRecoverySheet';
 import { SegmentActionSheet } from '../components/SegmentActionSheet';
-import { SwipeableRow } from '../components/SwipeableRow';
+import {
+  ConnectedJournalCalendarModal,
+  ConnectedJournalDateScrubber,
+  JournalPinnedHeader,
+  JournalSaveBadge,
+  JournalTodayPill,
+  useJournalChromeStore,
+} from '../components/JournalScrollChrome';
+import {
+  SwipeableRow,
+  closeActiveSwipeableRow,
+} from '../components/SwipeableRow';
 import type { TabParamList } from '../navigation/RootNavigator';
 
 // ── Item types for the journal canvas ────────────────────────────────────────
@@ -195,13 +207,210 @@ type DiaryFilter =
 type DateRangeFilter = 'any' | '7d' | '30d' | 'year' | 'custom';
 
 interface ScrollMemoryEntry {
+  segmentId?: string;
+  offsetWithinSegment?: number;
   scrollY: number;
   updatedAt: number;
 }
 
 const STREAM_WINDOW_STEP = 48;
+const JOURNAL_WINDOW_OVERSCAN = 18;
+const ESTIMATED_ITEM_HEIGHT = 96;
 const SCROLL_MEMORY_MAX = 30;
 const RECENT_SEARCHES_MAX = 8;
+
+interface JournalRichTextRowProps {
+  segment: JournalSegment;
+  fontSize: number;
+  lineHeight: number;
+  colors: ThemeColors;
+  showTimestamp: boolean;
+  showWordCount: boolean;
+  collapseLong: boolean;
+  isToday: boolean;
+  highlightQuery?: string;
+  isActiveSearchMatch: boolean;
+  canDirectEdit: boolean;
+  isSelected: boolean;
+  selectionMode: boolean;
+  showReorder: boolean;
+  provenanceLabel: string | null;
+  isFlashing: boolean;
+  styles: ReturnType<typeof createStyles>;
+  onLayoutItem: (segmentId: string, y: number, h: number) => void;
+  onPressEdit: (segmentId: string, cursorOffset?: number, tapPageY?: number) => void;
+  onLongPressMenu: (target: JournalSegment) => void;
+  onToggleCheckbox: (segmentId: string, lineIndex: number) => void;
+  onPressScriptureRef: (ref: string) => void;
+  onPressTag: (tag: string) => void;
+  onPressMention: (name: string) => void;
+  onToggleStar: (segmentId: string) => void;
+  onRequestMove: (segmentId: string) => void;
+  onRequestDelete: (segmentId: string) => void;
+  onToggleSelect: (segmentId: string) => void;
+  onMoveOrder: (segmentId: string, dir: 'up' | 'down') => void;
+  onJumpProvenance: (seg: JournalSegment) => void;
+}
+
+const JournalRichTextRow = memo(function JournalRichTextRow({
+  segment,
+  fontSize,
+  lineHeight,
+  colors,
+  showTimestamp,
+  showWordCount,
+  collapseLong,
+  isToday,
+  highlightQuery,
+  isActiveSearchMatch,
+  canDirectEdit,
+  isSelected,
+  selectionMode,
+  showReorder,
+  provenanceLabel,
+  isFlashing,
+  styles,
+  onLayoutItem,
+  onPressEdit,
+  onLongPressMenu,
+  onToggleCheckbox,
+  onPressScriptureRef,
+  onPressTag,
+  onPressMention,
+  onToggleStar,
+  onRequestMove,
+  onRequestDelete,
+  onToggleSelect,
+  onMoveOrder,
+  onJumpProvenance,
+}: JournalRichTextRowProps): ReactElement {
+  const segId = segment.id;
+
+  const richNode = (
+    <RichJournalSegmentView
+      segment={segment}
+      fontSize={fontSize}
+      lineHeight={lineHeight}
+      colors={colors}
+      showTimestamp={showTimestamp}
+      showWordCount={showWordCount}
+      collapseLong={collapseLong}
+      isToday={isToday}
+      highlightQuery={highlightQuery}
+      isActiveSearchMatch={isActiveSearchMatch}
+      onPressEdit={onPressEdit}
+      onLongPressMenu={onLongPressMenu}
+      onToggleCheckbox={onToggleCheckbox}
+      onPressScriptureRef={onPressScriptureRef}
+      onPressTag={onPressTag}
+      onPressMention={onPressMention}
+    />
+  );
+
+  const swipeNode = canDirectEdit ? (
+    <SwipeableRow
+      leftAction={{
+        label: segment.starred ? 'Unstar' : 'Star',
+        icon: 'star',
+        color: colors.resonance,
+        onPress: () => onToggleStar(segId),
+      }}
+      rightActions={[
+        {
+          label: 'Move',
+          icon: 'corner-up-right',
+          color: colors.accent,
+          onPress: () => onRequestMove(segId),
+        },
+        {
+          label: 'Delete',
+          icon: 'trash-2',
+          color: colors.danger,
+          onPress: () => onRequestDelete(segId),
+        },
+      ]}
+    >
+      {richNode}
+    </SwipeableRow>
+  ) : (
+    richNode
+  );
+
+  const provNode = provenanceLabel ? (
+    <View style={styles.provenanceWrap}>
+      <Pressable
+        onPress={() => onJumpProvenance(segment)}
+        hitSlop={6}
+        style={[styles.provenanceHit, selectionMode && { paddingHorizontal: 0 }]}
+        accessibilityRole="button"
+        accessibilityLabel={`Open in ${provenanceLabel}`}
+      >
+        <Text style={styles.provenanceText}>in {provenanceLabel}</Text>
+      </Pressable>
+      {swipeNode}
+    </View>
+  ) : (
+    swipeNode
+  );
+
+  const content = selectionMode ? (
+    <View style={styles.selectableRow}>
+      <Pressable
+        onPress={() => onToggleSelect(segId)}
+        hitSlop={10}
+        style={styles.checkHit}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: isSelected }}
+      >
+        <View style={[styles.checkCircle, isSelected && styles.checkCircleSelected]}>
+          {isSelected ? <Feather name="check" size={12} color={colors.surface} /> : null}
+        </View>
+      </Pressable>
+      <View style={styles.selectableContent}>{provNode}</View>
+      {showReorder ? (
+        <View style={styles.reorderCol}>
+          <Pressable
+            onPress={() => {
+              hapticSelection();
+              onMoveOrder(segId, 'up');
+            }}
+            hitSlop={6}
+            style={styles.reorderTinyBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Move entry up"
+          >
+            <Feather name="chevron-up" size={14} color={colors.textTertiary} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              hapticSelection();
+              onMoveOrder(segId, 'down');
+            }}
+            hitSlop={6}
+            style={styles.reorderTinyBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Move entry down"
+          >
+            <Feather name="chevron-down" size={14} color={colors.textTertiary} />
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  ) : (
+    provNode
+  );
+
+  return (
+    <View
+      style={[styles.segmentSpacer, isFlashing && styles.segmentFlash]}
+      onLayout={(e) => {
+        onLayoutItem(segId, e.nativeEvent.layout.y, e.nativeEvent.layout.height);
+      }}
+    >
+      {content}
+    </View>
+  );
+});
 
 const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
 function getStyles(colors: ThemeColors) {
@@ -264,8 +473,8 @@ export function JournalScreen(): ReactNode {
   const activeJournalId = useJournalStore((s) => s.activeJournalId);
   const activePageId = useJournalStore((s) => s.activePageId);
   const segments = useJournalStore((s) => s.segments);
+  const segmentsRevision = useJournalStore((s) => s.segmentsRevision);
   const loading = useJournalStore((s) => s.loading);
-  const lastSavedAt = useJournalStore((s) => s.lastSavedAt);
   const load = useJournalStore((s) => s.load);
   const setActiveJournal = useJournalStore((s) => s.setActiveJournal);
   const setActivePage = useJournalStore((s) => s.setActivePage);
@@ -303,11 +512,23 @@ export function JournalScreen(): ReactNode {
   const restoreMergedSegments = useJournalStore((s) => s.restoreMergedSegments);
 
   const activeSegmentId = useFocusStore((s) => s.activeSegmentId);
+  const focusSessionId = useFocusStore((s) => s.focusSessionId);
+  const initialCursorPosition = useFocusStore((s) => s.cursorPosition);
   const focusSegment = useFocusStore((s) => s.focusSegment);
   const blur = useFocusStore((s) => s.blur);
   const handleChangeText = useFocusStore((s) => s.handleChangeText);
   const handleBackspace = useFocusStore((s) => s.handleBackspace);
   const keyboardHeight = useKeyboardHeight();
+  const [editorFocusedSessionId, setEditorFocusedSessionId] = useState<number | null>(null);
+  const keyboardBarHeightRef = useRef(44);
+  const pendingCaretRafRef = useRef<number | null>(null);
+  const pendingCaretReqRef = useRef<{
+    segmentId: string;
+    localCaretY: number;
+    sessionId: number;
+    animated: boolean;
+  } | null>(null);
+  const lastRequestedScrollYRef = useRef<number | null>(null);
 
   const smartTypography = useSettingsStore((s) => s.smartTypography);
   const showWordCount = useSettingsStore((s) => s.showWordCount);
@@ -338,29 +559,65 @@ export function JournalScreen(): ReactNode {
   const preExpandRef = useRef<{ scrollY: number; contentH: number } | null>(null);
   const scrollPositionsRef = useRef<Record<string, ScrollMemoryEntry>>({});
   const coldBootAppliedRef = useRef(false);
-  const savedPulseOpacity = useRef(new Animated.Value(0)).current;
-  const lastShownSaveAtRef = useRef<number | null>(null);
+  const scrollYAnim = useRef(new Animated.Value(0)).current;
+  const sortedDividersRef = useRef<Array<{ date: string; y: number }>>([]);
+  const itemHeightRef = useRef<Map<string, number>>(new Map());
+  const jumpRequestSeqRef = useRef(0);
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const todayPillShownRef = useRef(false);
+  const pendingAnchorRestoreRef = useRef<ScrollMemoryEntry | null>(null);
+  const vpSliceRef = useRef({ start: 0, end: STREAM_WINDOW_STEP + JOURNAL_WINDOW_OVERSCAN });
+  const [vpSlice, setVpSlice] = useState({ start: 0, end: STREAM_WINDOW_STEP + JOURNAL_WINDOW_OVERSCAN });
+  const itemsRef = useRef<ListItem[]>([]);
 
   const [listHeight, setListHeight] = useState(0);
   const [autoFocusSegmentId, setAutoFocusSegmentId] = useState<string | null>(null);
   const [streamWindowCount, setStreamWindowCount] = useState(STREAM_WINDOW_STEP);
   const [refreshingStream, setRefreshingStream] = useState(false);
 
-  // Navigation / chrome state
-  const [pinnedDate, setPinnedDate] = useState<string | null>(null);
-  const [showJumpToToday, setShowJumpToToday] = useState(false);
+  // Navigation / chrome state (pinned date, Today pill, Saved pulse live in JournalScrollChrome)
   const [zenMode, setZenMode] = useState(false);
-  const [showSavedPulse, setShowSavedPulse] = useState(false);
   const [useCustomJournalOrder, setUseCustomJournalOrder] = useState(false);
   const [trashedCount, setTrashedCount] = useState(0);
 
   // Search & discovery state
+  const SEARCH_RESULT_INITIAL_CAP = 60;
   const [searchVisible, setSearchVisible] = useState(false);
+  const [searchInputDraft, setSearchInputDraft] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [searchResultCap, setSearchResultCap] = useState(SEARCH_RESULT_INITIAL_CAP);
   const [searchScope, setSearchScope] = useState<'current' | 'all'>('current');
   const [includeArchivedInSearch, setIncludeArchivedInSearch] = useState(false);
-  const [semanticMatchIds, setSemanticMatchIds] = useState<Set<string> | null>(null);
+  const [semanticState, setSemanticState] = useState<{ key: string; ids: Set<string> } | null>(null);
+  const semanticSeqRef = useRef(0);
+  const semanticAbortRef = useRef<AbortController | null>(null);
   const [semanticSearching, setSemanticSearching] = useState(false);
+
+  const commitSearchQuery = useCallback((next: string, immediate = false) => {
+    setSearchInputDraft(next);
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    if (immediate || next.length === 0) {
+      setSearchQuery(next);
+      setSearchResultCap(SEARCH_RESULT_INITIAL_CAP);
+      return;
+    }
+    searchDebounceRef.current = setTimeout(() => {
+      searchDebounceRef.current = null;
+      setSearchQuery(next);
+      setSearchResultCap(SEARCH_RESULT_INITIAL_CAP);
+    }, 120);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+      semanticAbortRef.current?.abort();
+    };
+  }, []);
   const [activeFilter, setActiveFilter] = useState<DiaryFilter>('all');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [dateRangeFilter, setDateRangeFilter] = useState<DateRangeFilter>('any');
@@ -459,6 +716,8 @@ export function JournalScreen(): ReactNode {
   }, [echoModalOpen]);
 
   const [hasLoadedFromDb, setHasLoadedFromDb] = useState(false);
+  const [scrollPrefsLoaded, setScrollPrefsLoaded] = useState(false);
+  const explicitDestinationClaimedRef = useRef(false);
   const [todayDate, setTodayDate] = useState(() => toParentDate());
   const lastAutoScrolledKeyRef = useRef<string | null>(null);
   const pendingScrollRestoreKeyRef = useRef<string | null>(null);
@@ -471,12 +730,16 @@ export function JournalScreen(): ReactNode {
       getJsonUiPref<string[]>(PREF_RECENT_SEARCHES, []),
       getUiPref(PREF_OTD_DISMISSED),
       getUiPref(PREF_JOURNALS_CUSTOM_ORDER),
-    ]).then(([scrollMap, recents, otdDate, customOrder]) => {
-      scrollPositionsRef.current = scrollMap && typeof scrollMap === 'object' ? scrollMap : {};
-      setRecentSearches(Array.isArray(recents) ? recents : []);
-      setOtdDismissedDate(otdDate);
-      setUseCustomJournalOrder(customOrder === 'true');
-    });
+    ])
+      .then(([scrollMap, recents, otdDate, customOrder]) => {
+        scrollPositionsRef.current = scrollMap && typeof scrollMap === 'object' ? scrollMap : {};
+        setRecentSearches(Array.isArray(recents) ? recents : []);
+        setOtdDismissedDate(otdDate);
+        setUseCustomJournalOrder(customOrder === 'true');
+      })
+      .finally(() => {
+        setScrollPrefsLoaded(true);
+      });
   }, []);
 
   const refreshTrashCount = useCallback(async () => {
@@ -498,38 +761,6 @@ export function JournalScreen(): ReactNode {
       void refreshTrashCount();
     }
   }, [switcherOpen, trashOpen, refreshTrashCount]);
-
-  // ── Quiet "Saved" pulse (#28) ──────────────────────────────────────────
-  useEffect(() => {
-    if (!hasLoadedFromDb || !lastSavedAt) return;
-    if (lastShownSaveAtRef.current === null) {
-      lastShownSaveAtRef.current = lastSavedAt;
-      return;
-    }
-    if (lastSavedAt === lastShownSaveAtRef.current) return;
-    lastShownSaveAtRef.current = lastSavedAt;
-    setShowSavedPulse(true);
-    if (reducedMotion) {
-      const t = setTimeout(() => setShowSavedPulse(false), 1200);
-      return () => clearTimeout(t);
-    }
-    savedPulseOpacity.setValue(0);
-    Animated.sequence([
-      Animated.timing(savedPulseOpacity, {
-        toValue: 1,
-        duration: 180,
-        useNativeDriver: true,
-      }),
-      Animated.delay(950),
-      Animated.timing(savedPulseOpacity, {
-        toValue: 0,
-        duration: 380,
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) setShowSavedPulse(false);
-    });
-  }, [lastSavedAt, hasLoadedFromDb, reducedMotion, savedPulseOpacity]);
 
   // ── Keep todayDate fresh on foreground resume & tab focus ──────────────
   useEffect(() => {
@@ -560,6 +791,7 @@ export function JournalScreen(): ReactNode {
     if (personId) {
       const found = allPeople.find((p) => p.id === personId) ?? null;
       if (found) {
+        explicitDestinationClaimedRef.current = true;
         setFilterPerson(found);
         setSearchVisible(true);
       }
@@ -571,6 +803,9 @@ export function JournalScreen(): ReactNode {
     if (!targetSegId || !hasLoadedFromDb) return;
     const found = segments.find((s) => s.id === targetSegId);
     if (!found) return;
+    explicitDestinationClaimedRef.current = true;
+    coldBootAppliedRef.current = true;
+    pendingScrollRestoreKeyRef.current = null;
     const targetJid = getSegmentJournalId(found);
     if (targetJid !== activeJournalId) {
       setActiveJournal(targetJid);
@@ -578,6 +813,8 @@ export function JournalScreen(): ReactNode {
     const targetPid = getSegmentPageId(found);
     if (targetPid) {
       setActivePage(targetPid);
+    } else if (targetJid === activeJournalId && activePageId) {
+      setActivePage(null);
     }
     setSearchVisible(false);
     setPendingScrollSegmentId(found.id);
@@ -589,6 +826,7 @@ export function JournalScreen(): ReactNode {
     hasLoadedFromDb,
     segments,
     activeJournalId,
+    activePageId,
     setActiveJournal,
     setActivePage,
     navigation,
@@ -598,31 +836,45 @@ export function JournalScreen(): ReactNode {
   useEffect(() => {
     const action = route.params?.shortcutAction;
     if (!action || !hasLoadedFromDb) return;
+    explicitDestinationClaimedRef.current = true;
+    coldBootAppliedRef.current = true;
+    pendingScrollRestoreKeyRef.current = null;
     if (action === 'search') {
       setSearchVisible(true);
     } else if (action === 'record_voice') {
-      setAutoStartVoiceNonce((n) => n + 1);
+      useVoiceRecordingStore.getState().triggerAutoStart();
     } else if (action === 'write_today') {
+      const activeJ = useJournalStore
+        .getState()
+        .journals.find((j) => j.id === activeJournalId);
+      const isCurrentBinder = activeJ ? getJournalLayoutMode(activeJ) === 'binder' : false;
+      const targetJournalId = isCurrentBinder ? MAIN_JOURNAL_ID : activeJournalId;
+      if (targetJournalId !== activeJournalId) {
+        setActiveJournal(targetJournalId);
+      }
+      if (activePageId) {
+        setActivePage(null);
+      }
       const todaySeg = segments.find(
         (s) =>
-          getSegmentJournalId(s) === activeJournalId &&
+          getSegmentJournalId(s) === targetJournalId &&
           isTextSegment(s) &&
           s.parent_date === todayDate &&
           !s.page_id
       );
       if (todaySeg) {
-        focusSegment(todaySeg.id);
+        focusSegment(todaySeg.id, (todaySeg.text ?? '').length);
         setAutoFocusSegmentId(todaySeg.id);
         setPendingScrollSegmentId(todaySeg.id);
       } else {
         const nextPos = segments.filter(
-          (s) => getSegmentJournalId(s) === activeJournalId
+          (s) => getSegmentJournalId(s) === targetJournalId
         ).length;
         const fresh = createSegment('text', '', nextPos, todayDate, {
-          journal_id: activeJournalId,
+          journal_id: targetJournalId,
         });
         insertSegment(fresh);
-        focusSegment(fresh.id);
+        focusSegment(fresh.id, 0);
         setAutoFocusSegmentId(fresh.id);
         setPendingScrollSegmentId(fresh.id);
       }
@@ -637,7 +889,10 @@ export function JournalScreen(): ReactNode {
     hasLoadedFromDb,
     segments,
     activeJournalId,
+    activePageId,
     todayDate,
+    setActiveJournal,
+    setActivePage,
     focusSegment,
     insertSegment,
     navigation,
@@ -705,8 +960,23 @@ export function JournalScreen(): ReactNode {
   const persistCurrentScrollPosition = useCallback(() => {
     const key = `${activeJournalId}:${activePageId ?? '__stream__'}`;
     const y = Math.max(0, Math.round(scrollOffsetRef.current));
+    let anchorSegId: string | undefined;
+    let anchorOffset: number | undefined;
+    let bestY = -Infinity;
+    for (const [segId, segY] of itemYRef.current.entries()) {
+      if (segY <= y + 24 && segY > bestY) {
+        bestY = segY;
+        anchorSegId = segId;
+        anchorOffset = Math.round(y - segY);
+      }
+    }
     const map = { ...scrollPositionsRef.current };
-    map[key] = { scrollY: y, updatedAt: Date.now() };
+    map[key] = {
+      segmentId: anchorSegId,
+      offsetWithinSegment: anchorOffset,
+      scrollY: y,
+      updatedAt: Date.now(),
+    };
     const entries = Object.entries(map);
     if (entries.length > SCROLL_MEMORY_MAX) {
       entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
@@ -721,29 +991,71 @@ export function JournalScreen(): ReactNode {
     void setJsonUiPref(PREF_SCROLL_POSITIONS, scrollPositionsRef.current);
   }, [activeJournalId, activePageId]);
 
+  const cancelPendingCaretScroll = useCallback(() => {
+    if (pendingCaretRafRef.current != null) {
+      cancelAnimationFrame(pendingCaretRafRef.current);
+      pendingCaretRafRef.current = null;
+    }
+    pendingCaretReqRef.current = null;
+    lastRequestedScrollYRef.current = null;
+  }, []);
+
   const ensureCaretVisible = useCallback(
-    (segmentId: string, localCaretY: number, animated = true) => {
+    (segmentId: string, localCaretY: number, animated = true, sessionId?: number) => {
+      const currentSession = useFocusStore.getState().focusSessionId;
+      if (sessionId !== undefined && sessionId !== currentSession) return;
+      if (useFocusStore.getState().activeSegmentId !== segmentId) return;
+
       lastCaretRef.current = { segmentId, localCaretY };
-      const rowY = itemYRef.current.get(segmentId);
-      if (rowY == null) return;
-      const targetY = computeScrollTargetForCaret({
-        rowY,
+      pendingCaretReqRef.current = {
+        segmentId,
         localCaretY,
-        scrollOffset: scrollOffsetRef.current,
-        viewportHeight: viewportHeightRef.current,
-        topClearance: 56,
-        bottomClearance: 124,
+        sessionId: currentSession,
+        animated,
+      };
+      if (pendingCaretRafRef.current != null) return;
+
+      pendingCaretRafRef.current = requestAnimationFrame(() => {
+        pendingCaretRafRef.current = null;
+        const req = pendingCaretReqRef.current;
+        pendingCaretReqRef.current = null;
+        if (!req) return;
+        const liveState = useFocusStore.getState();
+        if (
+          req.sessionId !== liveState.focusSessionId ||
+          req.segmentId !== liveState.activeSegmentId
+        ) {
+          return;
+        }
+        const rowY = itemYRef.current.get(req.segmentId);
+        if (rowY == null) return;
+        const bottomMargin = Math.max(24, Math.min(48, keyboardBarHeightRef.current - 16));
+        const targetY = computeScrollTargetForCaret({
+          rowY,
+          localCaretY: req.localCaretY,
+          scrollOffset: scrollOffsetRef.current,
+          viewportHeight: viewportHeightRef.current,
+          topClearance: 56,
+          bottomClearance: bottomMargin,
+          lineHeight: readingStyle.lineHeight ?? 28,
+        });
+        if (targetY == null) return;
+        if (
+          lastRequestedScrollYRef.current != null &&
+          Math.abs(targetY - lastRequestedScrollYRef.current) < 2
+        ) {
+          return;
+        }
+        lastRequestedScrollYRef.current = targetY;
+        scrollViewRef.current?.scrollTo({ y: targetY, animated: req.animated });
       });
-      if (targetY != null) {
-        scrollViewRef.current?.scrollTo({ y: targetY, animated });
-      }
     },
-    []
+    [readingStyle.lineHeight]
   );
 
   const handleCaretPositionY = useCallback(
-    (segmentId: string, localCaretY: number) => {
-      ensureCaretVisible(segmentId, localCaretY, !reducedMotion);
+    (segmentId: string, localCaretY: number, sessionId?: number) => {
+      ensureCaretVisible(segmentId, localCaretY, !reducedMotion, sessionId);
     },
     [ensureCaretVisible, reducedMotion]
   );
@@ -753,22 +1065,22 @@ export function JournalScreen(): ReactNode {
   }, []);
 
   useEffect(() => {
-    if (keyboardHeight <= 0) return;
-    const timer = setTimeout(() => {
-      const activeId = useFocusStore.getState().activeSegmentId;
-      const handle = activeId ? inputHandlesRef.current.get(activeId) : null;
-      if (activeId && handle) {
-        ensureCaretVisible(activeId, handle.getCaretY(), !reducedMotion);
-      } else if (lastCaretRef.current) {
-        ensureCaretVisible(
-          lastCaretRef.current.segmentId,
-          lastCaretRef.current.localCaretY,
-          !reducedMotion
-        );
-      }
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [keyboardHeight, ensureCaretVisible, reducedMotion]);
+    if (keyboardHeight <= 0) {
+      cancelPendingCaretScroll();
+      return;
+    }
+    // Only adjust once for the currently focused editor session (never fall back
+    // to a stale lastCaretRef after blur or while typing in Search/Binder title).
+    if (editorFocusedSessionId == null) return;
+    const live = useFocusStore.getState();
+    const activeId = live.activeSegmentId;
+    if (!activeId || live.focusSessionId !== editorFocusedSessionId) return;
+    const handle = inputHandlesRef.current.get(activeId);
+    if (!handle) return;
+    ensureCaretVisible(activeId, handle.getCaretY(), !reducedMotion, editorFocusedSessionId);
+  }, [keyboardHeight, editorFocusedSessionId, ensureCaretVisible, cancelPendingCaretScroll, reducedMotion]);
+
+  useEffect(() => cancelPendingCaretScroll, [cancelPendingCaretScroll]);
 
   useEffect(() => {
     const appSub = AppState.addEventListener('change', (nextState) => {
@@ -810,14 +1122,32 @@ export function JournalScreen(): ReactNode {
     });
   }, []);
 
+  const cancelPendingJump = useCallback(() => {
+    jumpRequestSeqRef.current += 1;
+    if (jumpTimerRef.current) {
+      clearTimeout(jumpTimerRef.current);
+      jumpTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelPendingJump, [cancelPendingJump]);
+
   // ── Reset window & prepare scroll restore on journal / page change ─────
   useEffect(() => {
+    cancelPendingJump();
+    pendingAnchorRestoreRef.current = null;
     setStreamWindowCount(STREAM_WINDOW_STEP);
+    const initSlice = { start: 0, end: STREAM_WINDOW_STEP + JOURNAL_WINDOW_OVERSCAN };
+    vpSliceRef.current = initSlice;
+    setVpSlice(initSlice);
     itemYRef.current.clear();
+    itemHeightRef.current.clear();
     dateDividerYRef.current.clear();
-    setPinnedDate(null);
+    sortedDividersRef.current = [];
+    todayPillShownRef.current = false;
+    useJournalChromeStore.getState().reset();
     pendingScrollRestoreKeyRef.current = `${activeJournalId}:${activePageId ?? '__stream__'}`;
-  }, [activeJournalId, activePageId]);
+  }, [activeJournalId, activePageId, cancelPendingJump]);
 
   const archivedJournalIds = useMemo(() => {
     const set = new Set<string>();
@@ -854,41 +1184,67 @@ export function JournalScreen(): ReactNode {
 
   const isCrossJournalSearch = searchVisible && hasSideJournals && searchScope === 'all';
 
-  // ── Debounced semantic diary search ────────────────────────────────────
-  useEffect(() => {
+  const semanticQueryKey = useMemo(() => {
     const q = searchQuery.trim();
-    if (q.length < 3) {
-      setSemanticMatchIds(null);
+    if (q.length < 3) return '';
+    return `${q}|${isCrossJournalSearch ? 'all' : activeJournalId}|${includeArchivedInSearch ? '1' : '0'}|${segmentsRevision}`;
+  }, [searchQuery, isCrossJournalSearch, activeJournalId, includeArchivedInSearch, segmentsRevision]);
+
+  const semanticMatchIds = useMemo(
+    () => (semanticQueryKey && semanticState?.key === semanticQueryKey ? semanticState.ids : null),
+    [semanticQueryKey, semanticState]
+  );
+
+  // ── Debounced, cancellable semantic diary search ───────────────────────
+  useEffect(() => {
+    semanticAbortRef.current?.abort();
+    semanticAbortRef.current = null;
+    const seq = ++semanticSeqRef.current;
+
+    const q = searchQuery.trim();
+    if (!semanticQueryKey || q.length < 3) {
+      setSemanticState(null);
       setSemanticSearching(false);
       return;
     }
-    let cancelled = false;
+
+    // Clear incompatible semantic matches immediately on query/scope/journal/revision change.
+    setSemanticState((prev) => (prev?.key === semanticQueryKey ? prev : null));
     setSemanticSearching(true);
+    const controller = new AbortController();
+    semanticAbortRef.current = controller;
+
     const timer = setTimeout(() => {
       const searchOpts = isCrossJournalSearch
         ? !includeArchivedInSearch && archivedJournalIds.size > 0
-          ? { excludeJournalIds: Array.from(archivedJournalIds) }
-          : undefined
-        : { journalId: activeJournalId };
+          ? { excludeJournalIds: Array.from(archivedJournalIds), signal: controller.signal }
+          : { signal: controller.signal }
+        : { journalId: activeJournalId, signal: controller.signal };
       void searchDiarySemantic(q, 30, searchOpts)
         .then((hits) => {
-          if (cancelled) return;
-          setSemanticMatchIds(new Set(hits.map((h) => h.segmentId)));
+          if (semanticSeqRef.current !== seq || controller.signal.aborted) return;
+          setSemanticState({
+            key: semanticQueryKey,
+            ids: new Set(hits.map((h) => h.segmentId)),
+          });
         })
         .catch(() => {
-          if (!cancelled) setSemanticMatchIds(null);
+          if (semanticSeqRef.current === seq && !controller.signal.aborted) {
+            setSemanticState(null);
+          }
         })
         .finally(() => {
-          if (!cancelled) setSemanticSearching(false);
+          if (semanticSeqRef.current === seq) setSemanticSearching(false);
         });
     }, 320);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [
     searchQuery,
+    semanticQueryKey,
     isCrossJournalSearch,
     activeJournalId,
     includeArchivedInSearch,
@@ -1058,7 +1414,9 @@ export function JournalScreen(): ReactNode {
   }, []);
 
   const clearAllSearchFilters = useCallback(() => {
-    setSearchQuery('');
+    commitSearchQuery('', true);
+    semanticAbortRef.current?.abort();
+    setSemanticState(null);
     setActiveFilter('all');
     setActiveTagFilter(null);
     setFilterPerson(null);
@@ -1067,91 +1425,89 @@ export function JournalScreen(): ReactNode {
     setCustomToDate('');
     setSearchScope('current');
     setIncludeArchivedInSearch(false);
-  }, []);
+  }, [commitSearchQuery]);
 
-  // ── Android hardware Back unwinding (#3) ───────────────────────────────
+  // ── Android hardware Back unwinding (#3) — focused tab only ────────────
+  const backHandlerRef = useRef<() => boolean>(() => false);
+  backHandlerRef.current = () => {
+    if (galleryState) {
+      setGalleryState(null);
+      return true;
+    }
+    if (zenMode) {
+      setZenMode(false);
+      return true;
+    }
+    if (
+      calendarOpen ||
+      templatesOpen ||
+      exportTarget ||
+      trashOpen ||
+      segmentMenuTarget ||
+      versePreviewRef ||
+      echoModalOpen ||
+      moveSheetOpen ||
+      switcherOpen ||
+      memoriesSheetOpen
+    ) {
+      setCalendarOpen(false);
+      setTemplatesOpen(false);
+      setExportTarget(null);
+      setTrashOpen(false);
+      setSegmentMenuTarget(null);
+      setVersePreviewRef(null);
+      echoAbortRef.current?.abort();
+      setEchoLoading(false);
+      setEchoModalOpen(false);
+      setMoveSheetOpen(false);
+      setSwitcherOpen(false);
+      setMemoriesSheetOpen(false);
+      return true;
+    }
+    if (selectionMode) {
+      exitSelectionMode();
+      return true;
+    }
+    if (searchVisible || filterPerson || activeTagFilter) {
+      setSearchVisible(false);
+      clearAllSearchFilters();
+      return true;
+    }
+    if (isBinderJournal && activePage) {
+      persistCurrentScrollPosition();
+      flushAllDrafts();
+      Keyboard.dismiss();
+      blur();
+      setActivePage(null);
+      return true;
+    }
+    return false;
+  };
+
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (galleryState) {
-        setGalleryState(null);
-        return true;
+    let sub: { remove: () => void } | null = null;
+    const attach = () => {
+      if (sub) return;
+      sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (!navigation.isFocused()) return false;
+        return backHandlerRef.current();
+      });
+    };
+    const detach = () => {
+      if (sub) {
+        sub.remove();
+        sub = null;
       }
-      if (zenMode) {
-        setZenMode(false);
-        return true;
-      }
-      if (
-        calendarOpen ||
-        templatesOpen ||
-        exportTarget ||
-        trashOpen ||
-        segmentMenuTarget ||
-        versePreviewRef ||
-        echoModalOpen ||
-        moveSheetOpen ||
-        switcherOpen ||
-        memoriesSheetOpen
-      ) {
-        setCalendarOpen(false);
-        setTemplatesOpen(false);
-        setExportTarget(null);
-        setTrashOpen(false);
-        setSegmentMenuTarget(null);
-        setVersePreviewRef(null);
-        echoAbortRef.current?.abort();
-        setEchoLoading(false);
-        setEchoModalOpen(false);
-        setMoveSheetOpen(false);
-        setSwitcherOpen(false);
-        setMemoriesSheetOpen(false);
-        return true;
-      }
-      if (selectionMode) {
-        exitSelectionMode();
-        return true;
-      }
-      if (searchVisible || filterPerson || activeTagFilter) {
-        setSearchVisible(false);
-        clearAllSearchFilters();
-        return true;
-      }
-      if (isBinderJournal && activePage) {
-        persistCurrentScrollPosition();
-        flushAllDrafts();
-        Keyboard.dismiss();
-        blur();
-        setActivePage(null);
-        return true;
-      }
-      return false;
-    });
-    return () => sub.remove();
-  }, [
-    galleryState,
-    zenMode,
-    calendarOpen,
-    templatesOpen,
-    exportTarget,
-    trashOpen,
-    segmentMenuTarget,
-    versePreviewRef,
-    echoModalOpen,
-    moveSheetOpen,
-    switcherOpen,
-    memoriesSheetOpen,
-    selectionMode,
-    exitSelectionMode,
-    searchVisible,
-    filterPerson,
-    activeTagFilter,
-    clearAllSearchFilters,
-    isBinderJournal,
-    activePage,
-    persistCurrentScrollPosition,
-    flushAllDrafts,
-    blur,
-    setActivePage,
-  ]);
+    };
+    if (navigation.isFocused()) attach();
+    const unsubFocus = navigation.addListener('focus', attach);
+    const unsubBlur = navigation.addListener('blur', detach);
+    return () => {
+      detach();
+      unsubFocus();
+      unsubBlur();
+    };
+  }, [navigation]);
 
   // ── Re-tap active Journal tab to jump to Today / unwind (#4) ───────────
   useEffect(() => {
@@ -1500,6 +1856,12 @@ export function JournalScreen(): ReactNode {
               setSearchVisible((v) => {
                 if (v) {
                   clearAllSearchFilters();
+                } else {
+                  flushAllDrafts();
+                  cancelPendingCaretScroll();
+                  setEditorFocusedSessionId(null);
+                  setAutocompleteToken(null);
+                  blur();
                 }
                 return !v;
               });
@@ -1524,6 +1886,7 @@ export function JournalScreen(): ReactNode {
     hasSideJournals,
     blur,
     flushAllDrafts,
+    cancelPendingCaretScroll,
     selectionMode,
     selectedIds.size,
     exitSelectionMode,
@@ -1651,18 +2014,43 @@ export function JournalScreen(): ReactNode {
 
     if (
       lastAutoScrolledKeyRef.current !== scrollKey &&
+      scrollPrefsLoaded &&
       !searchVisible &&
       !filterPerson &&
       latestScopedSegments.length > 0
     ) {
-      lastAutoScrolledKeyRef.current = scrollKey;
-      // On cold boot with startupBehavior === 'always_today', always jump to Today.
-      const savedEntry = scrollPositionsRef.current[`${activeJournalId}:__stream__`];
-      const shouldForceToday = !coldBootAppliedRef.current && startupBehavior === 'always_today';
-      coldBootAppliedRef.current = true;
-      if (!shouldForceToday && savedEntry && savedEntry.scrollY > 40) {
+      if (
+        explicitDestinationClaimedRef.current ||
+        route.params?.focusSegmentId ||
+        route.params?.shortcutAction ||
+        pendingScrollSegmentId
+      ) {
+        lastAutoScrolledKeyRef.current = scrollKey;
+        coldBootAppliedRef.current = true;
         return;
       }
+
+      lastAutoScrolledKeyRef.current = scrollKey;
+      const savedEntry = scrollPositionsRef.current[`${activeJournalId}:__stream__`];
+      const isColdBoot = !coldBootAppliedRef.current;
+      coldBootAppliedRef.current = true;
+
+      if (isColdBoot && startupBehavior === 'always_today') {
+        pendingScrollRestoreKeyRef.current = null;
+        const lastToday = [...latestScopedSegments]
+          .reverse()
+          .find((s) => s.parent_date === todayDate);
+        if (lastToday) {
+          setPendingScrollSegmentId(lastToday.id);
+        }
+        return;
+      }
+
+      // Under resume_last, preserve any saved scroll position (including scrollY near 0).
+      if (savedEntry) {
+        return;
+      }
+
       const lastToday = [...latestScopedSegments]
         .reverse()
         .find((s) => s.parent_date === todayDate);
@@ -1678,9 +2066,13 @@ export function JournalScreen(): ReactNode {
     activeBinderPageId,
     activeJournalId,
     todayDate,
+    scrollPrefsLoaded,
     searchVisible,
     filterPerson,
     startupBehavior,
+    route.params?.focusSegmentId,
+    route.params?.shortcutAction,
+    pendingScrollSegmentId,
     deleteSegment,
     insertSegment,
     focusSegment,
@@ -1698,28 +2090,47 @@ export function JournalScreen(): ReactNode {
     [searchVisible, filterPerson, activeTagFilter, activeJournalSegments]
   );
 
-  // ── Filter & Search segments ───────────────────────────────────────────
+  // ── Filter & Search segments (precomputed index + sorted cross-journal pool) ─
+  const normalizedSearchTextById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const seg of segments) {
+      const media = mediaBySegmentId[seg.id];
+      map.set(
+        seg.id,
+        media
+          ? buildDiarySearchableText(media).toLowerCase()
+          : (seg.text ?? '').toLowerCase()
+      );
+    }
+    return map;
+  }, [segments, mediaBySegmentId]);
+
+  const crossJournalSegmentsSorted = useMemo(() => {
+    if (!isCrossJournalSearch) return segments;
+    return [...segments]
+      .filter(
+        (s) =>
+          includeArchivedInSearch ||
+          !archivedJournalIds.has(getSegmentJournalId(s))
+      )
+      .sort((a, b) => {
+        const dA = a.parent_date ?? '';
+        const dB = b.parent_date ?? '';
+        if (dA !== dB) return dA.localeCompare(dB);
+        if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+        return a.position_index - b.position_index;
+      });
+  }, [isCrossJournalSearch, segments, includeArchivedInSearch, archivedJournalIds]);
+
   const visibleSegments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const weekCutoff = addDaysToIso(todayDate, -6);
     const monthCutoff = addDaysToIso(todayDate, -29);
     const yearStart = `${todayDate.slice(0, 4)}-01-01`;
+    const tagNeedle = activeTagFilter ? `#${activeTagFilter.toLowerCase()}` : null;
+    const personNeedle = filterPerson ? filterPerson.name.toLowerCase() : null;
 
-    const pool = isCrossJournalSearch
-      ? [...segments]
-          .filter(
-            (s) =>
-              includeArchivedInSearch ||
-              !archivedJournalIds.has(getSegmentJournalId(s))
-          )
-          .sort((a, b) => {
-            const dA = a.parent_date ?? '';
-            const dB = b.parent_date ?? '';
-            if (dA !== dB) return dA.localeCompare(dB);
-            if (a.created_at !== b.created_at) return a.created_at - b.created_at;
-            return a.position_index - b.position_index;
-          })
-      : activeJournalSegments;
+    const pool = isCrossJournalSearch ? crossJournalSegmentsSorted : activeJournalSegments;
 
     return pool.filter((seg) => {
       if (activeFilter === 'starred' && !seg.starred) return false;
@@ -1752,26 +2163,19 @@ export function JournalScreen(): ReactNode {
         }
       }
 
-      if (activeTagFilter) {
-        const txt = (seg.text ?? '').toLowerCase();
-        if (!txt.includes(`#${activeTagFilter.toLowerCase()}`)) return false;
-      }
-
-      const media = mediaBySegmentId[seg.id];
+      const hay = normalizedSearchTextById.get(seg.id) ?? '';
+      if (tagNeedle && !hay.includes(tagNeedle)) return false;
 
       if (filterPerson) {
+        const media = mediaBySegmentId[seg.id];
         if (media) {
           if (!media.people.some((p) => p.id === filterPerson.id)) return false;
-        } else {
-          const txt = (seg.text ?? '').toLowerCase();
-          if (!txt.includes(filterPerson.name.toLowerCase())) return false;
+        } else if (personNeedle && !hay.includes(personNeedle)) {
+          return false;
         }
       }
 
       if (q.length > 0) {
-        const hay = media
-          ? buildDiarySearchableText(media).toLowerCase()
-          : (seg.text ?? '').toLowerCase();
         const keywordHit = hay.includes(q);
         const semanticHit = semanticMatchIds?.has(seg.id) ?? false;
         if (!keywordHit && !semanticHit) return false;
@@ -1785,9 +2189,7 @@ export function JournalScreen(): ReactNode {
     });
   }, [
     isCrossJournalSearch,
-    segments,
-    includeArchivedInSearch,
-    archivedJournalIds,
+    crossJournalSegmentsSorted,
     activeJournalSegments,
     activeFilter,
     activeTagFilter,
@@ -1796,6 +2198,7 @@ export function JournalScreen(): ReactNode {
     customToDate,
     filterPerson,
     searchQuery,
+    normalizedSearchTextById,
     mediaBySegmentId,
     semanticMatchIds,
     echoedSegmentIds,
@@ -1847,29 +2250,84 @@ export function JournalScreen(): ReactNode {
     !isBinderJournal && !isSearchActive && visibleSegments.length > streamWindowCount
       ? visibleSegments.length - streamWindowCount
       : 0;
-  const windowedSegments = useMemo(
-    () => (hiddenEarlierCount > 0 ? visibleSegments.slice(hiddenEarlierCount) : visibleSegments),
-    [visibleSegments, hiddenEarlierCount]
-  );
+  const hiddenSearchResultsCount =
+    isSearchActive && visibleSegments.length > searchResultCap
+      ? visibleSegments.length - searchResultCap
+      : 0;
+  const windowedSegments = useMemo(() => {
+    if (hiddenEarlierCount > 0) return visibleSegments.slice(hiddenEarlierCount);
+    if (hiddenSearchResultsCount > 0) return visibleSegments.slice(0, searchResultCap);
+    return visibleSegments;
+  }, [visibleSegments, hiddenEarlierCount, hiddenSearchResultsCount, searchResultCap]);
   const omitDateDividers = Boolean(isBinderJournal && activePage && !isCrossJournalSearch);
   const items: ListItem[] = useBuildItems(windowedSegments, omitDateDividers);
+  itemsRef.current = items;
+
+  const cancelPendingAnchorRestore = useCallback(() => {
+    pendingAnchorRestoreRef.current = null;
+  }, []);
 
   // Restore saved scroll position after switching journal/page (#21)
   useEffect(() => {
     const key = pendingScrollRestoreKeyRef.current;
-    if (!key || !hasLoadedFromDb || loading || showingBinderIndex) return;
-    if (pendingScrollSegmentId) {
+    if (!key || !hasLoadedFromDb || !scrollPrefsLoaded || loading || showingBinderIndex) return;
+    if (pendingScrollSegmentId || explicitDestinationClaimedRef.current) {
       pendingScrollRestoreKeyRef.current = null;
+      pendingAnchorRestoreRef.current = null;
       return;
     }
     const saved = scrollPositionsRef.current[key];
     pendingScrollRestoreKeyRef.current = null;
-    if (saved && saved.scrollY > 20) {
-      setTimeout(() => {
-        scrollViewRef.current?.scrollTo({ y: saved.scrollY, animated: false });
-      }, 90);
+    if (!saved || (saved.scrollY <= 20 && !saved.segmentId)) return;
+
+    pendingAnchorRestoreRef.current = saved;
+    if (saved.segmentId) {
+      const idx = items.findIndex(
+        (it) => it.kind === 'segment' && it.segment.id === saved.segmentId
+      );
+      if (idx >= 0) {
+        const nextStart = Math.max(0, idx - JOURNAL_WINDOW_OVERSCAN);
+        const nextEnd = Math.min(
+          items.length,
+          nextStart + STREAM_WINDOW_STEP + JOURNAL_WINDOW_OVERSCAN * 2
+        );
+        vpSliceRef.current = { start: nextStart, end: nextEnd };
+        setVpSlice(vpSliceRef.current);
+      }
     }
-  }, [hasLoadedFromDb, loading, showingBinderIndex, activeJournalId, activePageId, pendingScrollSegmentId]);
+
+    const timer = setTimeout(() => {
+      const pending = pendingAnchorRestoreRef.current;
+      if (!pending) return;
+      if (pending.segmentId) {
+        const anchorY = itemYRef.current.get(pending.segmentId);
+        if (anchorY != null) {
+          const nextY = Math.max(0, anchorY + (pending.offsetWithinSegment ?? 0));
+          scrollViewRef.current?.scrollTo({ y: nextY, animated: false });
+          pendingAnchorRestoreRef.current = null;
+          return;
+        }
+      }
+      if (pending.scrollY > 20) {
+        scrollViewRef.current?.scrollTo({ y: pending.scrollY, animated: false });
+      }
+      pendingAnchorRestoreRef.current = null;
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [hasLoadedFromDb, scrollPrefsLoaded, loading, showingBinderIndex, activeJournalId, activePageId, pendingScrollSegmentId, items]);
+
+  const handleLayoutSegmentItem = useCallback((segmentId: string, y: number, h: number) => {
+    itemYRef.current.set(segmentId, y);
+    if (h > 0) itemHeightRef.current.set(segmentId, h);
+    const pending = pendingAnchorRestoreRef.current;
+    if (pending && pending.segmentId === segmentId) {
+      pendingAnchorRestoreRef.current = null;
+      const nextY = Math.max(0, y + (pending.offsetWithinSegment ?? 0));
+      requestAnimationFrame(() => {
+        scrollViewRef.current?.scrollTo({ y: nextY, animated: false });
+      });
+    }
+  }, []);
 
   const handleCloseEchoes = useCallback(() => {
     echoAbortRef.current?.abort();
@@ -2074,27 +2532,90 @@ export function JournalScreen(): ReactNode {
     if (!pendingScrollSegmentId) return;
     const targetId = pendingScrollSegmentId;
     const fullIdx = visibleSegments.findIndex((s) => s.id === targetId);
-    if (fullIdx >= 0 && fullIdx < hiddenEarlierCount) {
+    if (fullIdx < 0) {
+      // Target segment filtered out or deleted — cleanly release the jump request.
+      setPendingScrollSegmentId(null);
+      return;
+    }
+    if (fullIdx < hiddenEarlierCount) {
       setStreamWindowCount(visibleSegments.length - fullIdx + STREAM_WINDOW_STEP);
       return;
     }
     const inItems = items.some((it) => it.kind === 'segment' && it.segment.id === targetId);
-    if (inItems) {
-      setPendingScrollSegmentId(null);
-      triggerSegmentFlash(targetId);
-      setTimeout(() => {
-        const y = itemYRef.current.get(targetId);
-        if (y != null) {
-          scrollViewRef.current?.scrollTo({
-            y: Math.max(0, y - 36),
-            animated: !reducedMotion,
-          });
-        } else {
-          scrollViewRef.current?.scrollToEnd({ animated: !reducedMotion });
-        }
-      }, 100);
+    if (!inItems) return;
+
+    const reqId = ++jumpRequestSeqRef.current;
+    if (jumpTimerRef.current) {
+      clearTimeout(jumpTimerRef.current);
+      jumpTimerRef.current = null;
     }
+
+    let attempts = 0;
+    const MAX_ATTEMPTS = 12; // up to ~600ms waiting for delayed layout / media
+    const trySettle = () => {
+      if (jumpRequestSeqRef.current !== reqId) return;
+      const y = itemYRef.current.get(targetId);
+      if (y != null) {
+        const headerH = useJournalChromeStore.getState().headerHeight || 36;
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, y - headerH),
+          animated: !reducedMotion,
+        });
+        setPendingScrollSegmentId((curr) => (curr === targetId ? null : curr));
+        triggerSegmentFlash(targetId);
+        return;
+      }
+      attempts += 1;
+      if (attempts < MAX_ATTEMPTS) {
+        jumpTimerRef.current = setTimeout(trySettle, 50);
+      } else {
+        // Never jump blindly to scrollToEnd when layout was missed.
+        setPendingScrollSegmentId((curr) => (curr === targetId ? null : curr));
+      }
+    };
+
+    trySettle();
+    return () => {
+      if (jumpTimerRef.current) {
+        clearTimeout(jumpTimerRef.current);
+        jumpTimerRef.current = null;
+      }
+    };
   }, [pendingScrollSegmentId, items, visibleSegments, hiddenEarlierCount, reducedMotion, triggerSegmentFlash]);
+
+  const rebuildSortedDividers = useCallback(() => {
+    const arr: Array<{ date: string; y: number }> = [];
+    for (const [date, y] of dateDividerYRef.current.entries()) {
+      arr.push({ date, y });
+    }
+    arr.sort((a, b) => a.y - b.y);
+    sortedDividersRef.current = arr;
+  }, []);
+
+  // Prune stale Y measurements whenever the active item set changes so deleted/filtered
+  // dates never leak into the pinned header.
+  useEffect(() => {
+    const activeDates = new Set<string>();
+    const activeSegIds = new Set<string>();
+    for (const it of items) {
+      if (it.kind === 'date_divider') activeDates.add(it.parentDate);
+      else if (it.kind === 'segment') activeSegIds.add(it.segment.id);
+    }
+    let divChanged = false;
+    for (const dt of dateDividerYRef.current.keys()) {
+      if (!activeDates.has(dt)) {
+        dateDividerYRef.current.delete(dt);
+        divChanged = true;
+      }
+    }
+    for (const id of itemYRef.current.keys()) {
+      if (!activeSegIds.has(id)) {
+        itemYRef.current.delete(id);
+        itemHeightRef.current.delete(id);
+      }
+    }
+    if (divChanged) rebuildSortedDividers();
+  }, [items, rebuildSortedDividers]);
 
   const handleContinueWriting = useCallback(() => {
     if (isActiveJournalArchived) return;
@@ -2240,6 +2761,166 @@ export function JournalScreen(): ReactNode {
     },
     [handleChangeText]
   );
+
+  // ── Stable callbacks for memoized JournalRichTextRow ───────────────────
+  const rowCtxRef = useRef({
+    selectionMode,
+    isCrossJournalSearch,
+    isActiveJournalArchived,
+    allPeople,
+    toggleSelectSegment,
+    handleJumpToSearchHit,
+    focusSegment,
+    flushAllDrafts,
+    cancelPendingCaretScroll,
+    blur,
+    toggleSegmentStar,
+    handleSoftDeleteSegmentList,
+    moveSegmentWithinGroup,
+  });
+  rowCtxRef.current = {
+    selectionMode,
+    isCrossJournalSearch,
+    isActiveJournalArchived,
+    allPeople,
+    toggleSelectSegment,
+    handleJumpToSearchHit,
+    focusSegment,
+    flushAllDrafts,
+    cancelPendingCaretScroll,
+    blur,
+    toggleSegmentStar,
+    handleSoftDeleteSegmentList,
+    moveSegmentWithinGroup,
+  };
+
+  const handleRowPressEdit = useCallback(
+    (id: string, cursorOffset?: number, tapPageY?: number) => {
+      const ctx = rowCtxRef.current;
+      if (ctx.selectionMode) {
+        ctx.toggleSelectSegment(id);
+        return;
+      }
+      const seg = useJournalStore.getState().segments.find((s) => s.id === id);
+      if (ctx.isCrossJournalSearch && seg) {
+        ctx.handleJumpToSearchHit(seg);
+        return;
+      }
+      if (ctx.isActiveJournalArchived) return;
+      const textLen = (seg?.text ?? '').length;
+      const safeOffset =
+        typeof cursorOffset === 'number' && Number.isFinite(cursorOffset)
+          ? Math.max(0, Math.min(textLen, cursorOffset))
+          : textLen;
+      ctx.focusSegment(id, safeOffset, tapPageY ?? null);
+      setAutoFocusSegmentId(id);
+    },
+    []
+  );
+
+  const handleRowLongPressMenu = useCallback((target: JournalSegment) => {
+    setSegmentMenuMode('actions');
+    setSegmentMenuTarget(target);
+  }, []);
+
+  const handleRowPressScriptureRef = useCallback((ref: string) => {
+    setVersePreviewRef(ref);
+  }, []);
+
+  const handleRowPressTag = useCallback((tag: string) => {
+    const ctx = rowCtxRef.current;
+    ctx.flushAllDrafts();
+    ctx.cancelPendingCaretScroll();
+    setEditorFocusedSessionId(null);
+    ctx.blur();
+    setActiveTagFilter(tag);
+    setSearchVisible(true);
+  }, []);
+
+  const handleRowPressMention = useCallback((name: string) => {
+    const found = rowCtxRef.current.allPeople.find(
+      (p) => p.name.toLowerCase() === name.toLowerCase()
+    );
+    if (found) {
+      setFilterPerson(found);
+      setSearchVisible(true);
+    } else {
+      commitSearchQuery(name, true);
+      setSearchVisible(true);
+    }
+  }, [commitSearchQuery]);
+
+  const handleRowToggleStar = useCallback((segmentId: string) => {
+    void rowCtxRef.current.toggleSegmentStar(segmentId).then((starred) => {
+      showToast({
+        message: starred ? 'Starred entry' : 'Removed star',
+        durationMs: 1600,
+      });
+    });
+  }, []);
+
+  const handleRowRequestMove = useCallback((segmentId: string) => {
+    setSelectedIds(new Set([segmentId]));
+    setMoveSheetOpen(true);
+  }, []);
+
+  const handleRowRequestDelete = useCallback((segmentId: string) => {
+    void rowCtxRef.current.handleSoftDeleteSegmentList([segmentId]);
+  }, []);
+
+  const handleRowToggleSelect = useCallback((segmentId: string) => {
+    rowCtxRef.current.toggleSelectSegment(segmentId);
+  }, []);
+
+  const handleRowMoveOrder = useCallback((segmentId: string, dir: 'up' | 'down') => {
+    rowCtxRef.current.moveSegmentWithinGroup(segmentId, dir);
+  }, []);
+
+  const handleRowJumpProvenance = useCallback((seg: JournalSegment) => {
+    rowCtxRef.current.handleJumpToSearchHit(seg);
+  }, []);
+
+  const updateViewportSliceForScroll = useCallback((scrollY: number, vpH: number) => {
+    const list = itemsRef.current;
+    const total = list.length;
+    if (total <= STREAM_WINDOW_STEP + JOURNAL_WINDOW_OVERSCAN * 2) return;
+    let cursor = 0;
+    let firstVis = 0;
+    let lastVis = total - 1;
+    let foundFirst = false;
+    const viewTop = Math.max(0, scrollY);
+    const viewBottom = viewTop + Math.max(vpH, 600);
+    for (let i = 0; i < total; i++) {
+      const it = list[i];
+      const h =
+        it.kind === 'segment'
+          ? (itemHeightRef.current.get(it.segment.id) ?? ESTIMATED_ITEM_HEIGHT)
+          : it.kind === 'date_divider'
+            ? 44
+            : 88;
+      if (!foundFirst && cursor + h >= viewTop) {
+        firstVis = i;
+        foundFirst = true;
+      }
+      cursor += h;
+      if (foundFirst && cursor >= viewBottom) {
+        lastVis = i;
+        break;
+      }
+    }
+    const curr = vpSliceRef.current;
+    // Hysteresis: only shift the rendered window when approaching its edge.
+    const nearTop = firstVis < curr.start + Math.floor(JOURNAL_WINDOW_OVERSCAN / 2) && curr.start > 0;
+    const nearBottom = lastVis > curr.end - Math.floor(JOURNAL_WINDOW_OVERSCAN / 2) && curr.end < total;
+    if (!nearTop && !nearBottom) return;
+    const nextStart = Math.max(0, firstVis - JOURNAL_WINDOW_OVERSCAN);
+    const nextEnd = Math.min(total, Math.max(lastVis + JOURNAL_WINDOW_OVERSCAN, nextStart + STREAM_WINDOW_STEP));
+    if (nextStart !== curr.start || nextEnd !== curr.end) {
+      const next = { start: nextStart, end: nextEnd };
+      vpSliceRef.current = next;
+      setVpSlice(next);
+    }
+  }, []);
 
   // ── Keyboard toolbar handlers (#5, #12, #13, #35, #42, #43) ────────────
   const getActiveHandle = useCallback((): JournalTextBlockHandle | null => {
@@ -2401,9 +3082,12 @@ export function JournalScreen(): ReactNode {
               <Feather name="search" size={15} color={colors.textTertiary} />
               <TextInput
                 ref={searchInputRef}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                onSubmitEditing={() => recordRecentSearch(searchQuery)}
+                value={searchInputDraft}
+                onChangeText={(text) => commitSearchQuery(text)}
+                onSubmitEditing={() => {
+                  commitSearchQuery(searchInputDraft, true);
+                  recordRecentSearch(searchInputDraft);
+                }}
                 placeholder={
                   isCrossJournalSearch
                     ? 'Search all journals…'
@@ -2416,8 +3100,8 @@ export function JournalScreen(): ReactNode {
               />
               {semanticSearching ? (
                 <ActivityIndicator size="small" color={colors.accent} />
-              ) : searchQuery.length > 0 ? (
-                <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+              ) : searchInputDraft.length > 0 ? (
+                <Pressable onPress={() => commitSearchQuery('', true)} hitSlop={8}>
                   <Feather name="x" size={16} color={colors.textTertiary} />
                 </Pressable>
               ) : null}
@@ -2454,7 +3138,7 @@ export function JournalScreen(): ReactNode {
           ) : null}
 
           {/* Recent searches when query empty (#19) */}
-          {searchVisible && searchQuery.trim().length === 0 && recentSearches.length > 0 ? (
+          {searchVisible && searchInputDraft.trim().length === 0 && recentSearches.length > 0 ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -2466,7 +3150,7 @@ export function JournalScreen(): ReactNode {
                   key={q}
                   onPress={() => {
                     hapticSelection();
-                    setSearchQuery(q);
+                    commitSearchQuery(q, true);
                   }}
                   style={styles.recentChip}
                   accessibilityRole="button"
@@ -2854,6 +3538,13 @@ export function JournalScreen(): ReactNode {
               </View>
               <TextInput
                 value={pageTitleDraft}
+                onFocus={() => {
+                  flushAllDrafts();
+                  cancelPendingCaretScroll();
+                  setEditorFocusedSessionId(null);
+                  setAutocompleteToken(null);
+                  blur();
+                }}
                 onChangeText={setPageTitleDraft}
                 onBlur={() => {
                   const trimmed = pageTitleDraft.trim() || 'Untitled page';
@@ -2886,14 +3577,19 @@ export function JournalScreen(): ReactNode {
             const canDirectEdit =
               !selectionMode && !isCrossJournalSearch && !isActiveJournalArchived;
 
-            // Compute same-day segment counts for same-day timestamps (#15) & reorder handles (#40)
+            // Single O(N) pass for same-day counts & first-segment-by-date lookup
             const dayCounts = new Map<string, number>();
+            const firstSegByDate = new Map<string, JournalSegment>();
             for (const s of windowedSegments) {
               if (!s.parent_date) continue;
               dayCounts.set(s.parent_date, (dayCounts.get(s.parent_date) ?? 0) + 1);
+              if (!firstSegByDate.has(s.parent_date)) {
+                firstSegByDate.set(s.parent_date, s);
+              }
             }
 
-            const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+            const handleScrollListener = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+              markUserInteraction();
               const y = e.nativeEvent.contentOffset.y;
               const contentH = e.nativeEvent.contentSize.height;
               const vpH = e.nativeEvent.layoutMeasurement.height;
@@ -2901,32 +3597,128 @@ export function JournalScreen(): ReactNode {
               contentHeightRef.current = contentH;
               if (vpH > 0) viewportHeightRef.current = vpH;
 
-              // Update sticky pinned day header (#1) only when it changes
+              // O(log D) binary search over sorted dividers -> updates isolated chrome store only
               if (!omitDateDividers) {
-                let candidate: string | null = null;
-                if (y > 36 && dateDividerYRef.current.size > 0) {
-                  let bestY = -Infinity;
-                  for (const [dt, dy] of dateDividerYRef.current.entries()) {
-                    if (dy <= y + 18 && dy >= bestY) {
-                      bestY = dy;
-                      candidate = dt;
+                const divs = sortedDividersRef.current;
+                let activeIdx = -1;
+                if (y > 36 && divs.length > 0) {
+                  const target = y + 18;
+                  let lo = 0;
+                  let hi = divs.length - 1;
+                  while (lo <= hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (divs[mid].y <= target) {
+                      activeIdx = mid;
+                      lo = mid + 1;
+                    } else {
+                      hi = mid - 1;
                     }
                   }
                 }
-                setPinnedDate((prev) => (prev === candidate ? prev : candidate));
+                const currDiv = activeIdx >= 0 ? divs[activeIdx] : null;
+                const nextDiv =
+                  activeIdx >= 0 && activeIdx + 1 < divs.length
+                    ? divs[activeIdx + 1]
+                    : null;
+                const candidate = currDiv ? currDiv.date : null;
+                useJournalChromeStore.getState().updatePinned({
+                  pinnedDate: candidate,
+                  nextPinnedDate: nextDiv ? nextDiv.date : null,
+                  nextDividerY: nextDiv ? nextDiv.y : null,
+                  pinnedSummary: candidate
+                    ? (dayMediaSummaryByDate.get(candidate) ?? null)
+                    : null,
+                });
               }
 
-              // Floating "↓ Today" pill (#2)
+              // Floating "↓ Today" pill (#2) with separate show/hide hysteresis thresholds
               if (!isBinderJournal && !isSearchActive && vpH > 0) {
                 const distFromBottom = contentH - (y + vpH);
-                const shouldShow = distFromBottom > Math.max(240, vpH * 0.85);
-                setShowJumpToToday((prev) => (prev === shouldShow ? prev : shouldShow));
-              } else {
-                setShowJumpToToday((prev) => (prev ? false : prev));
+                const showThreshold = Math.max(260, vpH * 0.9);
+                const hideThreshold = Math.max(160, vpH * 0.6);
+                let nextShow = todayPillShownRef.current;
+                if (!nextShow && distFromBottom > showThreshold) nextShow = true;
+                else if (nextShow && distFromBottom < hideThreshold) nextShow = false;
+                if (nextShow !== todayPillShownRef.current) {
+                  todayPillShownRef.current = nextShow;
+                  useJournalChromeStore.getState().setShowJumpToToday(nextShow);
+                }
+              } else if (todayPillShownRef.current) {
+                todayPillShownRef.current = false;
+                useJournalChromeStore.getState().setShowJumpToToday(false);
               }
+
+              // Bidirectional bounded viewport windowing
+              updateViewportSliceForScroll(y, vpH);
             };
 
-            const pinnedSummary = pinnedDate ? dayMediaSummaryByDate.get(pinnedDate) : undefined;
+            const onNativeScroll = Animated.event(
+              [{ nativeEvent: { contentOffset: { y: scrollYAnim } } }],
+              { useNativeDriver: true, listener: handleScrollListener }
+            );
+
+            // Compute bounded window [winStart, winEnd] keeping active editor,
+            // autoFocus target, and pending jump target always mounted.
+            const totalItems = items.length;
+            const shouldWindow = totalItems > STREAM_WINDOW_STEP + JOURNAL_WINDOW_OVERSCAN * 2;
+            let winStart = shouldWindow ? Math.max(0, Math.min(vpSlice.start, totalItems)) : 0;
+            let winEnd = shouldWindow ? Math.max(winStart, Math.min(vpSlice.end, totalItems)) : totalItems;
+            if (shouldWindow) {
+              const pinnedIds = [activeSegmentId, autoFocusSegmentId, pendingScrollSegmentId].filter(
+                (v): v is string => Boolean(v)
+              );
+              for (const pid of pinnedIds) {
+                const pIdx = items.findIndex((it) => it.kind === 'segment' && it.segment.id === pid);
+                if (pIdx >= 0) {
+                  if (pIdx < winStart) winStart = Math.max(0, pIdx - 2);
+                  if (pIdx >= winEnd) winEnd = Math.min(totalItems, pIdx + 3);
+                }
+              }
+              // Avoid splitting a consecutive photo collage across window edges.
+              while (winStart > 0) {
+                const prev = items[winStart - 1];
+                const curr = items[winStart];
+                if (
+                  prev?.kind === 'segment' &&
+                  curr?.kind === 'segment' &&
+                  prev.segment.segment_type === 'photo' &&
+                  curr.segment.segment_type === 'photo' &&
+                  prev.segment.parent_date === curr.segment.parent_date
+                ) {
+                  winStart -= 1;
+                } else {
+                  break;
+                }
+              }
+              while (winEnd < totalItems) {
+                const last = items[winEnd - 1];
+                const next = items[winEnd];
+                if (
+                  last?.kind === 'segment' &&
+                  next?.kind === 'segment' &&
+                  last.segment.segment_type === 'photo' &&
+                  next.segment.segment_type === 'photo' &&
+                  last.segment.parent_date === next.segment.parent_date
+                ) {
+                  winEnd += 1;
+                } else {
+                  break;
+                }
+              }
+            }
+            const estimateListItemHeight = (it: ListItem): number =>
+              it.kind === 'segment'
+                ? (itemHeightRef.current.get(it.segment.id) ?? ESTIMATED_ITEM_HEIGHT)
+                : it.kind === 'date_divider'
+                  ? 44
+                  : 88;
+            let topSpacerHeight = 0;
+            let bottomSpacerHeight = 0;
+            if (shouldWindow) {
+              for (let i = 0; i < winStart; i++) topSpacerHeight += estimateListItemHeight(items[i]);
+              for (let i = winEnd; i < totalItems; i++) bottomSpacerHeight += estimateListItemHeight(items[i]);
+            }
+            const renderedItems = shouldWindow ? items.slice(winStart, winEnd) : items;
 
             return (
               <View
@@ -2941,50 +3733,19 @@ export function JournalScreen(): ReactNode {
                   }
                 }}
               >
-                {/* ── Quiet Saved pulse (#28) ────────────────────────── */}
-                {showSavedPulse ? (
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[
-                      styles.savedPulseWrap,
-                      { opacity: reducedMotion ? 1 : savedPulseOpacity },
-                    ]}
-                  >
-                    <Feather name="check" size={11} color={colors.accent} />
-                    <Text style={styles.savedPulseText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
-                      Saved
-                    </Text>
-                  </Animated.View>
-                ) : null}
+                {/* ── Quiet Saved pulse (#28) — isolated leaf component ── */}
+                <JournalSaveBadge />
 
                 {/* ── Sticky Pinned Day Header (#1, #17, #50) ────────── */}
-                {!omitDateDividers && !zenMode && pinnedDate ? (
-                  <Pressable
-                    onPress={() => {
-                      hapticSelection();
-                      setCalendarOpen(true);
-                    }}
-                    style={styles.pinnedHeaderBar}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Pinned date ${formatDateLabel(pinnedDate)}. Tap to jump to date.`}
-                  >
-                    <Text style={styles.pinnedHeaderText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
-                      {formatDateLabel(pinnedDate)}
-                    </Text>
-                    {pinnedSummary ? (
-                      <Text
-                        style={styles.pinnedHeaderMeta}
-                        maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
-                      >
-                        · {pinnedSummary}
-                      </Text>
-                    ) : null}
-                    <Feather name="calendar" size={12} color={colors.textTertiary} style={{ marginLeft: 4 }} />
-                  </Pressable>
-                ) : null}
+                <JournalPinnedHeader
+                  visible={!omitDateDividers && !zenMode}
+                  scrollYAnim={scrollYAnim}
+                  formatDateLabel={formatDateLabel}
+                  onPressCalendar={() => setCalendarOpen(true)}
+                />
 
-                <ScrollView
-                  ref={scrollViewRef}
+                <Animated.ScrollView
+                  ref={scrollViewRef as never}
                   style={styles.listFlex}
                   contentContainerStyle={[
                     styles.listContent,
@@ -2993,7 +3754,13 @@ export function JournalScreen(): ReactNode {
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
                   scrollEventThrottle={16}
-                  onScroll={handleScroll}
+                  onScroll={onNativeScroll}
+                  onScrollBeginDrag={() => {
+                    cancelPendingCaretScroll();
+                    cancelPendingJump();
+                    cancelPendingAnchorRestore();
+                    closeActiveSwipeableRow();
+                  }}
                   onScrollEndDrag={persistCurrentScrollPosition}
                   onMomentumScrollEnd={persistCurrentScrollPosition}
                   onContentSizeChange={(_w, h) => {
@@ -3095,17 +3862,23 @@ export function JournalScreen(): ReactNode {
                     />
                   ) : null}
 
-                  {items.map((item, index) => {
+                  {topSpacerHeight > 0 ? <View style={{ height: topSpacerHeight }} /> : null}
+
+                  {renderedItems.map((item, localIdx) => {
+                    const index = winStart + localIdx;
                     if (item.kind === 'date_divider') {
-                      const firstSegOfDay = windowedSegments.find(
-                        (s) => s.parent_date === item.parentDate
-                      );
+                      const firstSegOfDay = firstSegByDate.get(item.parentDate);
                       const summaryBadge = dayMediaSummaryByDate.get(item.parentDate);
                       return (
                         <View
-                          key={`dd-${item.parentDate}-${index}`}
+                          key={`dd-${item.parentDate}`}
                           onLayout={(e) => {
-                            dateDividerYRef.current.set(item.parentDate, e.nativeEvent.layout.y);
+                            const y = e.nativeEvent.layout.y;
+                            const prev = dateDividerYRef.current.get(item.parentDate);
+                            if (prev === undefined || Math.abs(prev - y) >= 1) {
+                              dateDividerYRef.current.set(item.parentDate, y);
+                              rebuildSortedDividers();
+                            }
                           }}
                         >
                           <Pressable
@@ -3283,7 +4056,12 @@ export function JournalScreen(): ReactNode {
                                 run.some((r) => r.seg.id === flashSegmentId) && styles.segmentFlash,
                               ]}
                               onLayout={(e) => {
-                                itemYRef.current.set(seg.id, e.nativeEvent.layout.y);
+                                const y = e.nativeEvent.layout.y;
+                                const h = e.nativeEvent.layout.height;
+                                for (const entry of run) {
+                                  itemYRef.current.set(entry.seg.id, y);
+                                  if (h > 0) itemHeightRef.current.set(entry.seg.id, h);
+                                }
                               }}
                             >
                               <View style={styles.collageCard}>
@@ -3425,16 +4203,31 @@ export function JournalScreen(): ReactNode {
                             colors={colors}
                             showPlaceholder={!showEmptyPrompt}
                             shouldAutoFocus={autoFocusSegmentId === seg.id}
+                            initialCursorPos={
+                              activeSegmentId === seg.id ? initialCursorPosition : null
+                            }
+                            focusSessionId={focusSessionId}
                             smartTypography={smartTypography}
                             onAutoFocusConsumed={handleAutoFocusConsumed}
                             registerHandle={registerInputHandle}
                             onSyncText={handleChangeText}
-                            onFocusSegment={(id) => {
-                              if (useFocusStore.getState().activeSegmentId !== id) {
+                            onFocusSegment={(id, sid) => {
+                              const st = useFocusStore.getState();
+                              if (st.activeSegmentId !== id) {
                                 focusSegment(id, undefined);
+                                setEditorFocusedSessionId(useFocusStore.getState().focusSessionId);
+                              } else {
+                                setEditorFocusedSessionId(sid ?? st.focusSessionId);
                               }
                             }}
-                            onBlurSegment={() => {}}
+                            onBlurSegment={(_id, sid) => {
+                              const currentSid = useFocusStore.getState().focusSessionId;
+                              if (sid !== undefined && sid !== currentSid) return;
+                              cancelPendingCaretScroll();
+                              setEditorFocusedSessionId(null);
+                              setAutocompleteToken(null);
+                              blur(sid);
+                            }}
                             onBackspaceAtStart={(id) => handleBackspace(id, 0)}
                             onCaretPositionY={handleCaretPositionY}
                             onAutocompleteChange={(id, token) => {
@@ -3454,8 +4247,9 @@ export function JournalScreen(): ReactNode {
                     }
 
                     // Focus-gated at-rest rich renderer with swipe actions (#20, #31–#33, #39)
-                    const richRow = (
-                      <RichJournalSegmentView
+                    return (
+                      <JournalRichTextRow
+                        key={`seg-${seg.id}`}
                         segment={seg}
                         fontSize={readingStyle.fontSize ?? 18}
                         lineHeight={readingStyle.lineHeight ?? 28}
@@ -3466,98 +4260,50 @@ export function JournalScreen(): ReactNode {
                         isToday={seg.parent_date === todayDate}
                         highlightQuery={searchQuery.trim() || undefined}
                         isActiveSearchMatch={activeSearchMatchId === seg.id}
-                        onPressEdit={(id) => {
-                          if (selectionMode) {
-                            toggleSelectSegment(id);
-                            return;
-                          }
-                          if (isCrossJournalSearch) {
-                            handleJumpToSearchHit(seg);
-                            return;
-                          }
-                          if (isActiveJournalArchived) return;
-                          focusSegment(id, (seg.text ?? '').length);
-                          setAutoFocusSegmentId(id);
-                        }}
-                        onLongPressMenu={(target) => {
-                          setSegmentMenuMode('actions');
-                          setSegmentMenuTarget(target);
-                        }}
+                        canDirectEdit={canDirectEdit}
+                        isSelected={isSelected}
+                        selectionMode={selectionMode}
+                        showReorder={isBinderJournal || sameDayCount > 1}
+                        provenanceLabel={provenanceLabel}
+                        isFlashing={flashSegmentId === seg.id}
+                        styles={styles}
+                        onLayoutItem={handleLayoutSegmentItem}
+                        onPressEdit={handleRowPressEdit}
+                        onLongPressMenu={handleRowLongPressMenu}
                         onToggleCheckbox={handleToggleCheckbox}
-                        onPressScriptureRef={(ref) => setVersePreviewRef(ref)}
-                        onPressTag={(tag) => {
-                          setActiveTagFilter(tag);
-                          setSearchVisible(true);
-                        }}
-                        onPressMention={(name) => {
-                          const found = allPeople.find(
-                            (p) => p.name.toLowerCase() === name.toLowerCase()
-                          );
-                          if (found) {
-                            setFilterPerson(found);
-                            setSearchVisible(true);
-                          } else {
-                            setSearchQuery(name);
-                            setSearchVisible(true);
-                          }
-                        }}
+                        onPressScriptureRef={handleRowPressScriptureRef}
+                        onPressTag={handleRowPressTag}
+                        onPressMention={handleRowPressMention}
+                        onToggleStar={handleRowToggleStar}
+                        onRequestMove={handleRowRequestMove}
+                        onRequestDelete={handleRowRequestDelete}
+                        onToggleSelect={handleRowToggleSelect}
+                        onMoveOrder={handleRowMoveOrder}
+                        onJumpProvenance={handleRowJumpProvenance}
                       />
                     );
-
-                    return (
-                      <View
-                        key={`seg-${seg.id}`}
-                        style={[
-                          styles.segmentSpacer,
-                          flashSegmentId === seg.id && styles.segmentFlash,
-                        ]}
-                        onLayout={(e) => {
-                          itemYRef.current.set(seg.id, e.nativeEvent.layout.y);
-                        }}
-                      >
-                        {wrapSelectable(
-                          canDirectEdit ? (
-                            <SwipeableRow
-                              leftAction={{
-                                label: seg.starred ? 'Unstar' : 'Star',
-                                icon: 'star',
-                                color: colors.resonance,
-                                onPress: () => {
-                                  void toggleSegmentStar(seg.id).then((starred) => {
-                                    showToast({
-                                      message: starred ? 'Starred entry' : 'Removed star',
-                                      durationMs: 1600,
-                                    });
-                                  });
-                                },
-                              }}
-                              rightActions={[
-                                {
-                                  label: 'Move',
-                                  icon: 'corner-up-right',
-                                  color: colors.accent,
-                                  onPress: () => {
-                                    setSelectedIds(new Set([seg.id]));
-                                    setMoveSheetOpen(true);
-                                  },
-                                },
-                                {
-                                  label: 'Delete',
-                                  icon: 'trash-2',
-                                  color: colors.danger,
-                                  onPress: () => void handleSoftDeleteSegmentList([seg.id]),
-                                },
-                              ]}
-                            >
-                              {richRow}
-                            </SwipeableRow>
-                          ) : (
-                            richRow
-                          )
-                        )}
-                      </View>
-                    );
                   })}
+
+                  {bottomSpacerHeight > 0 ? <View style={{ height: bottomSpacerHeight }} /> : null}
+
+                  {hiddenSearchResultsCount > 0 ? (
+                    <View style={styles.loadEarlierWrap}>
+                      <Pressable
+                        onPress={() => setSearchResultCap((c) => c + SEARCH_RESULT_INITIAL_CAP)}
+                        style={({ pressed }) => [
+                          styles.loadEarlierBtn,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Show more search results, ${hiddenSearchResultsCount} more`}
+                      >
+                        <Feather name="chevron-down" size={15} color={colors.accent} />
+                        <Text style={styles.loadEarlierText}>
+                          Show more results ({hiddenSearchResultsCount} more)
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
 
                   <Pressable
                     onPress={handleEmptyAreaPress}
@@ -3572,34 +4318,24 @@ export function JournalScreen(): ReactNode {
                       <Text style={styles.continueWritingText}>Continue writing…</Text>
                     ) : null}
                   </Pressable>
-                </ScrollView>
+                </Animated.ScrollView>
 
                 {/* ── Right-edge fast-scroll date scrubber (#18) ─────── */}
                 {!isBinderJournal && !selectionMode && !zenMode && !isSearchActive ? (
-                  <JournalDateScrubber
+                  <ConnectedJournalDateScrubber
                     dates={streamDates}
-                    activeDate={pinnedDate ?? streamDates[streamDates.length - 1] ?? null}
+                    fallbackDate={streamDates[0] ?? null}
                     onSelectDate={handleJumpToDate}
                   />
                 ) : null}
 
-                {/* ── Floating "↓ Today" pill (#2) ───────────────────── */}
-                {showJumpToToday && !zenMode && !selectionMode && keyboardHeight === 0 ? (
-                  <Pressable
-                    onPress={() => {
-                      hapticSelection();
-                      scrollViewRef.current?.scrollToEnd({ animated: !reducedMotion });
-                    }}
-                    style={({ pressed }) => [styles.jumpTodayPill, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Jump to today"
-                  >
-                    <Feather name="arrow-down" size={13} color={colors.accent} />
-                    <Text style={styles.jumpTodayText} maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}>
-                      Today
-                    </Text>
-                  </Pressable>
-                ) : null}
+                {/* ── Floating "↓ Today" pill (#2) — isolated leaf ────── */}
+                <JournalTodayPill
+                  allowed={!zenMode && !selectionMode && keyboardHeight === 0}
+                  onPressToday={() => {
+                    scrollViewRef.current?.scrollToEnd({ animated: !reducedMotion });
+                  }}
+                />
 
                 {showEmptyPrompt && (
                   <View style={styles.emptyOverlay} pointerEvents="box-none">
@@ -3635,6 +4371,12 @@ export function JournalScreen(): ReactNode {
       )}
 
       {/* ── Selection Bar OR Keyboard Formatting Bar OR Capture Bar ── */}
+      <VoiceRecorderHost
+        onMediaAdded={() => {
+          scrollViewRef.current?.scrollToEnd({ animated: !reducedMotion });
+        }}
+      />
+
       {selectionMode ? (
         <ScrollView
           horizontal
@@ -3700,13 +4442,21 @@ export function JournalScreen(): ReactNode {
             <Text style={styles.deleteActionText}>Delete</Text>
           </Pressable>
         </ScrollView>
-      ) : keyboardHeight > 0 && activeSegmentId && !showingBinderIndex && !isActiveJournalArchived ? (
+      ) : keyboardHeight > 0 &&
+        activeSegmentId &&
+        editorFocusedSessionId != null &&
+        !searchVisible &&
+        !showingBinderIndex &&
+        !isActiveJournalArchived ? (
         <JournalKeyboardBar
           canUndo={activeUndoState.canUndo}
           canRedo={activeUndoState.canRedo}
           autocompleteToken={autocompleteToken}
           existingTags={existingTags}
           people={allPeople}
+          onBarHeightChange={(h) => {
+            keyboardBarHeightRef.current = h;
+          }}
           onUndo={() => getActiveHandle()?.undo()}
           onRedo={() => getActiveHandle()?.redo()}
           onToggleBullet={() => getActiveHandle()?.toggleLinePrefix('- ')}
@@ -3721,6 +4471,8 @@ export function JournalScreen(): ReactNode {
           onPickPerson={handlePickAutocompletePerson}
           onDone={() => {
             flushAllDrafts();
+            cancelPendingCaretScroll();
+            setEditorFocusedSessionId(null);
             blur();
             setAutocompleteToken(null);
             Keyboard.dismiss();
@@ -3802,12 +4554,11 @@ export function JournalScreen(): ReactNode {
       />
 
       {/* ── Calendar & Writing Rhythm Sheet (#17, #46) ────────────── */}
-      <JournalCalendarModal
+      <ConnectedJournalCalendarModal
         visible={calendarOpen}
         onClose={() => setCalendarOpen(false)}
         segments={activeJournalSegments}
         todayDate={todayDate}
-        activeDate={pinnedDate ?? todayDate}
         onJumpToDate={handleJumpToDate}
       />
 

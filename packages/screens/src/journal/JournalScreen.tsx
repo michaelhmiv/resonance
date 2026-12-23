@@ -6,7 +6,7 @@
  * Resonance is curation, not generation — no AI-written content.
  */
 
-import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
+import { memo, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -25,6 +25,71 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 
+const INITIAL_HISTORY_PAGE_SIZE = 25;
+
+function generateUuidV4(): string {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function normalizeCachedTimestamp(val: unknown): number {
+  if (typeof val === 'number') {
+    return val < 10_000_000_000 ? val * 1000 : val;
+  }
+  if (typeof val === 'string') {
+    const parsed = new Date(val).getTime();
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Date.now();
+}
+
+function normalizeCachedSegments(raw: unknown[] | undefined): JournalSegment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry, index) => {
+    const e = entry as Record<string, unknown>;
+    const createdMs = normalizeCachedTimestamp(e.created_at);
+    const updatedMs = normalizeCachedTimestamp(e.updated_at ?? e.created_at);
+    return {
+      id: String(e.id ?? generateUuidV4()),
+      created_at: createdMs,
+      updated_at: updatedMs,
+      segment_type: (typeof e.segment_type === 'string' ? e.segment_type : 'text') as JournalSegment['segment_type'],
+      text: typeof e.text === 'string' ? e.text : '',
+      position_index: typeof e.position_index === 'number' ? e.position_index : index,
+      parent_date:
+        typeof e.parent_date === 'string'
+          ? e.parent_date
+          : new Date(createdMs).toISOString().slice(0, 10),
+    };
+  });
+}
+
+/**
+ * Strip only the submitted prefix from newer typing so sentences typed while a
+ * save request is in flight are preserved verbatim.
+ */
+export function reconcileComposerAfterSave(
+  latestText: string,
+  latestRev: number,
+  submittedText: string,
+  submittedRev: number
+): string {
+  if (latestRev === submittedRev) return '';
+  if (latestText === submittedText) return '';
+  const trimmedLatestStart = latestText.trimStart();
+  const trimmedSubmitted = submittedText.trim();
+  if (trimmedLatestStart.startsWith(trimmedSubmitted)) {
+    return trimmedLatestStart.slice(trimmedSubmitted.length).replace(/^[ \t\r\n]+/, '');
+  }
+  return latestText;
+}
+
 interface VerseOfDay {
   book: string;
   chapter: number;
@@ -42,70 +107,180 @@ interface JournalScreenProps {
   onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
 }
 
+interface HistoryListProps {
+  segments: JournalSegment[];
+  resonanceMap: Record<string, ResonanceResult>;
+  loadingResonance: Set<string>;
+  expandedFootnotes: Set<string>;
+  onToggleFootnote: (segId: string, text: string) => void;
+  onNavigateToBook?: (bookId: string, chapter?: number, verse?: number) => void;
+  visibleCount: number;
+  onLoadMore: () => void;
+  styles: ReturnType<typeof createStyles>;
+  accentColor: string;
+}
+
+const HistoryList = memo(function HistoryList({
+  segments,
+  resonanceMap,
+  loadingResonance,
+  expandedFootnotes,
+  onToggleFootnote,
+  onNavigateToBook,
+  visibleCount,
+  onLoadMore,
+  styles,
+  accentColor,
+}: HistoryListProps): ReactNode {
+  const shown = segments.slice(0, visibleCount);
+  const remaining = segments.length - shown.length;
+
+  if (segments.length === 0) {
+    return (
+      <Text style={styles.emptyText}>
+        Your journal is empty. Write what's on your heart — resonance will find matching Scripture and voices.
+      </Text>
+    );
+  }
+
+  return (
+    <>
+      {shown.map((seg) => {
+        const hasResonance = resonanceMap[seg.id];
+        const isLoading = loadingResonance.has(seg.id);
+        const isExpanded = expandedFootnotes.has(seg.id);
+
+        return (
+          <View key={seg.id}>
+            <View style={styles.entryRow}>
+              <View style={styles.entryBody}>
+                <Text style={styles.entryText}>{seg.text}</Text>
+              </View>
+              <View style={styles.entryActions}>
+                <Pressable
+                  onPress={() => onToggleFootnote(seg.id, seg.text!)}
+                  style={({ pressed }) => [
+                    styles.footnoteBtn,
+                    isExpanded && styles.footnoteBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Show matching passages"
+                  accessibilityState={{ expanded: isExpanded }}
+                >
+                  <Text style={[styles.footnoteMark, isExpanded && styles.footnoteMarkActive]}>
+                    ✦
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {isExpanded && (
+              <View style={styles.footnoteCards}>
+                {isLoading ? (
+                  <View style={styles.resonanceHint}>
+                    <ActivityIndicator size="small" color={accentColor} />
+                    <Text style={styles.resonanceText}>Finding resonance…</Text>
+                  </View>
+                ) : hasResonance ? (
+                  <ResonanceCardGroup result={hasResonance} onNavigateToBook={onNavigateToBook} />
+                ) : (
+                  <Text style={styles.resonanceText}>No matching passages found.</Text>
+                )}
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {remaining > 0 ? (
+        <Pressable
+          onPress={onLoadMore}
+          style={({ pressed }) => [styles.loadMoreBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.loadMoreText}>
+            Show earlier entries ({remaining} more)
+          </Text>
+        </Pressable>
+      ) : null}
+    </>
+  );
+});
+
 export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScreenProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dataLayer = useDataLayer();
-  // Read both lists from cache synchronously. If the user previously visited
-  // this tab, the journal entries and verse-of-day paint on the first render
-  // — no spinner flash, no "loading" state. The effect below refreshes the
-  // cache in the background and only re-renders if data actually changed.
-  // NOTE: the API returns `{ entries: [...] }`; loadSegments() unwraps it.
-  // The cache stores the raw response, so we unwrap here too.
+
   const [segments, setSegments] = useState<JournalSegment[]>(() => {
-    const cached = getCachedSync<{ entries: JournalSegment[] }>('/api/journal/entries');
-    return cached?.entries ?? [];
+    const cached = getCachedSync<{ entries: unknown[] }>('/api/journal/entries');
+    return normalizeCachedSegments(cached?.entries);
   });
   const [verseOfDay, setVerseOfDay] = useState<VerseOfDay | null>(() => {
     return getCachedSync<VerseOfDay>('/api/bible/verse-of-day');
   });
-  // How many of the user's past journal entries are semantically close
-  // to today's verse. Surfaced under the verse card so the "resonance"
-  // between the two is visible at a glance — verse and entries stop
-  // looking like unrelated things stacked vertically.
   const [verseEchoCount, setVerseEchoCount] = useState<number | null>(null);
   const [currentText, setCurrentText] = useState('');
-  // Start in "loading" only if the cache was cold (we have no segments and no
-  // verse yet). If the cache was warm, the first render already shows content
-  // and we don't want to flash a spinner.
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(INITIAL_HISTORY_PAGE_SIZE);
   const [loading, setLoading] = useState(() => {
-    const cachedSegs = getCachedSync<{ entries: JournalSegment[] }>('/api/journal/entries');
+    const cachedSegs = getCachedSync<{ entries: unknown[] }>('/api/journal/entries');
     const cachedVod = getCachedSync<VerseOfDay>('/api/bible/verse-of-day');
     return !cachedSegs && !cachedVod;
   });
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Revision tracking & idempotent retry ID for the composer
+  const composerRevRef = useRef(0);
+  const currentTextRef = useRef('');
+  const savingRef = useRef(false);
+  const pendingRequestIdRef = useRef<string | null>(null);
+  const pendingSubmittedIdsRef = useRef<Set<string>>(new Set());
+  const loadSeqRef = useRef(0);
 
   // Per-entry resonance — keyed by segment ID
   const [resonanceMap, setResonanceMap] = useState<Record<string, ResonanceResult>>({});
-  // Which entries are currently loading resonance
   const [loadingResonance, setLoadingResonance] = useState<Set<string>>(new Set());
-  // Which entries have expanded ✦ footnotes
   const [expandedFootnotes, setExpandedFootnotes] = useState<Set<string>>(new Set());
 
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
+  const handleChangeText = useCallback((nextText: string) => {
+    composerRevRef.current += 1;
+    currentTextRef.current = nextText;
+    setCurrentText(nextText);
+    if (saveError) setSaveError(null);
+  }, [saveError]);
+
   useEffect(() => {
+    const seq = ++loadSeqRef.current;
     const load = async () => {
       try {
         const segs = await dataLayer.loadSegments();
-        setSegments(segs);
+        if (seq !== loadSeqRef.current) return;
+        setSegments((prev) => {
+          // Preserve any optimistically saved entries from this session not yet reflected in the response.
+          if (pendingSubmittedIdsRef.current.size === 0) return segs;
+          const loadedIds = new Set(segs.map((s) => s.id));
+          const missing = prev.filter(
+            (s) => pendingSubmittedIdsRef.current.has(s.id) && !loadedIds.has(s.id)
+          );
+          return missing.length > 0 ? [...missing, ...segs] : segs;
+        });
         if (fetchVerseOfDay) {
           const vod = await fetchVerseOfDay();
-          if (vod) setVerseOfDay(vod);
+          if (seq === loadSeqRef.current && vod) setVerseOfDay(vod);
         }
       } catch (err) {
         console.error('[Journal] load failed:', err);
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) setLoading(false);
       }
     };
-    load();
+    void load();
   }, [dataLayer, fetchVerseOfDay]);
 
-  // After verse of the day + segments are both in, count how many of the
-  // user's past entries share a concept with the verse. Surfaces the
-  // connection visibly under the verse card so verse and entries stop
-  // looking like two unrelated things stacked vertically.
   useEffect(() => {
     let cancelled = false;
     if (!verseOfDay) return;
@@ -121,8 +296,13 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
     return () => { cancelled = true; };
   }, [dataLayer, verseOfDay]);
 
+  const resonanceMapRef = useRef(resonanceMap);
+  resonanceMapRef.current = resonanceMap;
+  const loadingResonanceRef = useRef(loadingResonance);
+  loadingResonanceRef.current = loadingResonance;
+
   const loadResonance = useCallback(async (segId: string, text: string) => {
-    if (resonanceMap[segId] || loadingResonance.has(segId)) return;
+    if (resonanceMapRef.current[segId] || loadingResonanceRef.current.has(segId)) return;
     setLoadingResonance(prev => new Set(prev).add(segId));
     try {
       const data = await dataLayer.findResonance(text, segId);
@@ -136,12 +316,7 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
         return next;
       });
     }
-  }, [dataLayer, resonanceMap, loadingResonance]);
-
-  // Do not auto-expand or auto-load resonance on first paint. The ✦ controls
-  // remain visible for every entry, but the expensive /api/resonance path only
-  // starts after an explicit user tap. This keeps the Journal page itself fast
-  // even when the HNSW index/container is cold.
+  }, [dataLayer]);
 
   const toggleFootnote = useCallback((segId: string, text: string) => {
     setExpandedFootnotes(prev => {
@@ -150,48 +325,75 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
         next.delete(segId);
       } else {
         next.add(segId);
-        // Lazy-load resonance on first expand
-        loadResonance(segId, text);
+        void loadResonance(segId, text);
       }
       return next;
     });
   }, [loadResonance]);
 
+  const handleLoadMoreHistory = useCallback(() => {
+    setVisibleHistoryCount((c) => c + INITIAL_HISTORY_PAGE_SIZE);
+  }, []);
+
   const handleSave = useCallback(async () => {
-    if (currentText.trim().length === 0) return;
+    if (savingRef.current) return;
+    const submittedText = currentTextRef.current;
+    const trimmed = submittedText.trim();
+    if (trimmed.length === 0) return;
+
+    const submittedRev = composerRevRef.current;
+    const clientRequestId = pendingRequestIdRef.current ?? generateUuidV4();
+    pendingRequestIdRef.current = clientRequestId;
+
+    savingRef.current = true;
     setSaving(true);
+    setSaveError(null);
     try {
       const now = Date.now();
-      const segId = `${now}-${Math.random().toString(36).slice(2, 10)}`;
       const segment: JournalSegment = {
-        id: segId,
+        id: clientRequestId,
         created_at: now,
         updated_at: now,
         segment_type: 'text',
-        text: currentText.trim(),
+        text: trimmed,
         position_index: 0,
         parent_date: new Date(now).toISOString().slice(0, 10),
       };
 
-      // Save to backend — Supabase generates the real UUID.
-      // Cast the response: saveSegment returns void in the interface but
-      // WebDataLayer actually resolves with the saved entry object.
       const saved = await (dataLayer.saveSegment(segment) as Promise<{ id: string } | undefined>);
-      const serverId = saved?.id ?? segId;
-
-      // Use server ID for state keying
+      const serverId = saved?.id ?? clientRequestId;
       const savedSegment: JournalSegment = { ...segment, id: serverId };
-      setSegments([savedSegment, ...segments]);
-      setCurrentText('');
+      pendingSubmittedIdsRef.current.add(serverId);
+      pendingRequestIdRef.current = null;
 
-      // Do not synchronously auto-load resonance on save. The durable event +
-      // queue architecture will precompute this later; until then, ✦ remains
-      // a user-triggered lazy load so saving never blocks on embeddings or a
-      // full vector scan.
+      setSegments((prev) => [savedSegment, ...prev.filter((s) => s.id !== serverId)]);
+
+      // Preserve any new text typed while the save request was in flight!
+      const remaining = reconcileComposerAfterSave(
+        currentTextRef.current,
+        composerRevRef.current,
+        submittedText,
+        submittedRev
+      );
+      currentTextRef.current = remaining;
+      setCurrentText(remaining);
+    } catch (err) {
+      // Keep draft and pendingRequestIdRef intact so retry is idempotent.
+      setSaveError(
+        err instanceof Error && err.message
+          ? `Could not save: ${err.message}. Your text is safe — tap Save to retry.`
+          : 'Could not save entry. Your text is safe — tap Save to retry.'
+      );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [currentText, segments, dataLayer]);
+  }, [dataLayer]);
+
+  const textSegs = useMemo(
+    () => segments.filter((s) => s.segment_type === 'text' && s.text),
+    [segments]
+  );
 
   if (loading) {
     return (
@@ -200,8 +402,6 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
       </View>
     );
   }
-
-  const textSegs = segments.filter(s => s.segment_type === 'text' && s.text);
 
   return (
     <ScrollView
@@ -223,10 +423,6 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
             <Text style={styles.verseCardText}>"{verseOfDay.text}"</Text>
             <Text style={styles.verseRef}>{verseOfDay.ref}</Text>
           </View>
-          {/* Connection between verse and entries. Without this, the verse
-              reads as a decorative header and the entries read as data —
-              two unrelated things stacked vertically. The line makes the
-              relationship visible. Hidden on cold load until we know. */}
           {verseEchoCount != null && verseEchoCount > 0 && (
             <Text style={styles.verseEchoLine}>
               Has echoed in {verseEchoCount} of your past entr{verseEchoCount === 1 ? 'y' : 'ies'}
@@ -235,80 +431,40 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
         </View>
       )}
 
-      {/* Past entries with ✦ resonance footnotes */}
-      {textSegs.map((seg) => {
-        const hasResonance = resonanceMap[seg.id];
-        const isLoading = loadingResonance.has(seg.id);
-        const isExpanded = expandedFootnotes.has(seg.id);
-
-        return (
-          <View key={seg.id}>
-            {/* Entry row */}
-            <View style={styles.entryRow}>
-              <View style={styles.entryBody}>
-                <Text style={styles.entryText}>{seg.text}</Text>
-              </View>
-              <View style={styles.entryActions}>
-                {/* ✦ footnote toggle */}
-                <Pressable
-                  onPress={() => toggleFootnote(seg.id, seg.text!)}
-                  style={({ pressed }) => [
-                    styles.footnoteBtn,
-                    isExpanded && styles.footnoteBtnActive,
-                    pressed && styles.pressed,
-                  ]}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel="Show matching passages"
-                  accessibilityState={{ expanded: isExpanded }}
-                >
-                  <Text style={[styles.footnoteMark, isExpanded && styles.footnoteMarkActive]}>
-                    ✦
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Expanded ✦ resonance cards */}
-            {isExpanded && (
-              <View style={styles.footnoteCards}>
-                {isLoading ? (
-                  <View style={styles.resonanceHint}>
-                    <ActivityIndicator size="small" color={colors.accent} />
-                    <Text style={styles.resonanceText}>Finding resonance…</Text>
-                  </View>
-                ) : hasResonance ? (
-                  <ResonanceCardGroup result={hasResonance} onNavigateToBook={onNavigateToBook} />
-                ) : (
-                  <Text style={styles.resonanceText}>No matching passages found.</Text>
-                )}
-              </View>
-            )}
-          </View>
-        );
-      })}
-
-      {/* Empty state */}
-      {textSegs.length === 0 && (
-        <Text style={styles.emptyText}>
-          Your journal is empty. Write what's on your heart — resonance will find matching Scripture and voices.
-        </Text>
-      )}
+      {/* Paged memoized history list (isolated from composer typing) */}
+      <HistoryList
+        segments={textSegs}
+        resonanceMap={resonanceMap}
+        loadingResonance={loadingResonance}
+        expandedFootnotes={expandedFootnotes}
+        onToggleFootnote={toggleFootnote}
+        onNavigateToBook={onNavigateToBook}
+        visibleCount={visibleHistoryCount}
+        onLoadMore={handleLoadMoreHistory}
+        styles={styles}
+        accentColor={colors.accent}
+      />
 
       {/* Editor */}
       <TextInput
         style={styles.editor}
         value={currentText}
-        onChangeText={setCurrentText}
+        onChangeText={handleChangeText}
         placeholder="Whatever is real…"
         placeholderTextColor={colors.placeholder}
         multiline
         textAlignVertical="top"
       />
 
+      {saveError ? (
+        <Text style={styles.saveErrorText} accessibilityRole="alert">
+          {saveError}
+        </Text>
+      ) : null}
+
       {currentText.trim().length > 0 && (
         <Pressable
-          onPress={handleSave}
+          onPress={() => void handleSave()}
           style={({ pressed }) => [
             styles.saveButton,
             pressed && styles.pressed,
@@ -316,7 +472,7 @@ export function JournalScreen({ fetchVerseOfDay, onNavigateToBook }: JournalScre
           disabled={saving}
           accessibilityRole="button"
         >
-          <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save entry'}</Text>
+          <Text style={styles.saveText}>{saving ? 'Saving…' : saveError ? 'Retry save' : 'Save entry'}</Text>
         </Pressable>
       )}
     </ScrollView>
@@ -590,6 +746,28 @@ function createStyles(colors: ThemeColors) {
       ...webFontWeight('600'),
       fontSize: 15,
       color: colors.surface,
+    },
+    saveErrorText: {
+      fontFamily: fontFamilies.sans,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.accent,
+      textAlign: 'right',
+    },
+    loadMoreBtn: {
+      alignSelf: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    loadMoreText: {
+      fontFamily: fontFamilies.sansMedium,
+      ...webFontWeight('500'),
+      fontSize: 13,
+      color: colors.textSecondary,
     },
     emptyText: {
       fontFamily: fontFamilies.serifItalic,

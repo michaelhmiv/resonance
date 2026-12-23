@@ -4,7 +4,7 @@
  * and driving a native-driver Animated.Value respecting `useReducedMotion()`.
  */
 
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Feather } from '@expo/vector-icons';
@@ -36,6 +36,16 @@ const RIGHT_ACTION_W = 74;
 const OPEN_THRESHOLD = 44;
 const QUICK_TRIGGER_THRESHOLD = 72;
 
+// Single-open-row coordinator so scrolling or swiping another row closes any open row.
+let activeCloseFn: (() => void) | null = null;
+export function closeActiveSwipeableRow(): void {
+  if (activeCloseFn) {
+    const fn = activeCloseFn;
+    activeCloseFn = null;
+    fn();
+  }
+}
+
 const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
 function getStyles(colors: ThemeColors) {
   let cached = stylesCache.get(colors);
@@ -58,68 +68,119 @@ export function SwipeableRow({
   const translateX = useRef(new Animated.Value(0)).current;
   const openSideRef = useRef<'none' | 'left' | 'right'>('none');
   const startOffsetRef = useRef(0);
+  const gestureEndedRef = useRef(false);
 
-  const rightMax = rightActions.length * RIGHT_ACTION_W;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+  const leftActionRef = useRef(leftAction);
+  leftActionRef.current = leftAction;
+  const rightActionsRef = useRef(rightActions);
+  rightActionsRef.current = rightActions;
 
-  const animateTo = (toValue: number, side: 'none' | 'left' | 'right') => {
-    openSideRef.current = side;
-    if (reducedMotion) {
-      translateX.setValue(toValue);
-      return;
+  const hasLeftAction = Boolean(leftAction);
+  const rightActionsCount = rightActions.length;
+  const rightMax = rightActionsCount * RIGHT_ACTION_W;
+  const rightMaxRef = useRef(rightMax);
+  rightMaxRef.current = rightMax;
+
+  const animateTo = useCallback(
+    (toValue: number, side: 'none' | 'left' | 'right') => {
+      openSideRef.current = side;
+      if (reducedMotionRef.current) {
+        translateX.setValue(toValue);
+        return;
+      }
+      Animated.spring(translateX, {
+        toValue,
+        useNativeDriver: true,
+        bounciness: 3,
+        speed: 20,
+      }).start();
+    },
+    [translateX]
+  );
+
+  const closeSelf = useCallback(() => {
+    if (openSideRef.current !== 'none') {
+      animateTo(0, 'none');
     }
-    Animated.spring(translateX, {
-      toValue,
-      useNativeDriver: true,
-      bounciness: 3,
-      speed: 20,
-    }).start();
-  };
+  }, [animateTo]);
+
+  useEffect(() => {
+    return () => {
+      if (activeCloseFn === closeSelf) {
+        activeCloseFn = null;
+      }
+    };
+  }, [closeSelf]);
 
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(enabled && (Boolean(leftAction) || rightActions.length > 0))
+        .enabled(enabled && (hasLeftAction || rightActionsCount > 0))
         .activeOffsetX([-24, 24])
         .failOffsetY([-12, 12])
         .runOnJS(true)
         .onStart(() => {
+          gestureEndedRef.current = false;
+          if (activeCloseFn && activeCloseFn !== closeSelf) {
+            activeCloseFn();
+          }
           startOffsetRef.current =
             openSideRef.current === 'left'
               ? LEFT_MAX
               : openSideRef.current === 'right'
-                ? -rightMax
+                ? -rightMaxRef.current
                 : 0;
         })
         .onUpdate((evt) => {
           let next = startOffsetRef.current + evt.translationX;
-          if (!leftAction && next > 0) next = 0;
-          if (rightActions.length === 0 && next < 0) next = 0;
+          if (!leftActionRef.current && next > 0) next = 0;
+          if (rightActionsRef.current.length === 0 && next < 0) next = 0;
           if (next > LEFT_MAX) next = LEFT_MAX;
-          if (next < -rightMax) next = -rightMax;
+          if (next < -rightMaxRef.current) next = -rightMaxRef.current;
           translateX.setValue(next);
         })
         .onEnd((evt) => {
+          gestureEndedRef.current = true;
           const finalX = startOffsetRef.current + evt.translationX;
-          if (leftAction && finalX >= QUICK_TRIGGER_THRESHOLD && openSideRef.current === 'none') {
+          const left = leftActionRef.current;
+          const rights = rightActionsRef.current;
+          if (left && finalX >= QUICK_TRIGGER_THRESHOLD && openSideRef.current === 'none') {
             hapticSelection();
+            if (activeCloseFn === closeSelf) activeCloseFn = null;
             animateTo(0, 'none');
-            leftAction.onPress();
+            left.onPress();
             return;
           }
-          if (leftAction && finalX >= OPEN_THRESHOLD) {
+          if (left && finalX >= OPEN_THRESHOLD) {
+            activeCloseFn = closeSelf;
             animateTo(LEFT_MAX, 'left');
             return;
           }
-          if (rightActions.length > 0 && finalX <= -OPEN_THRESHOLD) {
-            animateTo(-rightMax, 'right');
+          if (rights.length > 0 && finalX <= -OPEN_THRESHOLD) {
+            activeCloseFn = closeSelf;
+            animateTo(-rightMaxRef.current, 'right');
             return;
           }
+          if (activeCloseFn === closeSelf) activeCloseFn = null;
           animateTo(0, 'none');
+        })
+        .onFinalize((_evt, success) => {
+          if (!success && !gestureEndedRef.current) {
+            if (openSideRef.current === 'left') {
+              animateTo(LEFT_MAX, 'left');
+            } else if (openSideRef.current === 'right') {
+              animateTo(-rightMaxRef.current, 'right');
+            } else {
+              animateTo(0, 'none');
+            }
+          }
         }),
-    [enabled, leftAction, rightActions.length, rightMax]
+    [enabled, hasLeftAction, rightActionsCount, animateTo, closeSelf, translateX]
   );
 
-  if (!enabled || (!leftAction && rightActions.length === 0)) {
+  if (!enabled || (!leftAction && rightActionsCount === 0)) {
     return <>{children}</>;
   }
 

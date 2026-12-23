@@ -33,7 +33,7 @@ import {
   type VectorBridgeHit,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
-import { getCrossReferences } from '../db/queries/readingQueries';
+import { getCrossReferencesBatch } from '../db/queries/readingQueries';
 import { getActiveEmbeddingModelId } from '../openrouter/openrouterStore';
 
 function inWindow(date: string | null, start: string, end: string): boolean {
@@ -102,20 +102,32 @@ async function loadLocalRaw(
   end: string,
   installedVoices: InstalledVoiceBookInfo[],
 ): Promise<ConcordanceRawInput> {
+  const startMs = new Date(`${start}T00:00:00`).getTime();
+  const endMs = new Date(`${end}T23:59:59.999`).getTime();
+  const safeStartMs = Number.isFinite(startMs) ? startMs - 24 * 60 * 60 * 1000 : 0;
+  const safeEndMs = Number.isFinite(endMs) ? endMs + 24 * 60 * 60 * 1000 : Date.now() + 86_400_000;
+
   const [journalRows, readingRows, highlightRows, bookmarkRows, eventRows, nodeRows, edgeRows, snapshotRows] =
     await Promise.all([
-      safeAll<{ id: string; text: string | null; created_at: number; updated_at: number }>(
-        `SELECT id, text, created_at, updated_at
+      safeAll<{ id: string; text: string | null; created_at: number; updated_at: number; parent_date: string | null }>(
+        `SELECT id, text, created_at, updated_at, parent_date
          FROM journal_segments
-         WHERE segment_type = 'text' AND text IS NOT NULL AND length(trim(text)) > 0
-         ORDER BY created_at DESC
+         WHERE deleted_at IS NULL
+           AND segment_type = 'text'
+           AND text IS NOT NULL
+           AND length(trim(text)) > 0
+           AND COALESCE(parent_date, date(created_at / 1000, 'unixepoch', 'localtime')) BETWEEN ? AND ?
+         ORDER BY COALESCE(parent_date, date(created_at / 1000, 'unixepoch', 'localtime')) DESC, created_at DESC
          LIMIT 500;`,
+        [start, end],
       ),
       safeAll<{ id: string; book_id: string; chapter: number; verse_ref: string; created_at: number }>(
         `SELECT id, book_id, chapter, verse_ref, created_at
          FROM reading_events
+         WHERE created_at BETWEEN ? AND ?
          ORDER BY created_at DESC
          LIMIT 1000;`,
+        [safeStartMs, safeEndMs],
       ),
       safeAll<{
         id: string;
@@ -127,19 +139,28 @@ async function loadLocalRaw(
         created_at: number;
         updated_at?: number | null;
       }>(
-        `SELECT * FROM highlights ORDER BY created_at DESC LIMIT 1000;`,
+        `SELECT * FROM highlights
+         WHERE created_at BETWEEN ? AND ?
+            OR COALESCE(note_updated_at, updated_at, created_at) BETWEEN ? AND ?
+         ORDER BY created_at DESC
+         LIMIT 1000;`,
+        [safeStartMs, safeEndMs, safeStartMs, safeEndMs],
       ),
       safeAll<{ id: string; verse_ref: string; label: string | null; created_at: number }>(
         `SELECT id, verse_ref, label, created_at
          FROM bookmarks
+         WHERE created_at BETWEEN ? AND ?
          ORDER BY created_at DESC
          LIMIT 500;`,
+        [safeStartMs, safeEndMs],
       ),
       safeAll<{ id: string; event_type: string; created_at: number }>(
         `SELECT id, event_type, created_at
          FROM resonance_events
+         WHERE created_at BETWEEN ? AND ?
          ORDER BY created_at DESC
          LIMIT 400;`,
+        [safeStartMs, safeEndMs],
       ),
       safeAll<{
         id: string;
@@ -174,8 +195,10 @@ async function loadLocalRaw(
       }>(
         `SELECT * FROM resonance_edges
          WHERE state IN ('candidate', 'active', 'reinforced')
+           AND (last_seen_at IS NULL OR last_seen_at = 0 OR last_seen_at BETWEEN ? AND ?)
          ORDER BY last_seen_at DESC
          LIMIT 400;`,
+        [safeStartMs, safeEndMs],
       ),
       safeAll<{
         id: string;
@@ -196,11 +219,14 @@ async function loadLocalRaw(
 
   return {
     journal: journalRows
-      .filter((r) => inWindow(normalizePatternDate(r.created_at), start, end))
+      .filter((r) => {
+        const entryDate = r.parent_date ?? normalizePatternDate(r.created_at);
+        return inWindow(entryDate, start, end);
+      })
       .map((r) => ({
         id: r.id,
         text: r.text ?? '',
-        created_at: r.created_at,
+        created_at: r.parent_date ? new Date(`${r.parent_date}T12:00:00`).getTime() : r.created_at,
         updated_at: r.updated_at,
       })),
     reading: readingRows.filter((r) => inWindow(normalizePatternDate(r.created_at), start, end)),
@@ -263,25 +289,31 @@ async function computeBookVectorBridges(
       created_at: number;
     }>(
       `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob,
-              js.text, js.created_at
+              js.text, js.created_at, js.parent_date
        FROM journal_segment_vectors jsv
        JOIN journal_segments js ON js.id = jsv.segment_id
-       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+       WHERE js.deleted_at IS NULL
+         AND js.segment_type IN ('text', 'voice', 'photo', 'video')
          AND jsv.model_id IN (${modelPlaceholders})
          AND (jsv.vector_int8 IS NOT NULL OR jsv.vector_blob IS NOT NULL)
+         AND COALESCE(js.parent_date, date(js.created_at / 1000, 'unixepoch', 'localtime')) BETWEEN ? AND ?
        ORDER BY js.created_at DESC
        LIMIT 30;`,
-      modelIds,
+      [...modelIds, start, end],
     );
 
     const decodedQueries = journalVecRows
-      .filter((r) => inWindow(normalizePatternDate(r.created_at), start, end))
+      .filter((r) => {
+        const dt = (r as { parent_date?: string | null }).parent_date ?? normalizePatternDate(r.created_at);
+        return inWindow(dt, start, end);
+      })
       .map((r) => {
         const vec = decodeStoredVector(r);
+        const dt = (r as { parent_date?: string | null }).parent_date ?? normalizePatternDate(r.created_at);
         return vec
           ? {
               vec,
-              date: normalizePatternDate(r.created_at),
+              date: dt,
               text: r.text ?? '',
             }
           : null;
@@ -358,6 +390,30 @@ async function computeBookVectorBridges(
   return hits.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+function sliceRawByWindow(
+  raw: ConcordanceRawInput,
+  start: string,
+  end: string,
+): ConcordanceRawInput {
+  return {
+    journal: raw.journal.filter((r) => inWindow(normalizePatternDate(r.created_at), start, end)),
+    reading: raw.reading.filter((r) => inWindow(normalizePatternDate(r.created_at), start, end)),
+    highlights: raw.highlights.filter(
+      (h) =>
+        inWindow(normalizePatternDate(h.created_at), start, end) ||
+        inWindow(normalizePatternDate(h.note_updated_at ?? h.updated_at), start, end),
+    ),
+    bookmarks: raw.bookmarks.filter((b) => inWindow(normalizePatternDate(b.created_at), start, end)),
+    events: raw.events.filter((e) => inWindow(normalizePatternDate(e.created_at), start, end)),
+    nodes: raw.nodes,
+    edges: raw.edges.filter(
+      (e) => inWindow(normalizePatternDate(e.last_seen_at), start, end) || !e.last_seen_at,
+    ),
+    snapshots: raw.snapshots,
+    installedVoices: raw.installedVoices,
+  };
+}
+
 export async function getOfflinePatternsSummary(
   start: string,
   end: string,
@@ -365,10 +421,11 @@ export async function getOfflinePatternsSummary(
 ): Promise<PatternsSummary> {
   const installedVoices = await loadInstalledVoices();
   const tfWindow = resolveTimeframeWindow(timeframe);
-  const [calendarRaw, timeframeRaw] = await Promise.all([
-    loadLocalRaw(start, end, installedVoices),
-    loadLocalRaw(tfWindow.start, tfWindow.end, installedVoices),
-  ]);
+  const unionStart = start < tfWindow.start ? start : tfWindow.start;
+  const unionEnd = end > tfWindow.end ? end : tfWindow.end;
+  const snapshotRaw = await loadLocalRaw(unionStart, unionEnd, installedVoices);
+  const calendarRaw = sliceRawByWindow(snapshotRaw, start, end);
+  const timeframeRaw = sliceRawByWindow(snapshotRaw, tfWindow.start, tfWindow.end);
 
   return buildConcordanceSummary({
     calendarRaw,
@@ -446,9 +503,17 @@ export async function getOfflineBookBridges(
 
     const crossRefPairs: CrossRefBridgePair[] = [];
     const seen = new Set<string>();
-    for (const hl of raw.highlights.slice(0, 30)) {
-      if (!hl.verse_ref || parseBibleBookName(hl.verse_ref) === bookName) continue;
-      const targets = await getCrossReferences(hl.verse_ref);
+    const candidateHls = raw.highlights
+      .slice(0, 30)
+      .filter(
+        (hl): hl is typeof hl & { verse_ref: string } =>
+          Boolean(hl.verse_ref) && parseBibleBookName(hl.verse_ref) !== bookName
+      );
+    const xrefBatch = await getCrossReferencesBatch(
+      candidateHls.map((hl) => hl.verse_ref),
+    );
+    for (const hl of candidateHls) {
+      const targets = xrefBatch[hl.verse_ref] ?? [];
       for (const target of targets) {
         if (parseBibleBookName(target) !== bookName) continue;
         const normTarget = target.toLowerCase().replace(/[^a-z0-9]/g, '');

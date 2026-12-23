@@ -37,6 +37,7 @@ export interface JournalKeyboardBarProps {
   onPickTag: (tag: string) => void;
   onPickPerson: (name: string) => void;
   onDone: () => void;
+  onBarHeightChange?: (height: number) => void;
 }
 
 const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
@@ -68,6 +69,7 @@ export function JournalKeyboardBar({
   onPickTag,
   onPickPerson,
   onDone,
+  onBarHeightChange,
 }: JournalKeyboardBarProps): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
@@ -113,7 +115,17 @@ export function JournalKeyboardBar({
   };
 
   return (
-    <View style={styles.wrap}>
+    <View
+      style={styles.wrap}
+      onLayout={
+        onBarHeightChange
+          ? (e) => {
+              const h = Math.round(e.nativeEvent.layout.height);
+              if (h > 0) onBarHeightChange(h);
+            }
+          : undefined
+      }
+    >
       {suggestions && suggestions.list.length > 0 ? (
         <ScrollView
           horizontal

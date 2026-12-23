@@ -23,7 +23,7 @@ if (/autoExpandArmed/.test(journal)) {
 if (/useEffect\s*\([\s\S]{0,900}?loadResonance\s*\(/.test(journal)) {
   fail(journalPath, 'must not call loadResonance from a mount/data-load effect; only explicit ✦ expansion should call it.');
 }
-if (!/onPress=\{\(\) => toggleFootnote\(seg\.id, seg\.text!\)\}/.test(journal)) {
+if (!/onPress=\{\(\) => (?:onT|t)oggleFootnote\(seg\.id, seg\.text!\)\}/.test(journal)) {
   fail(journalPath, 'must keep explicit ✦ tap as the trigger for loading resonance.');
 }
 

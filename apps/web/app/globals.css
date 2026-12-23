@@ -67,9 +67,27 @@ input, textarea { font-family: inherit; }
    The reading chrome's inline `bottom: 60` style positions it above
    the bar; no CSS offset needed here. */
 
+.resonance-mobile-chrome {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.resonance-mobile-tab-bar {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .resonance-tab-bar {
     display: none !important;
+  }
+  .resonance-mobile-chrome {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  }
+  .resonance-mobile-tab-bar {
+    display: block;
   }
 }
 

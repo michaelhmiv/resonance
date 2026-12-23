@@ -264,7 +264,10 @@ export function BookDrawerModal({
     };
   }, [visible]);
 
-  const listBottomPad = spacing.xxl + Math.max(0, bottomInset);
+  const listBottomPad =
+    Platform.OS === 'android' && androidKbHeight > 0
+      ? spacing.md
+      : spacing.xxl + Math.max(0, bottomInset);
 
   return (
     <Modal
