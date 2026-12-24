@@ -1,3 +1,5 @@
-Quiet Binder Default & Existing Journal Conversion:
-- New side journals now default to Quiet Binder (collapsible sections + titled pages) in the Journal Switcher and Move-to-Journal creation flows, with Daily Stream still available as an option.
-- Added a "Use Binder" / "Use Stream" layout switch in the journal row menu so existing side journals can be converted between Daily Stream and Quiet Binder without losing writing, media, or Echoes (stream entries group into Loose Pages by date; binder pages flatten chronologically).
+UX Audit Remediation (Reliability, Editor, Scrolling & Speed):
+- Reliable autosave & voice recording: voice notes keep recording smoothly across tab/journal switches with double-stop protection; autosave only advances "Saved" after confirmed writes and restores your last active journal on launch.
+- Precision tap, caret & keyboard: tapping anywhere in an entry places the cursor accurately (including end-of-line), the keyboard toolbar tracks Android edge-to-edge/emoji panels cleanly, and focus/typing races on new pages are fixed.
+- Smoother scrolling & Word Reader: isolated scroll chrome, memoized rows, viewport windowing, improved date scrubber, single-animation bottom sheets, faster chapter caching with pinch preview, and focus-scoped Android Back handling.
+- Faster Search, Patterns, Startup & Media: debounced search, SQLite hot-path indexes (v12), accurate backdated/deleted filtering in Patterns, non-blocking startup Scripture seeding, 480px photo thumbnails, single-instance voice playback, and flattened Quiet Binder lists.

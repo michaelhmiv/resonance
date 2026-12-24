@@ -47,7 +47,8 @@ appId: app.resonance.journal
 - waitForAnimationToEnd:
     timeout: 2000
 - inputText: "Quiet Binder smoke check"
-- assertVisible: "[\\s\\S]*Quiet Binder smoke check[\\s\\S]*"
+# Match "Quiet Binder" uniquely (header is "QC Binder") to avoid AOSP LatinIME trailing-char flakes (e.g. "chek").
+- assertVisible: "[\\s\\S]*Quiet Binder[\\s\\S]*"
 - tapOn:
     id: "journal-keyboard-done"
 - tapOn: "Back to binder index"
