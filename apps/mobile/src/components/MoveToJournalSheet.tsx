@@ -29,6 +29,7 @@ import {
   type JournalSegment,
 } from '@resonance/core';
 import { fontFamilies, radii, spacing, useTheme, type ThemeColors } from '@resonance/theme';
+import { useJournalStore } from '../journal/journalStore';
 import { BottomSheetModal } from './BottomSheetModal';
 
 export interface MoveToJournalSheetProps {
@@ -38,7 +39,7 @@ export interface MoveToJournalSheetProps {
   titleOverride?: string;
   subtitleOverride?: string;
   journals: Journal[];
-  segments: JournalSegment[];
+  segments?: JournalSegment[];
   /** Excluded from destinations (typically the currently viewed journal). */
   excludeJournalId: string | null;
   useCustomOrder?: boolean;
@@ -76,6 +77,8 @@ function MoveToJournalSheetInner({
 }: MoveToJournalSheetProps): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
+  const storeSegments = useJournalStore((s) => s.segments);
+  const resolvedSegments = segments ?? storeSegments;
   const scrollRef = useRef<ScrollView>(null);
 
   const [creating, setCreating] = useState(false);
@@ -106,15 +109,15 @@ function MoveToJournalSheetInner({
           (j.is_main || j.id === MAIN_JOURNAL_ID || j.archived_at == null) &&
           j.id !== excludeJournalId
       ),
-      segments,
+      resolvedSegments,
       useCustomOrder
     );
     const map = new Map<string, number>();
     for (const j of active) {
-      map.set(j.id, countJournalEntries(segments, j.id));
+      map.set(j.id, countJournalEntries(resolvedSegments, j.id));
     }
     return { destinations: active, counts: map };
-  }, [journals, segments, excludeJournalId, useCustomOrder]);
+  }, [journals, resolvedSegments, excludeJournalId, useCustomOrder]);
 
   const handleCreateAndMove = useCallback(async () => {
     const trimmed = newName.trim();

@@ -9,7 +9,7 @@
  * idle Journal sessions never poll native Android audio.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -419,7 +419,7 @@ export function VoiceRecorderHost({
 
 // ── Main Floating Icon Dock ─────────────────────────────────────────────────
 
-export function DiaryCaptureBar({
+export const DiaryCaptureBar = memo(function DiaryCaptureBar({
   activeEntryText,
   onTriggerEchoes,
   onMediaAdded,
@@ -679,84 +679,88 @@ export function DiaryCaptureBar({
       ) : null}
 
       {/* Photo / Video source chooser */}
-      <BottomSheetModal
-        visible={pickerSheet !== null}
-        onClose={() => setPickerSheet(null)}
-        height={undefined}
-        maxHeight="50%"
-        header={
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
-              {pickerSheet === 'photo' ? 'Add Photo Memory' : 'Add Video Memory'}
-            </Text>
+      {pickerSheet !== null ? (
+        <BottomSheetModal
+          visible
+          onClose={() => setPickerSheet(null)}
+          height={undefined}
+          maxHeight="50%"
+          header={
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                {pickerSheet === 'photo' ? 'Add Photo Memory' : 'Add Video Memory'}
+              </Text>
+              <Pressable
+                onPress={() => setPickerSheet(null)}
+                hitSlop={10}
+                style={({ pressed }) => [styles.sheetCloseBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Close chooser"
+              >
+                <Feather name="x" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+          }
+        >
+          <View style={styles.sheetBody}>
             <Pressable
-              onPress={() => setPickerSheet(null)}
-              hitSlop={10}
-              style={({ pressed }) => [styles.sheetCloseBtn, pressed && styles.pressed]}
+              onPress={() => {
+                hapticLight();
+                void (pickerSheet === 'photo'
+                  ? pickPhotoFromCamera()
+                  : recordVideoFromCamera());
+              }}
+              style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
               accessibilityRole="button"
-              accessibilityLabel="Close chooser"
             >
-              <Feather name="x" size={20} color={colors.textSecondary} />
+              <Feather
+                name={pickerSheet === 'photo' ? 'camera' : 'video'}
+                size={18}
+                color={colors.accent}
+              />
+              <Text style={styles.sheetOptionText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                {pickerSheet === 'photo' ? 'Take a photo' : 'Record a short video'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                void (pickerSheet === 'photo'
+                  ? pickPhotosFromLibrary()
+                  : pickVideoFromLibrary());
+              }}
+              style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
+              accessibilityRole="button"
+            >
+              <Feather name="image" size={18} color={colors.accent} />
+              <Text style={styles.sheetOptionText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
+                {pickerSheet === 'photo'
+                  ? 'Choose from photo library'
+                  : 'Choose video from library'}
+              </Text>
             </Pressable>
           </View>
-        }
-      >
-        <View style={styles.sheetBody}>
-          <Pressable
-            onPress={() => {
-              hapticLight();
-              void (pickerSheet === 'photo'
-                ? pickPhotoFromCamera()
-                : recordVideoFromCamera());
-            }}
-            style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
-            accessibilityRole="button"
-          >
-            <Feather
-              name={pickerSheet === 'photo' ? 'camera' : 'video'}
-              size={18}
-              color={colors.accent}
-            />
-            <Text style={styles.sheetOptionText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
-              {pickerSheet === 'photo' ? 'Take a photo' : 'Record a short video'}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              hapticLight();
-              void (pickerSheet === 'photo'
-                ? pickPhotosFromLibrary()
-                : pickVideoFromLibrary());
-            }}
-            style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
-            accessibilityRole="button"
-          >
-            <Feather name="image" size={18} color={colors.accent} />
-            <Text style={styles.sheetOptionText} maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}>
-              {pickerSheet === 'photo'
-                ? 'Choose from photo library'
-                : 'Choose video from library'}
-            </Text>
-          </Pressable>
-        </View>
-      </BottomSheetModal>
+        </BottomSheetModal>
+      ) : null}
 
-      <CreditPacksModal
-        visible={topUpVisible}
-        isTopUp
-        onClose={() => setTopUpVisible(false)}
-        onPurchased={(res) => {
-          setTopUpVisible(false);
-          Alert.alert(
-            'Credits added',
-            `${formatCredits(res.creditsGranted)} added to your Resonance Cloud balance.`
-          );
-        }}
-        onOpenRecoveryRestore={() => setTopUpVisible(false)}
-      />
+      {topUpVisible ? (
+        <CreditPacksModal
+          visible
+          isTopUp
+          onClose={() => setTopUpVisible(false)}
+          onPurchased={(res) => {
+            setTopUpVisible(false);
+            Alert.alert(
+              'Credits added',
+              `${formatCredits(res.creditsGranted)} added to your Resonance Cloud balance.`
+            );
+          }}
+          onOpenRecoveryRestore={() => setTopUpVisible(false)}
+        />
+      ) : null}
     </>
   );
-}
+});
 
 function createStyles(colors: ThemeColors, isDark: boolean) {
   const pillSurface = isDark

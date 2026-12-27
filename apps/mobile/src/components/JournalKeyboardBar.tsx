@@ -4,9 +4,10 @@
  * #38, #42, #43).
  */
 
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { create } from 'zustand';
 import type { AutocompleteToken, DiaryPerson } from '@resonance/core';
 import {
   FONT_SCALE_CAPS,
@@ -17,6 +18,56 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 import { hapticSelection } from '@resonance/ui';
+import { useJournalStore } from '../journal/journalStore';
+import { useDiaryMediaStore } from '../diary/diaryMediaService';
+
+const EMPTY_TAGS: string[] = [];
+
+export interface JournalEditorChromeState {
+  autocompleteToken: AutocompleteToken | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  setAutocompleteToken: (token: AutocompleteToken | null) => void;
+  setUndoState: (st: { canUndo: boolean; canRedo: boolean }) => void;
+  reset: () => void;
+}
+
+export const useJournalEditorChromeStore = create<JournalEditorChromeState>((set) => ({
+  autocompleteToken: null,
+  canUndo: false,
+  canRedo: false,
+
+  setAutocompleteToken: (token) =>
+    set((s) => {
+      const prev = s.autocompleteToken;
+      if (prev === token) return s;
+      if (
+        prev &&
+        token &&
+        prev.trigger === token.trigger &&
+        prev.query === token.query &&
+        prev.start === token.start &&
+        prev.end === token.end
+      ) {
+        return s;
+      }
+      return { autocompleteToken: token };
+    }),
+
+  setUndoState: (st) =>
+    set((s) =>
+      s.canUndo === st.canUndo && s.canRedo === st.canRedo
+        ? s
+        : { canUndo: st.canUndo, canRedo: st.canRedo }
+    ),
+
+  reset: () =>
+    set((s) =>
+      s.autocompleteToken === null && !s.canUndo && !s.canRedo
+        ? s
+        : { autocompleteToken: null, canUndo: false, canRedo: false }
+    ),
+}));
 
 export interface JournalKeyboardBarProps {
   canUndo: boolean;
@@ -40,6 +91,11 @@ export interface JournalKeyboardBarProps {
   onBarHeightChange?: (height: number) => void;
 }
 
+export type ConnectedJournalKeyboardBarProps = Omit<
+  JournalKeyboardBarProps,
+  'canUndo' | 'canRedo' | 'autocompleteToken' | 'existingTags' | 'people'
+>;
+
 const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
 function getStyles(colors: ThemeColors) {
   let cached = stylesCache.get(colors);
@@ -50,7 +106,7 @@ function getStyles(colors: ThemeColors) {
   return cached;
 }
 
-export function JournalKeyboardBar({
+export const JournalKeyboardBar = memo(function JournalKeyboardBar({
   canUndo,
   canRedo,
   autocompleteToken,
@@ -283,7 +339,30 @@ export function JournalKeyboardBar({
       </View>
     </View>
   );
-}
+});
+
+export const ConnectedJournalKeyboardBar = memo(function ConnectedJournalKeyboardBar(
+  props: ConnectedJournalKeyboardBarProps
+): ReactNode {
+  const canUndo = useJournalEditorChromeStore((s) => s.canUndo);
+  const canRedo = useJournalEditorChromeStore((s) => s.canRedo);
+  const autocompleteToken = useJournalEditorChromeStore((s) => s.autocompleteToken);
+  const existingTags = useJournalStore(
+    (s) => s.tagsByJournalId[s.activeJournalId] ?? EMPTY_TAGS
+  );
+  const people = useDiaryMediaStore((s) => s.people);
+
+  return (
+    <JournalKeyboardBar
+      {...props}
+      canUndo={canUndo}
+      canRedo={canRedo}
+      autocompleteToken={autocompleteToken}
+      existingTags={existingTags}
+      people={people}
+    />
+  );
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
