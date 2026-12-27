@@ -279,6 +279,7 @@ export async function backupToGoogleDrive(options: {
         if (encryption) {
           const raw = await new ExpoFile(blob.localPath).bytes();
           const enc = encryptBackupBytes(raw, encryption.dataKey, blob.sha256);
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
           tempEncPath = `${BACKUPS_ROOT_DIR}tmp-enc-${blob.sha256.slice(0, 12)}.bin`;
           new ExpoFile(tempEncPath).write(enc);
           uploadPath = tempEncPath;
@@ -479,6 +480,7 @@ export async function restoreFromGoogleDrive(params: {
           if (meta.encrypted && dataKey) {
             const encBytes = await new ExpoFile(tempPath).bytes();
             const plain = decryptBackupBytes(encBytes, dataKey, sha);
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
             new ExpoFile(destPath).write(plain);
           } else {
             await FileSystem.moveAsync({ from: tempPath, to: destPath });

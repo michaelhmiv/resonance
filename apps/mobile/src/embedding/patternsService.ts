@@ -75,8 +75,11 @@ const CLUSTERABLE_SEGMENT_TYPES = new Set(['text', 'voice', 'photo', 'video']);
  * Returns clusters sorted by size (largest first), each with a label.
  */
 export async function clusterEntries(
-  segments: JournalSegment[]
+  segments: JournalSegment[],
+  options?: { signal?: AbortSignal }
 ): Promise<EntryCluster[]> {
+  const signal = options?.signal;
+  if (signal?.aborted) return [];
   const clusterableSegments = segments.filter(
     (s) =>
       CLUSTERABLE_SEGMENT_TYPES.has(s.segment_type) &&
@@ -96,6 +99,7 @@ export async function clusterEntries(
       : [[activeModel], [...VOYAGE4_SHARED_SPACE_MODELS]];
 
     for (const modelIds of candidateSpaces) {
+      if (signal?.aborted) return [];
       try {
         const placeholders = modelIds.map(() => '?').join(',');
         const rows = await db.getAllAsync<{
@@ -133,21 +137,24 @@ export async function clusterEntries(
     }
   }
 
+  if (signal?.aborted) return [];
+
   // If we have vectors, do vector-based clustering.
   if (vectorMap.size >= MIN_CLUSTER_SIZE) {
-    return vectorCluster(clusterableSegments, vectorMap);
+    return vectorCluster(clusterableSegments, vectorMap, signal);
   }
 
   // Fallback: TF-IDF keyword clustering.
-  return keywordCluster(clusterableSegments);
+  return keywordCluster(clusterableSegments, signal);
 }
 
 // ── Vector-based clustering ─────────────────────────────────────────────────
 
-function vectorCluster(
+async function vectorCluster(
   segments: JournalSegment[],
-  vectorMap: Map<string, Float32Array>
-): EntryCluster[] {
+  vectorMap: Map<string, Float32Array>,
+  signal?: AbortSignal
+): Promise<EntryCluster[]> {
   const entries: EntryWithVector[] = segments.map((segment) => ({
     segment,
     vector: vectorMap.get(segment.id) ?? null,
@@ -155,8 +162,10 @@ function vectorCluster(
 
   const clustered: EntryWithVector[][] = [];
   const assigned = new Set<string>();
+  let comparisons = 0;
 
   for (const entry of entries) {
+    if (signal?.aborted) return [];
     if (assigned.has(entry.segment.id)) continue;
     if (!entry.vector) continue;
 
@@ -166,6 +175,12 @@ function vectorCluster(
     for (const other of entries) {
       if (assigned.has(other.segment.id)) continue;
       if (!other.vector || other.vector.length !== entry.vector.length) continue;
+
+      if (++comparisons % 2000 === 0) {
+        if (signal?.aborted) return [];
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (signal?.aborted) return [];
+      }
 
       const sim = cosineSimilarity(entry.vector, other.vector);
       if (sim >= CLUSTER_THRESHOLD) {
@@ -214,27 +229,44 @@ function vectorCluster(
 
 // ── TF-IDF keyword clustering (fallback) ────────────────────────────────────
 
-function keywordCluster(segments: JournalSegment[]): EntryCluster[] {
+async function keywordCluster(
+  segments: JournalSegment[],
+  signal?: AbortSignal
+): Promise<EntryCluster[]> {
   // Compute TF-IDF for each segment, then group by shared top keywords.
   const docs = segments.map((s) => ({
     segment: s,
     keywords: extractTopKeywords([s.text ?? '']),
   }));
+  const kwSets = docs.map((d) => new Set(d.keywords));
 
   const clustered: typeof docs[] = [];
   const assigned = new Set<number>();
+  let comparisons = 0;
 
   for (let i = 0; i < docs.length; i++) {
+    if (signal?.aborted) return [];
     if (assigned.has(i)) continue;
     const cluster = [docs[i]];
     assigned.add(i);
+    const baseKeywords = docs[i].keywords;
 
     for (let j = i + 1; j < docs.length; j++) {
       if (assigned.has(j)) continue;
-      const overlap = docs[i].keywords.filter((k) =>
-        docs[j].keywords.includes(k)
-      );
-      if (overlap.length >= 2) {
+      if (++comparisons % 2000 === 0) {
+        if (signal?.aborted) return [];
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (signal?.aborted) return [];
+      }
+      const otherSet = kwSets[j];
+      let overlapCount = 0;
+      for (const k of baseKeywords) {
+        if (otherSet.has(k)) {
+          overlapCount += 1;
+          if (overlapCount >= 2) break;
+        }
+      }
+      if (overlapCount >= 2) {
         cluster.push(docs[j]);
         assigned.add(j);
       }

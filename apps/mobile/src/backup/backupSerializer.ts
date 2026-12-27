@@ -64,6 +64,10 @@ import {
 } from '../embedding/resonanceService';
 import { backfillUnembeddedHighlights } from '../embedding/highlightEmbeddingService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
+import {
+  getQuietWindowRemainingMs,
+  scheduleQuietWork,
+} from '../utils/foregroundScheduler';
 
 const KEY_BACKUP_DEVICE_ID = 'backup_device_id';
 const DIARY_MEDIA_ROOT = `${FileSystem.documentDirectory ?? ''}diary_media/`;
@@ -324,11 +328,11 @@ export async function collectLocalDurableState(options: {
   let mediaIter = 0;
   for (const m of diaryMediaRows) {
     mediaIter += 1;
-    if (mediaIter % 10 === 0) await yieldToUi();
     let fileSha: string | null = null;
     let thumbSha: string | null = null;
     if (options.includeDiaryMedia && m.local_uri) {
       const hashed = await computeFileSha256AndSize(m.local_uri);
+      await yieldToUi();
       if (hashed) {
         fileSha = hashed.sha256;
         if (!seenBlobHashes.has(hashed.sha256)) {
@@ -345,6 +349,7 @@ export async function collectLocalDurableState(options: {
       }
       if (m.thumb_uri && m.thumb_uri !== m.local_uri) {
         const th = await computeFileSha256AndSize(m.thumb_uri);
+        await yieldToUi();
         if (th) {
           thumbSha = th.sha256;
           if (!seenBlobHashes.has(th.sha256)) {
@@ -360,6 +365,8 @@ export async function collectLocalDurableState(options: {
           }
         }
       }
+    } else if (mediaIter % 20 === 0) {
+      await yieldToUi();
     }
 
     diaryMedia.push({
@@ -392,10 +399,7 @@ export async function collectLocalDurableState(options: {
 
   // Personal books + OCR passages for ocr_required=1 + smart local-only source files (Q3)
   const personalBooks: BackupPersonalBook[] = [];
-  let bookIter = 0;
   for (const pb of personalBookRows) {
-    bookIter += 1;
-    if (bookIter % 3 === 0) await yieldToUi();
     let ocrPassages: BackupOcrPassage[] | undefined;
     if (pb.ocr_required === 1) {
       const pRows = await db.getAllAsync<{
@@ -430,6 +434,7 @@ export async function collectLocalDurableState(options: {
     let contentSha256 = pb.content_sha256 ?? null;
     if (pb.local_file_path && (!contentSha256 || shouldUploadBinary)) {
       const hashed = await computeFileSha256AndSize(pb.local_file_path);
+      await yieldToUi();
       if (hashed) {
         if (!contentSha256) {
           contentSha256 = hashed.sha256;
@@ -1018,22 +1023,29 @@ export async function applyMergedStateToDatabase(params: {
   ]);
 
   // 8. Q13: Post-restore re-embedding is strictly LOCAL-ONLY (voyage-4-nano 512d;
-  // zero cloud credits spent). Backfill restored journal segments, highlights, and books!
+  // zero cloud credits spent). Serialize backfills and folder scan through the
+  // quiet-window scheduler so they never compete with first interaction.
   const offlineReady = useOfflineEngineStore.getState().phase === 'ready';
-  if (offlineReady) {
-    void backfillRestoredJournalVectors(db);
-    void backfillUnembeddedHighlights();
-    if (useSettingsStore.getState().autoEmbedPersonalFiles) {
-      void usePersonalLibraryStore.getState().processEmbeddingQueue();
-    }
-  }
-
-  // If stub books were restored and a folder is already connected, kick off a quiet check
-  if (personalBooksStubbed > 0 && usePersonalLibraryStore.getState().connectedFolderUri) {
-    void usePersonalLibraryStore.getState().runAutoScanIfDue({
-      trigger: 'launch',
-      force: true,
-    });
+  const shouldScanFolder =
+    personalBooksStubbed > 0 && Boolean(usePersonalLibraryStore.getState().connectedFolderUri);
+  if (offlineReady || shouldScanFolder) {
+    scheduleQuietWork(() => {
+      void (async () => {
+        if (offlineReady) {
+          await backfillRestoredJournalVectors(db);
+          await backfillUnembeddedHighlights();
+          if (useSettingsStore.getState().autoEmbedPersonalFiles) {
+            await usePersonalLibraryStore.getState().processEmbeddingQueue();
+          }
+        }
+        if (shouldScanFolder && usePersonalLibraryStore.getState().connectedFolderUri) {
+          await usePersonalLibraryStore.getState().runAutoScanIfDue({
+            trigger: 'launch',
+            force: true,
+          });
+        }
+      })();
+    }, 1200);
   }
 
   return { personalBooksRestored, personalBooksStubbed };
@@ -1053,6 +1065,7 @@ async function backfillRestoredJournalVectors(
        LEFT JOIN journal_segment_vectors jsv
          ON jsv.segment_id = js.id AND jsv.model_id = 'voyage-4-nano'
        WHERE jsv.segment_id IS NULL
+         AND js.deleted_at IS NULL
          AND js.segment_type IN ('text', 'voice', 'photo', 'video')
          AND js.text IS NOT NULL
          AND LENGTH(TRIM(js.text)) >= 12
@@ -1060,6 +1073,10 @@ async function backfillRestoredJournalVectors(
        LIMIT 300;`
     );
     for (const seg of missing) {
+      const quietMs = getQuietWindowRemainingMs();
+      if (quietMs > 0) {
+        await yieldToUi(Math.min(quietMs, 1500));
+      }
       const cleaned = seg.text?.trim() ?? '';
       if (cleaned.length < 12) continue;
       await storeSegmentVector(seg.id, cleaned).catch(() => {});

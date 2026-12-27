@@ -76,6 +76,7 @@ import {
   releaseBackgroundTask,
   updateBackgroundTask,
 } from '../utils/backgroundKeepAlive';
+import { getQuietWindowRemainingMs } from '../utils/foregroundScheduler';
 import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 import {
   cancelSafDirectoryScanNative,
@@ -1201,8 +1202,12 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               let headerPeeksUsed = 0;
               let fallbackFileIdx = 1;
               let folderFilesFound = 0;
+              let entryIdx = 0;
 
               for (const entry of nativeScan.entries) {
+                if ((++entryIdx & 63) === 0) {
+                  await yieldToUi();
+                }
                 if (activeScanRunId !== runId) {
                   return get().discoveredFiles;
                 }
@@ -2614,6 +2619,13 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             const batch = remainingPassages.slice(i, i + batchSize);
             await yieldToUi();
             if (isEmbedStale()) break;
+            if (!openRouterBooksEnabled) {
+              const quietMs = getQuietWindowRemainingMs();
+              if (quietMs > 0) {
+                await new Promise((r) => setTimeout(r, Math.min(quietMs, 1200)));
+                if (isEmbedStale()) break;
+              }
+            }
 
             const batchInput = batch.map((p) => ({
               text: p.text,

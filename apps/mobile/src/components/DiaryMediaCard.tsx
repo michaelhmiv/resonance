@@ -42,6 +42,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
@@ -579,6 +580,164 @@ function InlineVideoPlayer({
   );
 }
 
+// ── Lazy-mounted modals (zero overhead while closed) ────────────────────────
+
+type CardStyles = ReturnType<typeof createStyles>;
+
+const MediaLightboxModal = memo(function MediaLightboxModal({
+  uri,
+  caption,
+  styles,
+  onClose,
+}: {
+  uri: string;
+  caption: string | null;
+  styles: CardStyles;
+  onClose: () => void;
+}): ReactNode {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
+
+  return (
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      animationType={reducedMotion ? 'none' : 'fade'}
+      onRequestClose={onClose}
+    >
+      <Pressable
+        style={[
+          styles.lightboxBackdrop,
+          {
+            paddingTop: insets.top + spacing.xl,
+            paddingBottom: Math.max(insets.bottom, spacing.lg),
+          },
+        ]}
+        onPress={onClose}
+      >
+        <Pressable
+          onPress={onClose}
+          style={({ pressed }) => [
+            styles.lightboxClose,
+            { top: insets.top + 12 },
+            pressed && styles.pressed,
+          ]}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Close photo"
+        >
+          <Feather name="x" size={22} color="#ffffff" />
+        </Pressable>
+        <Image
+          source={{ uri }}
+          style={styles.lightboxImage}
+          resizeMode="contain"
+        />
+        {caption ? <Text style={styles.lightboxCaption}>{caption}</Text> : null}
+      </Pressable>
+    </Modal>
+  );
+});
+
+const PersonTagModal = memo(function PersonTagModal({
+  linkedPeople,
+  colors,
+  styles,
+  onAddPerson,
+  onClose,
+}: {
+  linkedPeople: DiaryPerson[];
+  colors: ThemeColors;
+  styles: CardStyles;
+  onAddPerson: (name: string) => Promise<void>;
+  onClose: () => void;
+}): ReactNode {
+  const allPeople = useDiaryMediaStore((s) => s.people);
+  const personModalKbHeight = useKeyboardHeight(true);
+  const reducedMotion = useReducedMotion();
+  const [personQuery, setPersonQuery] = useState('');
+
+  const suggestedPeople = useMemo(() => {
+    const linkedIds = new Set(linkedPeople.map((p) => p.id));
+    const q = personQuery.trim().toLowerCase();
+    return allPeople.filter((p) => {
+      if (linkedIds.has(p.id)) return false;
+      return !q || p.name.toLowerCase().includes(q);
+    });
+  }, [allPeople, linkedPeople, personQuery]);
+
+  return (
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      animationType={reducedMotion ? 'none' : 'fade'}
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? personModalKbHeight : 0 }}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={onClose}>
+          <Pressable style={styles.personModal} onPress={() => {}}>
+            <Text style={styles.personModalTitle}>Tag a person</Text>
+            <View style={styles.personInputRow}>
+              <TextInput
+                value={personQuery}
+                onChangeText={setPersonQuery}
+                placeholder="Name (e.g. Sarah, Mom, Small Group)"
+                placeholderTextColor={colors.placeholder}
+                style={styles.personInput}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={() => void onAddPerson(personQuery)}
+              />
+              <Pressable
+                onPress={() => void onAddPerson(personQuery)}
+                disabled={!personQuery.trim()}
+                style={({ pressed }) => [
+                  styles.addBtn,
+                  !personQuery.trim() && { opacity: 0.45 },
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Add person tag"
+              >
+                <Text style={styles.addBtnText}>Add</Text>
+              </Pressable>
+            </View>
+            {suggestedPeople.length > 0 ? (
+              <ScrollView
+                style={{ maxHeight: 180 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                {suggestedPeople.map((p) => (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => void onAddPerson(p.name)}
+                    style={({ pressed }) => [
+                      styles.suggestRow,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Feather name="user" size={14} color={colors.accent} />
+                    <Text style={styles.suggestName}>{p.name}</Text>
+                    <Text style={styles.suggestCount}>
+                      {p.memoryCount ?? 0} memories
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+});
+
 // ── Main Card ───────────────────────────────────────────────────────────────
 
 export const DiaryMediaCard = memo(function DiaryMediaCard({
@@ -593,14 +752,12 @@ export const DiaryMediaCard = memo(function DiaryMediaCard({
 }: Props): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
-  const insets = useSafeAreaInsets();
 
   const updateMediaFields = useDiaryMediaStore((s) => s.updateMediaFields);
   const addPersonToMedia = useDiaryMediaStore((s) => s.addPersonToMedia);
   const removePersonFromMedia = useDiaryMediaStore((s) => s.removePersonFromMedia);
   const deleteMediaMemory = useDiaryMediaStore((s) => s.deleteMediaMemory);
   const retryMediaProcessing = useDiaryMediaStore((s) => s.retryMediaProcessing);
-  const allPeople = useDiaryMediaStore((s) => s.people);
 
   const [captionDraft, setCaptionDraft] = useState(item.caption ?? '');
   const [transcriptDraft, setTranscriptDraft] = useState(item.transcript ?? '');
@@ -611,8 +768,6 @@ export const DiaryMediaCard = memo(function DiaryMediaCard({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [playingVideo, setPlayingVideo] = useState(false);
   const [personModalOpen, setPersonModalOpen] = useState(false);
-  const personModalKbHeight = useKeyboardHeight(personModalOpen);
-  const [personQuery, setPersonQuery] = useState('');
 
   type MediaDraftField = 'caption' | 'transcript' | 'summary' | 'ocr' | 'location';
   const dirtyFieldsRef = useRef<Record<MediaDraftField, boolean>>({
@@ -816,11 +971,18 @@ export const DiaryMediaCard = memo(function DiaryMediaCard({
       const cleaned = name.trim();
       if (!cleaned) return;
       await addPersonToMedia(item.id, cleaned);
-      setPersonQuery('');
       setPersonModalOpen(false);
     },
     [addPersonToMedia, item.id]
   );
+
+  const handleCloseLightbox = useCallback(() => {
+    setLightboxOpen(false);
+  }, []);
+
+  const handleClosePersonModal = useCallback(() => {
+    setPersonModalOpen(false);
+  }, []);
 
   const handleRequestRemovePerson = useCallback(
     (person: DiaryPerson) => {
@@ -855,17 +1017,10 @@ export const DiaryMediaCard = memo(function DiaryMediaCard({
     );
   }, [deleteMediaMemory, item.id]);
 
-  const echoText = buildDiarySearchableText(item);
+  const echoText = useMemo(() => buildDiarySearchableText(item), [item]);
   const hasMemoryDetails = Boolean(
     item.aiSummary || item.ocrText || item.locationLabel || (item.kind === 'video' && item.transcript)
   );
-
-  const suggestedPeople = allPeople.filter((p) => {
-    const already = item.people.some((linked) => linked.id === p.id);
-    if (already) return false;
-    const q = personQuery.trim().toLowerCase();
-    return !q || p.name.toLowerCase().includes(q);
-  });
 
   return (
     <Pressable
@@ -1284,119 +1439,26 @@ export const DiaryMediaCard = memo(function DiaryMediaCard({
         ) : null}
       </View>
 
-      {/* Full-screen Photo Lightbox */}
-      <Modal
-        visible={lightboxOpen}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => setLightboxOpen(false)}
-      >
-        <Pressable
-          style={[
-            styles.lightboxBackdrop,
-            {
-              paddingTop: insets.top + spacing.xl,
-              paddingBottom: Math.max(insets.bottom, spacing.lg),
-            },
-          ]}
-          onPress={() => setLightboxOpen(false)}
-        >
-          <Pressable
-            onPress={() => setLightboxOpen(false)}
-            style={({ pressed }) => [
-              styles.lightboxClose,
-              { top: insets.top + 12 },
-              pressed && styles.pressed,
-            ]}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Close photo"
-          >
-            <Feather name="x" size={22} color="#ffffff" />
-          </Pressable>
-          <Image
-            source={{ uri: item.localUri }}
-            style={styles.lightboxImage}
-            resizeMode="contain"
-          />
-          {item.caption ? (
-            <Text style={styles.lightboxCaption}>{item.caption}</Text>
-          ) : null}
-        </Pressable>
-      </Modal>
+      {/* Full-screen Photo Lightbox (lazy-mounted only when open) */}
+      {lightboxOpen ? (
+        <MediaLightboxModal
+          uri={item.localUri}
+          caption={item.caption}
+          styles={styles}
+          onClose={handleCloseLightbox}
+        />
+      ) : null}
 
-      {/* Tag a Person modal with autocomplete */}
-      <Modal
-        visible={personModalOpen}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => setPersonModalOpen(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? personModalKbHeight : 0 }}
-        >
-          <Pressable
-            style={styles.modalBackdrop}
-            onPress={() => setPersonModalOpen(false)}
-          >
-            <Pressable style={styles.personModal} onPress={() => {}}>
-              <Text style={styles.personModalTitle}>Tag a person</Text>
-              <View style={styles.personInputRow}>
-                <TextInput
-                  value={personQuery}
-                  onChangeText={setPersonQuery}
-                  placeholder="Name (e.g. Sarah, Mom, Small Group)"
-                  placeholderTextColor={colors.placeholder}
-                  style={styles.personInput}
-                  autoFocus
-                  returnKeyType="done"
-                  onSubmitEditing={() => void handleAddPerson(personQuery)}
-                />
-                <Pressable
-                  onPress={() => void handleAddPerson(personQuery)}
-                  disabled={!personQuery.trim()}
-                  style={({ pressed }) => [
-                    styles.addBtn,
-                    !personQuery.trim() && { opacity: 0.45 },
-                    pressed && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add person tag"
-                >
-                  <Text style={styles.addBtnText}>Add</Text>
-                </Pressable>
-              </View>
-              {suggestedPeople.length > 0 ? (
-                <ScrollView
-                  style={{ maxHeight: 180 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {suggestedPeople.map((p) => (
-                    <Pressable
-                      key={p.id}
-                      onPress={() => void handleAddPerson(p.name)}
-                      style={({ pressed }) => [
-                        styles.suggestRow,
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Feather name="user" size={14} color={colors.accent} />
-                      <Text style={styles.suggestName}>{p.name}</Text>
-                      <Text style={styles.suggestCount}>
-                        {p.memoryCount ?? 0} memories
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              ) : null}
-            </Pressable>
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* Tag a Person modal with autocomplete (lazy-mounted only when open) */}
+      {personModalOpen ? (
+        <PersonTagModal
+          linkedPeople={item.people}
+          colors={colors}
+          styles={styles}
+          onAddPerson={handleAddPerson}
+          onClose={handleClosePersonModal}
+        />
+      ) : null}
     </Pressable>
   );
 });

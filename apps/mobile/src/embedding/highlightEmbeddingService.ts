@@ -38,9 +38,16 @@ import {
   isEmbeddingReady,
   isLocalEmbedderAvailable,
 } from './embeddingService';
+import { getQuietWindowRemainingMs } from '../utils/foregroundScheduler';
 import { clearHighlightVectors } from './resonanceService';
 
 let backfillRunning = false;
+let activeBackfillRunId = 0;
+
+/** Cancel any in-flight highlight vector backfill (e.g., when app backgrounds). */
+export function cancelHighlightBackfill(): void {
+  activeBackfillRunId += 1;
+}
 
 export interface EmbedHighlightContext {
   contextText?: string | null;
@@ -266,12 +273,18 @@ export async function removeHighlightFromResonance(highlightId: string): Promise
  * currently active embedding space (including items saved while offline).
  * Safe to call repeatedly.
  */
-export async function backfillUnembeddedHighlights(limit = 40): Promise<number> {
-  if (backfillRunning) return 0;
+export async function backfillUnembeddedHighlights(
+  limit = 40,
+  options?: { signal?: AbortSignal }
+): Promise<number> {
+  if (backfillRunning || options?.signal?.aborted) return 0;
   const db = getDatabase();
   if (!db) return 0;
 
   backfillRunning = true;
+  const runId = ++activeBackfillRunId;
+  const isCancelled = () =>
+    activeBackfillRunId !== runId || Boolean(options?.signal?.aborted);
   let embedded = 0;
   try {
     const { getActiveEmbeddingModelId, isOpenRouterEnabledForFeature } = await import(
@@ -289,9 +302,11 @@ export async function backfillUnembeddedHighlights(limit = 40): Promise<number> 
         compatIds
       )
       .catch(() => [] as Array<{ highlight_id: string }>);
+    if (isCancelled()) return 0;
     const indexedIds = new Set(existingRows.map((r) => r.highlight_id));
 
     const all = await getAllFullHighlights();
+    if (isCancelled()) return 0;
     const pending = all.filter(
       (h) =>
         (h.embedded_at == null || !indexedIds.has(h.id)) &&
@@ -300,8 +315,20 @@ export async function backfillUnembeddedHighlights(limit = 40): Promise<number> 
     );
     if (pending.length === 0) return 0;
     if (!(await ensureEmbeddingReady('journal'))) return 0;
+    if (isCancelled()) return 0;
 
     for (const hl of pending.slice(0, limit)) {
+      if (isCancelled()) break;
+      const quietMs = getQuietWindowRemainingMs();
+      if (quietMs > 0) {
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, Math.min(quietMs, 1500))
+        );
+        if (isCancelled()) break;
+      } else if (embedded > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 24));
+        if (isCancelled()) break;
+      }
       if (!isEmbeddingReady() && !isOpenRouterEnabledForFeature('embeddings', 'journal')) {
         break;
       }
