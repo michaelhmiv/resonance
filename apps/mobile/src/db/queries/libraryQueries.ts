@@ -350,11 +350,20 @@ export async function findPersonalWorkByAnyHash(params: {
         `SELECT ${PERSONAL_BOOK_SELECT_COLS}
          FROM personal_books pb
          JOIN books b ON b.id = pb.book_id
-         WHERE LOWER(pb.content_sha256) = ? OR LOWER(pb.file_hash) = ?
+         WHERE pb.content_sha256 = ?
          LIMIT 1;`,
-        [sha, sha]
+        [sha]
       );
       if (bySha) return rowToPersonalMeta(bySha);
+      const byLegacyShaInFileHash = await db.getFirstAsync<PersonalBookFullRow>(
+        `SELECT ${PERSONAL_BOOK_SELECT_COLS}
+         FROM personal_books pb
+         JOIN books b ON b.id = pb.book_id
+         WHERE pb.file_hash = ?
+         LIMIT 1;`,
+        [sha]
+      );
+      if (byLegacyShaInFileHash) return rowToPersonalMeta(byLegacyShaInFileHash);
     }
     if (fnv) {
       const byFnv = await db.getFirstAsync<PersonalBookFullRow>(
@@ -419,7 +428,7 @@ export async function updatePersonalWorkSourceLink(
         patch.sourceUri ?? null,
         patch.sourceMtimeMs ?? null,
         patch.sourceOrigin ?? null,
-        patch.contentSha256 ?? null,
+        patch.contentSha256 ? patch.contentSha256.trim().toLowerCase() || null : null,
         patch.sourceFilename ?? null,
         bookId,
       ]
@@ -530,7 +539,7 @@ export async function savePersonalWork(
         input.localFilePath,
         input.fileSizeBytes,
         input.fileHash,
-        input.contentSha256 ?? null,
+        input.contentSha256 ? input.contentSha256.trim().toLowerCase() || null : null,
         sourceOrigin,
         input.sourceUri ?? null,
         input.sourceMtimeMs ?? null,

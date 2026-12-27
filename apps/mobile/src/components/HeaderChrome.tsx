@@ -9,19 +9,26 @@
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useShallow } from 'zustand/react/shallow';
+import { BACKUP_ERROR_BADGE_THRESHOLD_MS } from '@resonance/core';
 import { FONT_SCALE_CAPS, fontFamilies, spacing, useThemeColors } from '@resonance/theme';
 import { useBackupStore } from '../backup/backupStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 
 export function HeaderEngineDownloadPill(): ReactNode {
+  const showPill = useOfflineEngineStore(
+    (s) => s.phase === 'downloading' || s.phase === 'paused'
+  );
+  if (!showPill) return null;
+  return <HeaderEngineDownloadPillInner />;
+}
+
+function HeaderEngineDownloadPillInner(): ReactNode {
   const colors = useThemeColors();
   const enginePhase = useOfflineEngineStore((s) => s.phase);
   const downloadedBytes = useOfflineEngineStore((s) => s.downloadedBytes);
   const totalBytes = useOfflineEngineStore((s) => s.totalBytes);
   const setEngineSheetVisible = useOfflineEngineStore((s) => s.setSheetVisible);
-
-  const showPill = enginePhase === 'downloading' || enginePhase === 'paused';
-  if (!showPill) return null;
 
   const pct =
     totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
@@ -90,7 +97,16 @@ export function HeaderIconButton({
 }
 
 export function HeaderSettingsButton({ onPress }: { onPress: () => void }): ReactNode {
-  const showBackupDot = useBackupStore((s) => s.shouldShowErrorBadge());
+  const { firstErr, kind } = useBackupStore(
+    useShallow((s) => ({
+      firstErr: s.firstConsecutiveErrorAt,
+      kind: s.lastErrorKind,
+    }))
+  );
+  const showBackupDot =
+    firstErr !== null &&
+    (kind === 'auth' || kind === 'quota') &&
+    Date.now() - firstErr >= BACKUP_ERROR_BADGE_THRESHOLD_MS;
   return (
     <HeaderIconButton
       icon="settings"

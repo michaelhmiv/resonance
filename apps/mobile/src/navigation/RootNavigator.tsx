@@ -66,92 +66,99 @@ function TabIcon({ name, color }: { name: string; color: string }) {
 
 function Tabs(): ReactNode {
   const { colors } = useTheme();
-  return (
-    <Tab.Navigator
-      screenOptions={{
-        headerShown: true,
-        headerTitle: 'Resonance',
-        headerTitleStyle: {
-          fontFamily: fontFamilies.serifSemibold,
-          fontSize: 22,
-          letterSpacing: 0.4,
-          color: colors.textPrimary,
-        },
-        headerStyle: {
-          backgroundColor: colors.background,
-        },
-        headerTintColor: colors.textPrimary,
-        headerShadowVisible: false,
+  const tabScreenOptions = useMemo(
+    () => ({
+      freezeOnBlur: true,
+      headerShown: true,
+      headerTitle: 'Resonance',
+      headerTitleStyle: {
+        fontFamily: fontFamilies.serifSemibold,
+        fontSize: 22,
+        letterSpacing: 0.4,
+        color: colors.textPrimary,
+      },
+      headerStyle: {
+        backgroundColor: colors.background,
+      },
+      headerTintColor: colors.textPrimary,
+      headerShadowVisible: false,
 
-        tabBarHideOnKeyboard: true,
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textTertiary,
-        tabBarStyle: {
-          backgroundColor: colors.background,
-          borderTopColor: colors.border,
-          borderTopWidth: 1,
-        },
-        tabBarLabelStyle: {
-          fontFamily: fontFamilies.sansMedium,
-          fontSize: 13,
-          letterSpacing: 0.4,
-        },
-        tabBarLabelPosition: 'below-icon',
-        tabBarLabel: ({ color, children }) => (
-          <Text
-            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
-            numberOfLines={1}
-            style={{
-              fontFamily: fontFamilies.sansMedium,
-              fontSize: 12,
-              letterSpacing: 0.3,
-              color,
-            }}
-          >
-            {children}
-          </Text>
-        ),
-      }}
-    >
-      <Tab.Screen
-        name="Journal"
-        component={JournalScreen}
-        options={{
-          tabBarIcon: ({ color }) => <TabIcon name="edit-2" color={color} />,
-          tabBarLabelStyle: {
+      tabBarHideOnKeyboard: true,
+      tabBarActiveTintColor: colors.accent,
+      tabBarInactiveTintColor: colors.textTertiary,
+      tabBarStyle: {
+        backgroundColor: colors.background,
+        borderTopColor: colors.border,
+        borderTopWidth: 1,
+      },
+      tabBarLabelStyle: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 13,
+        letterSpacing: 0.4,
+      },
+      tabBarLabelPosition: 'below-icon' as const,
+      tabBarLabel: ({ color, children }: { color: string; children: string }) => (
+        <Text
+          maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+          numberOfLines={1}
+          style={{
             fontFamily: fontFamilies.sansMedium,
             fontSize: 12,
             letterSpacing: 0.3,
-          },
-          tabBarAccessibilityLabel: 'Journal',
-        }}
-      />
-      <Tab.Screen
-        name="Word"
-        component={WordScreen}
-        options={{
-          tabBarIcon: ({ color }) => <TabIcon name="book-open" color={color} />,
-          tabBarLabelStyle: {
-            fontFamily: fontFamilies.sansMedium,
-            fontSize: 12,
-            letterSpacing: 0.3,
-          },
-          tabBarAccessibilityLabel: 'Word',
-        }}
-      />
-      <Tab.Screen
-        name="Patterns"
-        component={PatternsScreen}
-        options={{
-          tabBarIcon: ({ color }) => <TabIcon name="bar-chart-2" color={color} />,
-          tabBarLabelStyle: {
-            fontFamily: fontFamilies.sansMedium,
-            fontSize: 12,
-            letterSpacing: 0.3,
-          },
-          tabBarAccessibilityLabel: 'Patterns',
-        }}
-      />
+            color,
+          }}
+        >
+          {children}
+        </Text>
+      ),
+    }),
+    [colors]
+  );
+
+  const journalOptions = useMemo(
+    () => ({
+      tabBarIcon: ({ color }: { color: string }) => <TabIcon name="edit-2" color={color} />,
+      tabBarLabelStyle: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 12,
+        letterSpacing: 0.3,
+      },
+      tabBarAccessibilityLabel: 'Journal',
+    }),
+    []
+  );
+
+  const wordOptions = useMemo(
+    () => ({
+      tabBarIcon: ({ color }: { color: string }) => <TabIcon name="book-open" color={color} />,
+      tabBarLabelStyle: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 12,
+        letterSpacing: 0.3,
+      },
+      tabBarAccessibilityLabel: 'Word',
+    }),
+    []
+  );
+
+  const patternsOptions = useMemo(
+    () => ({
+      tabBarIcon: ({ color }: { color: string }) => <TabIcon name="bar-chart-2" color={color} />,
+      tabBarLabelStyle: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 12,
+        letterSpacing: 0.3,
+      },
+      tabBarAccessibilityLabel: 'Patterns',
+    }),
+    []
+  );
+
+  return (
+    <Tab.Navigator screenOptions={tabScreenOptions}>
+      <Tab.Screen name="Journal" component={JournalScreen} options={journalOptions} />
+      <Tab.Screen name="Word" component={WordScreen} options={wordOptions} />
+      <Tab.Screen name="Patterns" component={PatternsScreen} options={patternsOptions} />
     </Tab.Navigator>
   );
 }
@@ -307,30 +314,39 @@ export function RootNavigator(): ReactNode {
   // Android home screen shortcuts & deep links (#22)
   useEffect(() => {
     if (dbStatus !== 'ready' || !navReady) return;
+    let cancelled = false;
     if (pendingUrlRef.current) {
       const queued = pendingUrlRef.current;
       pendingUrlRef.current = null;
       void dispatchShortcutUrl(queued);
     } else {
       void Linking.getInitialURL().then((url) => {
-        if (url) void dispatchShortcutUrl(url);
+        if (!cancelled && url) void dispatchShortcutUrl(url);
       });
     }
     const sub = Linking.addEventListener('url', ({ url }) => {
       if (url) void dispatchShortcutUrl(url);
     });
-    return () => sub.remove();
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
   }, [dbStatus, navReady, dispatchShortcutUrl]);
 
   // Android Share Sheet target ("Share to Resonance") (#91)
   useEffect(() => {
     if (dbStatus !== 'ready' || !navReady) return;
+    let cancelled = false;
     void consumeInitialShare().then((payload) => {
-      if (payload) void ingestIncomingShare(payload);
+      if (!cancelled && payload) void ingestIncomingShare(payload);
     });
-    return subscribeIncomingShares((payload) => {
+    const unsub = subscribeIncomingShares((payload) => {
       void ingestIncomingShare(payload);
     });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [dbStatus, navReady, ingestIncomingShare]);
 
   const handleOpenBook = useCallback(
@@ -342,6 +358,21 @@ export function RootNavigator(): ReactNode {
       });
     },
     [navigationRef]
+  );
+
+  const stackScreenOptions = useMemo(
+    () => ({
+      freezeOnBlur: true,
+      headerStyle: { backgroundColor: colors.background },
+      headerTintColor: colors.textPrimary,
+      headerTitleStyle: {
+        fontFamily: fontFamilies.serifSemibold,
+        fontSize: 20,
+        color: colors.textPrimary,
+      },
+      headerShadowVisible: false,
+    }),
+    [colors]
   );
 
   // Position cleanly above the bottom chrome on each screen:
@@ -364,18 +395,7 @@ export function RootNavigator(): ReactNode {
         onReady={handleNavReady}
         onStateChange={handleStateChange}
       >
-        <Stack.Navigator
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.background },
-            headerTintColor: colors.textPrimary,
-            headerTitleStyle: {
-              fontFamily: fontFamilies.serifSemibold,
-              fontSize: 20,
-              color: colors.textPrimary,
-            },
-            headerShadowVisible: false,
-          }}
-        >
+        <Stack.Navigator screenOptions={stackScreenOptions}>
           <Stack.Screen
             name="Tabs"
             component={Tabs}

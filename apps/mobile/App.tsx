@@ -5,7 +5,7 @@
  * (design spec §4.1, implementation plan Task 1.1)
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -63,7 +63,7 @@ import { setPrivacyScreenNative } from './src/native/privacyScreenBridge';
 // it from the effects below (issue #53, P1-15).
 void SplashScreen.preventAutoHideAsync();
 
-function AppContent(): ReactNode {
+const AppContent = memo(function AppContent(): ReactNode {
   const { colors, isDark } = useTheme();
   const [fontsLoaded] = useFonts({
     CormorantGaramond_400Regular,
@@ -98,7 +98,7 @@ function AppContent(): ReactNode {
     if (!fontsLoaded) return;
 
     let cancelled = false;
-    let bootDeferTimer: ReturnType<typeof setTimeout> | null = null;
+    let bootInteractionHandle: ReturnType<typeof InteractionManager.runAfterInteractions> | null = null;
     let cancelBootWork: (() => void) | null = null;
 
     setLoading();
@@ -120,7 +120,8 @@ function AppContent(): ReactNode {
           void usePersonalLibraryStore.getState().initialize();
           // Defer non-critical background queues until first-paint interactions settle
           // so cold boot never contends with SQLite or stalls journal taps.
-          InteractionManager.runAfterInteractions(() => {
+          bootInteractionHandle = InteractionManager.runAfterInteractions(() => {
+            bootInteractionHandle = null;
             if (cancelled) return;
             cancelBootWork = scheduleQuietWork(
               () => {
@@ -139,6 +140,7 @@ function AppContent(): ReactNode {
         return db;
       })
       .catch((err) => {
+        if (cancelled) return;
         console.error('[App] database open failed:', err);
         setError(
           'Could not open the journal database. Please restart the app.'
@@ -147,7 +149,7 @@ function AppContent(): ReactNode {
 
     return () => {
       cancelled = true;
-      if (bootDeferTimer) clearTimeout(bootDeferTimer);
+      bootInteractionHandle?.cancel();
       cancelBootWork?.();
     };
   }, [fontsLoaded, setLoading, setReady, setError]);
@@ -158,13 +160,8 @@ function AppContent(): ReactNode {
   // returning to the app stays immediately responsive.
   useEffect(() => {
     if (status !== 'ready') return;
-    const foregroundTimers: Array<ReturnType<typeof setTimeout>> = [];
     const foregroundCancels: Array<() => void> = [];
     const clearForegroundTimers = () => {
-      while (foregroundTimers.length > 0) {
-        const t = foregroundTimers.pop();
-        if (t) clearTimeout(t);
-      }
       while (foregroundCancels.length > 0) {
         foregroundCancels.pop()?.();
       }
@@ -199,7 +196,7 @@ function AppContent(): ReactNode {
           });
       } else if (nextState === 'active') {
         clearForegroundTimers();
-        InteractionManager.runAfterInteractions(() => {
+        const interactionHandle = InteractionManager.runAfterInteractions(() => {
           const isImporting = () => usePersonalLibraryStore.getState().batchImporting;
           foregroundCancels.push(
             scheduleQuietWork(
@@ -240,6 +237,7 @@ function AppContent(): ReactNode {
             )
           );
         });
+        foregroundCancels.push(() => interactionHandle.cancel());
       }
     });
     return () => {
@@ -296,7 +294,7 @@ function AppContent(): ReactNode {
       <AppLockGate />
     </>
   );
-}
+});
 
 function ThemedRoot(): ReactNode {
   const themePref = useSettingsStore((s) => s.theme);
@@ -306,34 +304,55 @@ function ThemedRoot(): ReactNode {
   const themeNightEnd = useSettingsStore((s) => s.themeNightEnd);
   const themeNightTarget = useSettingsStore((s) => s.themeNightTarget);
   const systemScheme = useColorScheme();
-  const [tickNow, setTickNow] = useState(() => Date.now());
+  const [effectivePref, setEffectivePref] = useState(() =>
+    resolveScheduledTheme(
+      themePref,
+      systemScheme,
+      {
+        enabled: themeScheduleEnabled,
+        start: themeNightStart,
+        end: themeNightEnd,
+        target: themeNightTarget,
+      },
+      new Date()
+    )
+  );
 
   useEffect(() => {
+    const computeNext = () =>
+      resolveScheduledTheme(
+        themePref,
+        systemScheme,
+        {
+          enabled: themeScheduleEnabled,
+          start: themeNightStart,
+          end: themeNightEnd,
+          target: themeNightTarget,
+        },
+        new Date()
+      );
+    const sync = () => {
+      const next = computeNext();
+      setEffectivePref((prev) => (prev === next ? prev : next));
+    };
+    sync();
     if (!themeScheduleEnabled) return;
-    setTickNow(Date.now());
-    const interval = setInterval(() => {
-      setTickNow(Date.now());
-    }, 60_000);
+    const interval = setInterval(sync, 60_000);
     const appSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') setTickNow(Date.now());
+      if (nextState === 'active') sync();
     });
     return () => {
       clearInterval(interval);
       appSub.remove();
     };
-  }, [themeScheduleEnabled]);
-
-  const effectivePref = resolveScheduledTheme(
+  }, [
     themePref,
     systemScheme,
-    {
-      enabled: themeScheduleEnabled,
-      start: themeNightStart,
-      end: themeNightEnd,
-      target: themeNightTarget,
-    },
-    new Date(tickNow)
-  );
+    themeScheduleEnabled,
+    themeNightStart,
+    themeNightEnd,
+    themeNightTarget,
+  ]);
 
   return (
     <ThemeProvider preference={effectivePref} reduceMotionOverride={reduceMotionPref}>

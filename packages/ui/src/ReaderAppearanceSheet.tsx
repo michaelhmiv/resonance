@@ -60,7 +60,12 @@ const MARGIN_OPTIONS: Array<{ id: ReaderMarginId; label: string }> = [
   { id: 'wide', label: 'Generous' },
 ];
 
-export function ReaderAppearanceSheet({
+export function ReaderAppearanceSheet(props: ReaderAppearanceSheetProps): ReactNode {
+  if (!props.visible) return null;
+  return <ReaderAppearanceSheetInner {...props} />;
+}
+
+function ReaderAppearanceSheetInner({
   visible,
   prefs,
   theme,

@@ -120,7 +120,7 @@ export function ActivityLens({
     return () => {
       active = false;
     };
-  }, [dataLayer, summary?.window.start, summary?.window.end]);
+  }, [dataLayer]);
 
   const rhythm = useMemo(
     () => computeWritingStreaksAndHeatmap(entryDates, toParentDate(), 12),

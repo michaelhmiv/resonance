@@ -27,6 +27,7 @@ import {
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
+import { useShallow } from 'zustand/react/shallow';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import {
@@ -53,7 +54,16 @@ export function EmbeddingProgressCard({
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const embeddingProgress = usePersonalLibraryStore((s) => s.embeddingProgress);
-  const works = usePersonalLibraryStore((s) => s.works);
+  const pendingWorks = usePersonalLibraryStore(
+    useShallow((s) =>
+      s.works.filter(
+        (w) =>
+          w.totalChunks > 0 &&
+          !w.ocrRequired &&
+          (w.embeddingStatus === 'pending' || w.embeddingStatus === 'embedding')
+      )
+    )
+  );
   const pauseEmbeddingQueue = usePersonalLibraryStore((s) => s.pauseEmbeddingQueue);
   const processEmbeddingQueue = usePersonalLibraryStore((s) => s.processEmbeddingQueue);
   const clearEmbeddingError = usePersonalLibraryStore((s) => s.clearEmbeddingError);
@@ -76,13 +86,6 @@ export function EmbeddingProgressCard({
   const activeBookModel = getActiveEmbeddingModelId('books');
   const activeShortModel = formatShortModelName(activeBookModel);
   const embedderReady = localEmbedderReady || openRouterEmbedReady;
-
-  const pendingWorks = works.filter(
-    (w) =>
-      w.totalChunks > 0 &&
-      !w.ocrRequired &&
-      (w.embeddingStatus === 'pending' || w.embeddingStatus === 'embedding')
-  );
 
   // 1. Active model load (on-device ONNX only)
   if (embeddingProgress?.phase === 'loading_model') {

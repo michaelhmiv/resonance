@@ -394,7 +394,18 @@ export const ConnectedJournalDateScrubber = memo(function ConnectedJournalDateSc
   );
 });
 
-export const ConnectedJournalCalendarModal = memo(function ConnectedJournalCalendarModal({
+export const ConnectedJournalCalendarModal = memo(function ConnectedJournalCalendarModal(props: {
+  visible: boolean;
+  onClose: () => void;
+  segments: JournalSegment[];
+  todayDate: string;
+  onJumpToDate: (isoDate: string) => void;
+}): ReactNode {
+  if (!props.visible) return null;
+  return <ConnectedJournalCalendarModalInner {...props} />;
+});
+
+function ConnectedJournalCalendarModalInner({
   visible,
   onClose,
   segments,
@@ -418,7 +429,7 @@ export const ConnectedJournalCalendarModal = memo(function ConnectedJournalCalen
       onJumpToDate={onJumpToDate}
     />
   );
-});
+}
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({

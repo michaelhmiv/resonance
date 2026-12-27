@@ -712,6 +712,9 @@ function sortDiscoveredFiles(files: DiscoveredFolderFile[]): DiscoveredFolderFil
 
 // ── Zustand Store ───────────────────────────────────────────────────────────
 
+let initializePromise: Promise<void> | null = null;
+let readyListenerRegistered = false;
+
 export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) => ({
   initialized: false,
   connectedFolderUri: null,
@@ -740,79 +743,91 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
 
   async initialize() {
     if (get().initialized) return;
-    await ensurePersonalDirs();
-    const [
-      folderUri,
-      savedFolderLabel,
-      rawFreq,
-      rawAutoImport,
-      rawLastAutoScan,
-      works,
-    ] = await Promise.all([
-      readSetting(KEY_FOLDER_URI),
-      readSetting(KEY_FOLDER_LABEL),
-      readSetting(KEY_AUTO_SCAN_FREQUENCY),
-      readSetting(KEY_AUTO_IMPORT_ENABLED),
-      readSetting(KEY_LAST_AUTO_SCAN_AT),
-      getPersonalWorks(),
-    ]);
+    if (initializePromise) return initializePromise;
 
-    const autoScanFrequency: FolderAutoScanFrequency =
-      rawFreq === 'on_open' || rawFreq === 'daily' || rawFreq === 'weekly' || rawFreq === 'manual'
-        ? rawFreq
-        : 'daily';
-    const autoImportEnabled = rawAutoImport === null ? true : rawAutoImport === 'true';
-    const parsedLastAuto = rawLastAutoScan ? Number(rawLastAutoScan) : null;
-    const lastAutoScanAt =
-      parsedLastAuto !== null && Number.isFinite(parsedLastAuto) ? parsedLastAuto : null;
+    initializePromise = (async () => {
+      await ensurePersonalDirs();
+      const [
+        folderUri,
+        savedFolderLabel,
+        rawFreq,
+        rawAutoImport,
+        rawLastAutoScan,
+        works,
+      ] = await Promise.all([
+        readSetting(KEY_FOLDER_URI),
+        readSetting(KEY_FOLDER_LABEL),
+        readSetting(KEY_AUTO_SCAN_FREQUENCY),
+        readSetting(KEY_AUTO_IMPORT_ENABLED),
+        readSetting(KEY_LAST_AUTO_SCAN_AT),
+        getPersonalWorks(),
+      ]);
 
-    // Repair any ugly opaque label persisted by earlier versions (e.g. `//com.google...`)
-    let folderLabel = folderUri
-      ? savedFolderLabel && !savedFolderLabel.startsWith('//') && !isOpaqueProviderName(savedFolderLabel)
-        ? savedFolderLabel
-        : friendlyFolderLabel(folderUri)
-      : null;
+      const autoScanFrequency: FolderAutoScanFrequency =
+        rawFreq === 'on_open' || rawFreq === 'daily' || rawFreq === 'weekly' || rawFreq === 'manual'
+          ? rawFreq
+          : 'daily';
+      const autoImportEnabled = rawAutoImport === null ? true : rawAutoImport === 'true';
+      const parsedLastAuto = rawLastAutoScan ? Number(rawLastAutoScan) : null;
+      const lastAutoScanAt =
+        parsedLastAuto !== null && Number.isFinite(parsedLastAuto) ? parsedLastAuto : null;
 
-    if (folderUri && (!folderLabel || folderLabel.includes('folder'))) {
-      const nativeLabel = await getSafTreeDisplayNameNative(folderUri).catch(() => null);
-      if (nativeLabel && !isOpaqueProviderName(nativeLabel)) {
-        folderLabel = nativeLabel;
-      }
-    }
+      // Repair any ugly opaque label persisted by earlier versions (e.g. `//com.google...`)
+      let folderLabel = folderUri
+        ? savedFolderLabel && !savedFolderLabel.startsWith('//') && !isOpaqueProviderName(savedFolderLabel)
+          ? savedFolderLabel
+          : friendlyFolderLabel(folderUri)
+        : null;
 
-    if (folderUri && folderLabel && folderLabel !== savedFolderLabel) {
-      void writeSetting(KEY_FOLDER_LABEL, folderLabel);
-    }
-
-    set({
-      initialized: true,
-      connectedFolderUri: folderUri,
-      connectedFolderLabel: folderLabel,
-      folderPermissionLost: false,
-      autoScanFrequency,
-      autoImportEnabled,
-      lastAutoScanAt,
-      works,
-    });
-
-    // Automatically embed pending personal books once the Offline Engine / embedder is ready
-    useOfflineEngineStore.getState().registerOnReady(() => {
-      void get().processEmbeddingQueue({ retryErrors: true });
-    });
-
-    // Clean up orphaned staging copies left by any prior crash/timeout
-    void cleanupOrphanedStagingFiles();
-
-    // Serialize queue resumption before launch auto-scan so both never race
-    // on cold boot before `batchLoopRunning` is set.
-    const hasStubs = works.some((w) => w.syncStatus === 'needs_source_file');
-    void get()
-      .resumeBackgroundWork()
-      .finally(() => {
-        if (folderUri) {
-          void get().runAutoScanIfDue({ trigger: 'launch', force: hasStubs });
+      if (folderUri && (!folderLabel || folderLabel.includes('folder'))) {
+        const nativeLabel = await getSafTreeDisplayNameNative(folderUri).catch(() => null);
+        if (nativeLabel && !isOpaqueProviderName(nativeLabel)) {
+          folderLabel = nativeLabel;
         }
+      }
+
+      if (folderUri && folderLabel && folderLabel !== savedFolderLabel) {
+        void writeSetting(KEY_FOLDER_LABEL, folderLabel);
+      }
+
+      set({
+        initialized: true,
+        connectedFolderUri: folderUri,
+        connectedFolderLabel: folderLabel,
+        folderPermissionLost: false,
+        autoScanFrequency,
+        autoImportEnabled,
+        lastAutoScanAt,
+        works,
       });
+
+      // Automatically embed pending personal books once the Offline Engine / embedder is ready
+      if (!readyListenerRegistered) {
+        readyListenerRegistered = true;
+        useOfflineEngineStore.getState().registerOnReady(() => {
+          void get().processEmbeddingQueue({ retryErrors: true });
+        });
+      }
+
+      // Clean up orphaned staging copies left by any prior crash/timeout
+      void cleanupOrphanedStagingFiles();
+
+      // Serialize queue resumption before launch auto-scan so both never race
+      // on cold boot before `batchLoopRunning` is set.
+      const hasStubs = works.some((w) => w.syncStatus === 'needs_source_file');
+      void get()
+        .resumeBackgroundWork()
+        .finally(() => {
+          if (folderUri) {
+            void get().runAutoScanIfDue({ trigger: 'launch', force: hasStubs });
+          }
+        });
+    })().catch((err) => {
+      initializePromise = null;
+      throw err;
+    });
+
+    return initializePromise;
   },
 
   async refreshWorks() {

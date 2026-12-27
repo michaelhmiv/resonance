@@ -75,13 +75,17 @@ export function scheduleQuietWork(
         return;
       }
 
+      let ran = false;
       handle = InteractionManager.runAfterInteractions(() => {
+        ran = true;
         if (handle) activeInteractionHandles.delete(handle);
         handle = null;
         if (cancelled) return;
         fn();
       });
-      activeInteractionHandles.add(handle);
+      if (!ran) {
+        activeInteractionHandles.add(handle);
+      }
     }, Math.max(0, waitMs));
     activeTimers.add(timer);
   };

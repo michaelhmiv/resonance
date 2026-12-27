@@ -436,6 +436,7 @@ export async function flushPending(): Promise<void> {
   const runDrain = async () => {
     useJournalStore.setState({ saving: true });
     let wroteAny = false;
+    const committedPageTouches = new Map<string, number>();
     try {
       while (
         pendingUpserts.size > 0 ||
@@ -515,6 +516,8 @@ export async function flushPending(): Promise<void> {
           }
         }
         for (const [pageId, ts] of batchPageTouches.entries()) {
+          const prevCommitted = committedPageTouches.get(pageId) ?? 0;
+          if (ts > prevCommitted) committedPageTouches.set(pageId, ts);
           if (pendingPageTouches.get(pageId) === ts) {
             pendingPageTouches.delete(pageId);
           }
@@ -522,11 +525,28 @@ export async function flushPending(): Promise<void> {
         wroteAny = true;
       }
 
-      useJournalStore.setState(
-        wroteAny ? { saving: false, lastSavedAt: Date.now() } : { saving: false }
-      );
       if (wroteAny) {
+        const now = Date.now();
+        useJournalStore.setState((state) => {
+          if (committedPageTouches.size === 0) {
+            return { saving: false, lastSavedAt: now };
+          }
+          let pagesChanged = false;
+          const nextPages = state.pages.map((p) => {
+            const ts = committedPageTouches.get(p.id);
+            if (ts !== undefined && ts > p.updated_at) {
+              pagesChanged = true;
+              return { ...p, updated_at: ts };
+            }
+            return p;
+          });
+          return pagesChanged
+            ? { saving: false, lastSavedAt: now, pages: nextPages }
+            : { saving: false, lastSavedAt: now };
+        });
         notifyFlushListeners();
+      } else {
+        useJournalStore.setState({ saving: false });
       }
     } catch (err) {
       useJournalStore.setState({ saving: false });
@@ -627,16 +647,14 @@ function pruneEmptyBinderPageStub(
 
   const db = dbRef;
   if (db) {
-    void (async () => {
-      for (const stubId of stubSegIds) {
-        await db
-          .runAsync(`DELETE FROM journal_segments WHERE id = ?;`, stubId)
-          .catch(() => {});
-      }
-      await db
-        .runAsync(`DELETE FROM journal_pages WHERE id = ?;`, prevPageId)
-        .catch(() => {});
-    })();
+    void db
+      .withTransactionAsync(async () => {
+        for (const stubId of stubSegIds) {
+          await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, stubId);
+        }
+        await db.runAsync(`DELETE FROM journal_pages WHERE id = ?;`, prevPageId);
+      })
+      .catch(() => {});
   }
 
   return {
@@ -647,6 +665,9 @@ function pruneEmptyBinderPageStub(
         : segments,
   };
 }
+
+/** Per-journal reference counts for hashtags so `updateSegmentText` updates tags in O(tags in segment). */
+const tagCountsByJournal = new Map<string, Map<string, number>>();
 
 function computeIncrementalSlices(
   prevSegments: JournalSegment[],
@@ -687,16 +708,26 @@ function computeIncrementalSlices(
       nextDates[jid] = prevDates[jid] ?? [];
     } else {
       nextByJournal[jid] = list;
-      const tagSet = new Set<string>();
+      const counts = new Map<string, number>();
       const dateSet = new Set<string>();
       for (const seg of list) {
         if (seg.parent_date) dateSet.add(seg.parent_date);
         if (seg.text) {
-          for (const t of extractHashtags(seg.text)) tagSet.add(t);
+          const seen = new Set(extractHashtags(seg.text));
+          for (const t of seen) {
+            counts.set(t, (counts.get(t) ?? 0) + 1);
+          }
         }
       }
-      nextTags[jid] = Array.from(tagSet).sort();
+      tagCountsByJournal.set(jid, counts);
+      nextTags[jid] = Array.from(counts.keys()).sort();
       nextDates[jid] = Array.from(dateSet).sort();
+    }
+  }
+
+  for (const jid of tagCountsByJournal.keys()) {
+    if (!nextGrouped.has(jid)) {
+      tagCountsByJournal.delete(jid);
     }
   }
 
@@ -716,7 +747,7 @@ function computeIncrementalSlices(
   return {
     segmentsByJournalId: nextByJournal,
     tagsByJournalId: nextTags,
-    datesByJournalId: nextDates,
+    datesByJournalId: prevDates === nextDates ? prevDates : nextDates,
   };
 }
 
@@ -946,13 +977,13 @@ export const useJournalStore = create<JournalStoreState>((rawSet, get) => {
           }
           const db = dbRef;
           if (db) {
-            void (async () => {
-              for (const stubId of stubIds) {
-                await db
-                  .runAsync(`DELETE FROM journal_segments WHERE id = ?;`, stubId)
-                  .catch(() => {});
-              }
-            })();
+            void db
+              .withTransactionAsync(async () => {
+                for (const stubId of stubIds) {
+                  await db.runAsync(`DELETE FROM journal_segments WHERE id = ?;`, stubId);
+                }
+              })
+              .catch(() => {});
           }
         }
       }
@@ -1856,8 +1887,15 @@ export const useJournalStore = create<JournalStoreState>((rawSet, get) => {
       void deleteJournalPageRow(snapshot.createdPageId, dbRef);
     }
     if (snapshot.previousPages) {
-      for (const p of snapshot.previousPages) {
-        void upsertJournalPage(p, dbRef);
+      const db = dbRef;
+      if (db) {
+        void db
+          .withTransactionAsync(async () => {
+            for (const p of snapshot.previousPages!) {
+              await upsertJournalPage(p, db);
+            }
+          })
+          .catch(() => {});
       }
       set({ pages: snapshot.previousPages.map((p) => ({ ...p })) });
     }
@@ -1897,32 +1935,87 @@ export const useJournalStore = create<JournalStoreState>((rawSet, get) => {
   },
 
   updateSegmentText: (id, text) => {
-    const segs = get().segments;
+    const state = get();
+    const idx = state.segments.findIndex((s) => s.id === id);
+    if (idx === -1) return;
+    const prev = state.segments[idx];
+    if ((prev.text ?? '') === text) return;
+
     const now = Date.now();
-    let changed: JournalSegment | null = null;
-    const nextSegs = segs.map((s) => {
-      if (s.id !== id) return s;
-      changed = { ...s, text, updated_at: now };
-      return changed;
-    });
-    const changedPageId = changed ? getSegmentPageId(changed) : null;
-    if (changedPageId) {
-      set((state) => ({
+    const changed: JournalSegment = { ...prev, text, updated_at: now };
+    const nextSegs = state.segments.slice();
+    nextSegs[idx] = changed;
+
+    const jid = getSegmentJournalId(changed);
+    const prevBucket = state.segmentsByJournalId[jid];
+    const bIdx = prevBucket ? prevBucket.findIndex((s) => s.id === id) : -1;
+
+    if (prevBucket && bIdx !== -1) {
+      const nextBucket = prevBucket.slice();
+      nextBucket[bIdx] = changed;
+      const nextByJournal = { ...state.segmentsByJournalId, [jid]: nextBucket };
+
+      let counts = tagCountsByJournal.get(jid);
+      if (!counts) {
+        counts = new Map<string, number>();
+        for (const seg of prevBucket) {
+          if (seg.text) {
+            const seen = new Set(extractHashtags(seg.text));
+            for (const t of seen) {
+              counts.set(t, (counts.get(t) ?? 0) + 1);
+            }
+          }
+        }
+        tagCountsByJournal.set(jid, counts);
+      }
+
+      const oldSet = prev.text ? new Set(extractHashtags(prev.text)) : null;
+      const newSet = text ? new Set(extractHashtags(text)) : null;
+      let tagsChanged = false;
+      if (oldSet) {
+        for (const t of oldSet) {
+          if (!newSet || !newSet.has(t)) {
+            const nextCount = (counts.get(t) ?? 1) - 1;
+            if (nextCount <= 0) {
+              counts.delete(t);
+              tagsChanged = true;
+            } else {
+              counts.set(t, nextCount);
+            }
+          }
+        }
+      }
+      if (newSet) {
+        for (const t of newSet) {
+          if (!oldSet || !oldSet.has(t)) {
+            const nextCount = (counts.get(t) ?? 0) + 1;
+            counts.set(t, nextCount);
+            if (nextCount === 1) {
+              tagsChanged = true;
+            }
+          }
+        }
+      }
+
+      const nextTagsByJournal = tagsChanged
+        ? { ...state.tagsByJournalId, [jid]: Array.from(counts.keys()).sort() }
+        : state.tagsByJournalId;
+
+      rawSet({
+        segments: nextSegs,
+        segmentsByJournalId: nextByJournal,
+        tagsByJournalId: nextTagsByJournal,
+        datesByJournalId: state.datesByJournalId,
+        segmentsRevision: state.segmentsRevision + 1,
+      });
+    } else {
+      set({
         segments: nextSegs,
         segmentsRevision: state.segmentsRevision + 1,
-        pages: state.pages.map((p) =>
-          p.id === changedPageId ? { ...p, updated_at: now } : p
-        ),
-      }));
-    } else if (changed) {
-      set((state) => ({
-        segments: nextSegs,
-        segmentsRevision: state.segmentsRevision + 1,
-      }));
+      });
     }
-    if (changed) {
-      markDirty(changed);
-    }
+
+    markDirty(changed);
   },
 
   deleteSegment: (id) => {

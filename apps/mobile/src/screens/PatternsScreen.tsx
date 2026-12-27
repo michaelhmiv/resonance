@@ -18,6 +18,7 @@ import {
   useThemeColors,
   type ThemeColors,
 } from '@resonance/theme';
+import { useShallow } from 'zustand/react/shallow';
 import { MobileDataLayer } from '../data/mobileDataLayer';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';
 import {
@@ -33,7 +34,24 @@ export function PatternsScreen(): ReactNode {
   const dataLayer = useMemo(() => new MobileDataLayer(), []);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
 
-  const allMedia = useDiaryMediaStore((s) => s.allMedia);
+  const { totalMedia, voiceCount, photoCount, videoCount } = useDiaryMediaStore(
+    useShallow((s) => {
+      let voice = 0;
+      let photo = 0;
+      let video = 0;
+      for (const m of s.allMedia) {
+        if (m.kind === 'voice') voice += 1;
+        else if (m.kind === 'photo') photo += 1;
+        else if (m.kind === 'video') video += 1;
+      }
+      return {
+        totalMedia: s.allMedia.length,
+        voiceCount: voice,
+        photoCount: photo,
+        videoCount: video,
+      };
+    })
+  );
   const people = useDiaryMediaStore((s) => s.people);
 
   // Re-tapping ALREADY-active Patterns tab scrolls back to top.
@@ -97,62 +115,61 @@ export function PatternsScreen(): ReactNode {
     [navigation]
   );
 
-  const voiceCount = allMedia.filter((m) => m.kind === 'voice').length;
-  const photoCount = allMedia.filter((m) => m.kind === 'photo').length;
-  const videoCount = allMedia.filter((m) => m.kind === 'video').length;
-
   // Unlocked for all users (local media & people directory require no cloud key)
-  const peopleBanner =
-    allMedia.length > 0 || people.length > 0 ? (
-      <View style={styles.peopleCard}>
-        <View style={styles.peopleHeader}>
-          <Text
-            style={styles.peopleTitle}
-            maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
-          >
-            People & Moments
-          </Text>
-          <Text
-            style={styles.peopleStats}
-            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
-          >
-            {voiceCount} voice · {photoCount} photos · {videoCount} videos
-          </Text>
-        </View>
-        {people.length > 0 ? (
-          <View style={styles.peopleChips}>
-            {people.slice(0, 8).map((p) => (
-              <Pressable
-                key={p.id}
-                onPress={() => handleFilterPerson(p.id)}
-                style={({ pressed }) => [
-                  styles.personChip,
-                  pressed && styles.pressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`Filter journal by ${p.name}`}
-              >
-                <Feather name="user" size={12} color={colors.accent} />
-                <Text
-                  style={styles.personChipText}
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
-                >
-                  {p.name} ({p.memoryCount ?? 0})
-                </Text>
-              </Pressable>
-            ))}
+  const peopleBanner = useMemo(
+    () =>
+      totalMedia > 0 || people.length > 0 ? (
+        <View style={styles.peopleCard}>
+          <View style={styles.peopleHeader}>
+            <Text
+              style={styles.peopleTitle}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.chrome}
+            >
+              People & Moments
+            </Text>
+            <Text
+              style={styles.peopleStats}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              {voiceCount} voice · {photoCount} photos · {videoCount} videos
+            </Text>
           </View>
-        ) : (
-          <Text
-            style={styles.peopleHint}
-            maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
-          >
-            Tag people on photos, videos, or voice notes in Journal to trace seasons with them.
-          </Text>
-        )}
-      </View>
-    ) : null;
+          {people.length > 0 ? (
+            <View style={styles.peopleChips}>
+              {people.slice(0, 8).map((p) => (
+                <Pressable
+                  key={p.id}
+                  onPress={() => handleFilterPerson(p.id)}
+                  style={({ pressed }) => [
+                    styles.personChip,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Filter journal by ${p.name}`}
+                >
+                  <Feather name="user" size={12} color={colors.accent} />
+                  <Text
+                    style={styles.personChipText}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+                  >
+                    {p.name} ({p.memoryCount ?? 0})
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : (
+            <Text
+              style={styles.peopleHint}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.compact}
+            >
+              Tag people on photos, videos, or voice notes in Journal to trace seasons with them.
+            </Text>
+          )}
+        </View>
+      ) : null,
+    [totalMedia, voiceCount, photoCount, videoCount, people, styles, colors.accent, handleFilterPerson]
+  );
 
   return (
     <View style={styles.container}>

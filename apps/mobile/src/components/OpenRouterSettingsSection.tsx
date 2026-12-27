@@ -6,7 +6,7 @@
  * warning, and Storage Manager (Diary Media + Multi-Model Vectors).
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -39,6 +39,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
@@ -93,6 +94,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const EMPTY_CATALOG: OpenRouterModelCatalogEntry[] = [];
+
 const stylesCache = new WeakMap<ThemeColors, ReturnType<typeof createStyles>>();
 function getStyles(colors: ThemeColors) {
   let cached = stylesCache.get(colors);
@@ -109,8 +112,16 @@ export function OpenRouterSettingsSection({
   reembedTrigger?: { modelId: string; nonce: number } | null;
 } = {}): ReactNode {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const fundingSource = useOpenRouterStore((s) => s.fundingSource);
   const qualityTier = useOpenRouterStore((s) => s.qualityTier);
   const hasKey = useOpenRouterStore((s) => s.hasKey);
@@ -304,9 +315,9 @@ export function OpenRouterSettingsSection({
     setReembedPlanLoading(true);
     try {
       const plan = await estimateReembedPlan(modelId);
-      setReembedPlan(plan);
+      if (mountedRef.current) setReembedPlan(plan);
     } finally {
-      setReembedPlanLoading(false);
+      if (mountedRef.current) setReembedPlanLoading(false);
     }
   }, []);
 
@@ -419,6 +430,7 @@ export function OpenRouterSettingsSection({
   );
 
   const filteredCatalog = useMemo(() => {
+    if (pickerSlot === null) return EMPTY_CATALOG;
     const q = catalogSearch.trim().toLowerCase();
     if (!q) return catalog.slice(0, 60);
     return catalog
@@ -429,7 +441,7 @@ export function OpenRouterSettingsSection({
           (m.description ?? '').toLowerCase().includes(q)
       )
       .slice(0, 60);
-  }, [catalog, catalogSearch]);
+  }, [pickerSlot, catalog, catalogSearch]);
 
   const toggleScope = useCallback((scope: ReembedScopeKey) => {
     setSelectedScopes((prev) =>
@@ -439,20 +451,25 @@ export function OpenRouterSettingsSection({
 
   // Refresh re-embed plan counts after completion
   useEffect(() => {
-    if (reembedVisible && !reembed.running) {
-      void estimateReembedPlan(embeddingModel).then(setReembedPlan);
-    }
+    if (!reembedVisible || reembed.running) return;
+    let cancelled = false;
+    void estimateReembedPlan(embeddingModel).then((plan) => {
+      if (!cancelled) setReembedPlan(plan);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [reembedVisible, reembed.running, embeddingModel]);
 
   const selectedPlanSummary = useMemo(() => {
-    if (!reembedPlan) return { items: 0, tokens: 0, cost: 0 };
+    if (!reembedVisible || !reembedPlan) return { items: 0, tokens: 0, cost: 0 };
     const chosen = reembedPlan.scopes.filter((s) => selectedScopes.includes(s.scope));
     return {
       items: chosen.reduce((a, b) => a + b.remainingItems, 0),
       tokens: chosen.reduce((a, b) => a + b.estimatedTokens, 0),
       cost: chosen.reduce((a, b) => a + b.estimatedCostUsd, 0),
     };
-  }, [reembedPlan, selectedScopes]);
+  }, [reembedVisible, reembedPlan, selectedScopes]);
 
   const enabledFeaturesCount = Object.values(features).filter(Boolean).length;
 
@@ -1204,390 +1221,396 @@ export function OpenRouterSettingsSection({
       </View>
 
       {/* ── Live Model Picker Modal ─────────────────────────────────────── */}
-      <Modal
-        visible={pickerSlot !== null}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setPickerSlot(null)}
-      >
-        <View
-          style={[
-            styles.modalScreen,
-            { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
-          ]}
+      {pickerSlot !== null ? (
+        <Modal
+          visible
+          animationType={reducedMotion ? 'none' : 'slide'}
+          presentationStyle="pageSheet"
+          onRequestClose={() => setPickerSlot(null)}
         >
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle} numberOfLines={2}>
-              Choose{' '}
-              {pickerSlot === 'embedding'
-                ? 'Embedding'
-                : pickerSlot === 'canonical'
-                  ? 'Canonical Echoes'
-                  : pickerSlot === 'reranker'
-                    ? 'Reranker'
-                    : pickerSlot === 'transcription'
-                      ? 'Transcription'
-                      : 'Vision & Video'}{' '}
-              Model
-            </Text>
-            <Pressable
-              onPress={() => setPickerSlot(null)}
-              hitSlop={8}
-              style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Close model picker"
-            >
-              <Feather name="x" size={20} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-
-          <View style={styles.modalSearchWrap}>
-            {pickerSlot === 'embedding' ? (
-              <Text style={styles.pickerGuideNote}>
-                Gemini Embedding 2 (Default · 1024d) unifies journal entries, raw photos, voice
-                notes, highlights, Scripture, and books in one top-performing space — while keeping
-                your on-device Voyage-4-Nano vectors as automatic offline redundancy. Choose Voyage
-                4 Large for zero re-embedding, or Qwen3 Embedding 8B for ultra-low-cost re-embed.
+          <View
+            style={[
+              styles.modalScreen,
+              { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={2}>
+                Choose{' '}
+                {pickerSlot === 'embedding'
+                  ? 'Embedding'
+                  : pickerSlot === 'canonical'
+                    ? 'Canonical Echoes'
+                    : pickerSlot === 'reranker'
+                      ? 'Reranker'
+                      : pickerSlot === 'transcription'
+                        ? 'Transcription'
+                        : 'Vision & Video'}{' '}
+                Model
               </Text>
-            ) : null}
-            <TextInput
-              value={catalogSearch}
-              onChangeText={setCatalogSearch}
-              placeholder="Search live OpenRouter models…"
-              placeholderTextColor={colors.placeholder}
-              style={styles.input}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <View style={styles.customIdRow}>
+              <Pressable
+                onPress={() => setPickerSlot(null)}
+                hitSlop={8}
+                style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Close model picker"
+              >
+                <Feather name="x" size={20} color={colors.textPrimary} />
+              </Pressable>
+            </View>
+
+            <View style={styles.modalSearchWrap}>
+              {pickerSlot === 'embedding' ? (
+                <Text style={styles.pickerGuideNote}>
+                  Gemini Embedding 2 (Default · 1024d) unifies journal entries, raw photos, voice
+                  notes, highlights, Scripture, and books in one top-performing space — while keeping
+                  your on-device Voyage-4-Nano vectors as automatic offline redundancy. Choose Voyage
+                  4 Large for zero re-embedding, or Qwen3 Embedding 8B for ultra-low-cost re-embed.
+                </Text>
+              ) : null}
               <TextInput
-                value={customModelDraft}
-                onChangeText={setCustomModelDraft}
-                placeholder="Or enter any model ID (e.g. org/model)"
+                value={catalogSearch}
+                onChangeText={setCatalogSearch}
+                placeholder="Search live OpenRouter models…"
                 placeholderTextColor={colors.placeholder}
-                style={[styles.input, { flex: 1, marginTop: 0 }]}
+                style={styles.input}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
-              <Pressable
-                disabled={!customModelDraft.trim()}
-                onPress={() => handlePickModel(customModelDraft)}
-                style={({ pressed }) => [
-                  styles.primaryBtn,
-                  !customModelDraft.trim() && styles.btnDisabled,
-                  pressed && Boolean(customModelDraft.trim()) && styles.pressed,
+              <View style={styles.customIdRow}>
+                <TextInput
+                  value={customModelDraft}
+                  onChangeText={setCustomModelDraft}
+                  placeholder="Or enter any model ID (e.g. org/model)"
+                  placeholderTextColor={colors.placeholder}
+                  style={[styles.input, { flex: 1, marginTop: 0 }]}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <Pressable
+                  disabled={!customModelDraft.trim()}
+                  onPress={() => handlePickModel(customModelDraft)}
+                  style={({ pressed }) => [
+                    styles.primaryBtn,
+                    !customModelDraft.trim() && styles.btnDisabled,
+                    pressed && Boolean(customModelDraft.trim()) && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.primaryBtnText}>Use</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {catalogLoading ? (
+              <View style={styles.centerLoader}>
+                <ActivityIndicator color={colors.accent} />
+                <Text style={styles.hint}>Loading live OpenRouter catalog…</Text>
+              </View>
+            ) : (
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={[
+                  styles.modalList,
+                  { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
                 ]}
-                accessibilityRole="button"
               >
-                <Text style={styles.primaryBtnText}>Use</Text>
+                {filteredCatalog.map((m) => {
+                  const currentId =
+                    pickerSlot === 'embedding'
+                      ? embeddingModel
+                      : pickerSlot === 'canonical'
+                        ? canonicalModel
+                        : pickerSlot === 'reranker'
+                          ? rerankerModel
+                          : pickerSlot === 'transcription'
+                            ? transcriptionModel
+                            : visionModel;
+                  const selected = currentId === m.id;
+                  return (
+                    <Pressable
+                      key={m.id}
+                      onPress={() => handlePickModel(m.id)}
+                      style={({ pressed }) => [
+                        styles.modelCard,
+                        selected && styles.modelCardSelected,
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                    >
+                      <View style={styles.modelCardTop}>
+                        <Text style={styles.modelName} numberOfLines={1}>
+                          {m.name}
+                        </Text>
+                        {m.badge ? (
+                          <View style={styles.badge}>
+                            <Text style={styles.badgeText}>{m.badge}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={styles.modelId}>{m.id}</Text>
+                      {m.description ? (
+                        <Text style={styles.modelDesc} numberOfLines={2}>
+                          {m.description}
+                        </Text>
+                      ) : null}
+                      <Text style={styles.modelPrice}>
+                        {m.promptPricePerMillion > 0
+                          ? `$${m.promptPricePerMillion}/M tokens`
+                          : 'See OpenRouter pricing'}
+                        {m.supportsImageInput ? ' · Image' : ''}
+                        {m.supportsVideoInput ? ' · Video' : ''}
+                        {m.supportsContextualEmbeddings ? ' · Contextual' : ''}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+        </Modal>
+      ) : null}
+
+      {/* ── Non-Destructive Re-Embed Library Sheet ─────────────────────── */}
+      {reembedVisible ? (
+        <Modal
+          visible
+          animationType={reducedMotion ? 'none' : 'slide'}
+          presentationStyle="pageSheet"
+          onRequestClose={() => setReembedVisible(false)}
+        >
+          <View
+            style={[
+              styles.modalScreen,
+              { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Re-embed Libraries</Text>
+              <Pressable
+                onPress={() => setReembedVisible(false)}
+                hitSlop={8}
+                style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Close re-embed modal"
+              >
+                <Feather name="x" size={20} color={colors.textPrimary} />
               </Pressable>
             </View>
-          </View>
 
-          {catalogLoading ? (
-            <View style={styles.centerLoader}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.hint}>Loading live OpenRouter catalog…</Text>
-            </View>
-          ) : (
             <ScrollView
-              keyboardShouldPersistTaps="handled"
               contentContainerStyle={[
                 styles.modalList,
                 { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
               ]}
             >
-              {filteredCatalog.map((m) => {
-                const currentId =
-                  pickerSlot === 'embedding'
-                    ? embeddingModel
-                    : pickerSlot === 'canonical'
-                      ? canonicalModel
-                      : pickerSlot === 'reranker'
-                        ? rerankerModel
-                        : pickerSlot === 'transcription'
-                          ? transcriptionModel
-                          : visionModel;
-                const selected = currentId === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => handlePickModel(m.id)}
-                    style={({ pressed }) => [
-                      styles.modelCard,
-                      selected && styles.modelCardSelected,
-                      pressed && styles.pressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                  >
-                    <View style={styles.modelCardTop}>
-                      <Text style={styles.modelName} numberOfLines={1}>
-                        {m.name}
-                      </Text>
-                      {m.badge ? (
-                        <View style={styles.badge}>
-                          <Text style={styles.badgeText}>{m.badge}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    <Text style={styles.modelId}>{m.id}</Text>
-                    {m.description ? (
-                      <Text style={styles.modelDesc} numberOfLines={2}>
-                        {m.description}
-                      </Text>
-                    ) : null}
-                    <Text style={styles.modelPrice}>
-                      {m.promptPricePerMillion > 0
-                        ? `$${m.promptPricePerMillion}/M tokens`
-                        : 'See OpenRouter pricing'}
-                      {m.supportsImageInput ? ' · Image' : ''}
-                      {m.supportsVideoInput ? ' · Video' : ''}
-                      {m.supportsContextualEmbeddings ? ' · Contextual' : ''}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-        </View>
-      </Modal>
+              <Text style={styles.sectionDesc}>
+                Model: <Text style={styles.monoStrong}>{embeddingModel}</Text>
+                {'\n'}
+                Your on-device Voyage-4-Nano vectors stay intact as automatic offline redundancy
+                whenever you are without internet, and you can switch models anytime.
+              </Text>
 
-      {/* ── Non-Destructive Re-Embed Library Sheet ─────────────────────── */}
-      <Modal
-        visible={reembedVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setReembedVisible(false)}
-      >
-        <View
-          style={[
-            styles.modalScreen,
-            { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
-          ]}
-        >
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Re-embed Libraries</Text>
-            <Pressable
-              onPress={() => setReembedVisible(false)}
-              hitSlop={8}
-              style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Close re-embed modal"
-            >
-              <Feather name="x" size={20} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            contentContainerStyle={[
-              styles.modalList,
-              { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
-            ]}
-          >
-            <Text style={styles.sectionDesc}>
-              Model: <Text style={styles.monoStrong}>{embeddingModel}</Text>
-              {'\n'}
-              Your on-device Voyage-4-Nano vectors stay intact as automatic offline redundancy
-              whenever you are without internet, and you can switch models anytime.
-            </Text>
-
-            {reembedPlanLoading || !reembedPlan ? (
-              <View style={styles.centerLoader}>
-                <ActivityIndicator color={colors.accent} />
-                <Text style={styles.hint}>Estimating chunks & cost…</Text>
-              </View>
-            ) : (
-              <>
-                {reembedPlan.scopes.map((s) => {
-                  const checked = selectedScopes.includes(s.scope);
-                  return (
-                    <Pressable
-                      key={s.scope}
-                      onPress={() => toggleScope(s.scope)}
-                      disabled={reembed.running}
-                      style={({ pressed }) => [
-                        styles.scopeRow,
-                        checked && styles.scopeRowChecked,
-                        pressed && !reembed.running && styles.pressed,
-                      ]}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked }}
-                    >
-                      <Feather
-                        name={checked ? 'check-square' : 'square'}
-                        size={18}
-                        color={checked ? colors.accent : colors.textTertiary}
-                      />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.label}>{s.label}</Text>
-                        <Text style={styles.hint}>
-                          {s.alreadyEmbedded}/{s.totalItems} done · {s.remainingItems} remaining
-                        </Text>
-                      </View>
-                      <Text style={styles.costCol}>
-                        {s.estimatedCostUsd > 0
-                          ? `~${formatCredits(estimateCreditsFromRawUsd(s.estimatedCostUsd))} (${formatUsd(s.estimatedCostUsd)})`
-                          : '0 cr'}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-
-                <View style={styles.estimateBox}>
-                  <Text style={styles.label}>
-                    Estimated remaining: {selectedPlanSummary.items.toLocaleString()} chunks across{' '}
-                    {selectedScopes.length} {selectedScopes.length === 1 ? 'library' : 'libraries'}
-                  </Text>
-                  <Text style={styles.hint}>
-                    ~{Math.round(selectedPlanSummary.tokens / 1000).toLocaleString()}k tokens ·{' '}
-                    {selectedPlanSummary.cost > 0
-                      ? `~${formatCredits(estimateCreditsFromRawUsd(selectedPlanSummary.cost))} (${formatUsd(selectedPlanSummary.cost)})`
-                      : '0 credits ($0.00)'}
-                  </Text>
+              {reembedPlanLoading || !reembedPlan ? (
+                <View style={styles.centerLoader}>
+                  <ActivityIndicator color={colors.accent} />
+                  <Text style={styles.hint}>Estimating chunks & cost…</Text>
                 </View>
-
-                {reembed.running || reembed.completed > 0 ? (
-                  <View style={styles.progressBox}>
-                    <Text style={styles.label}>
-                      {reembed.running
-                        ? `Embedding ${reembed.currentScopeLabel ?? 'library'}…`
-                        : reembed.paused
-                          ? 'Paused — resume anytime'
-                          : 'Re-embedding complete'}
-                    </Text>
-                    <View style={styles.progressTrack}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          {
-                            width: `${
-                              reembed.total > 0
-                                ? Math.min(100, Math.round((reembed.completed / reembed.total) * 100))
-                                : 100
-                            }%`,
-                          },
+              ) : (
+                <>
+                  {reembedPlan.scopes.map((s) => {
+                    const checked = selectedScopes.includes(s.scope);
+                    return (
+                      <Pressable
+                        key={s.scope}
+                        onPress={() => toggleScope(s.scope)}
+                        disabled={reembed.running}
+                        style={({ pressed }) => [
+                          styles.scopeRow,
+                          checked && styles.scopeRowChecked,
+                          pressed && !reembed.running && styles.pressed,
                         ]}
-                      />
-                    </View>
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked }}
+                      >
+                        <Feather
+                          name={checked ? 'check-square' : 'square'}
+                          size={18}
+                          color={checked ? colors.accent : colors.textTertiary}
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.label}>{s.label}</Text>
+                          <Text style={styles.hint}>
+                            {s.alreadyEmbedded}/{s.totalItems} done · {s.remainingItems} remaining
+                          </Text>
+                        </View>
+                        <Text style={styles.costCol}>
+                          {s.estimatedCostUsd > 0
+                            ? `~${formatCredits(estimateCreditsFromRawUsd(s.estimatedCostUsd))} (${formatUsd(s.estimatedCostUsd)})`
+                            : '0 cr'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+
+                  <View style={styles.estimateBox}>
+                    <Text style={styles.label}>
+                      Estimated remaining: {selectedPlanSummary.items.toLocaleString()} chunks across{' '}
+                      {selectedScopes.length} {selectedScopes.length === 1 ? 'library' : 'libraries'}
+                    </Text>
                     <Text style={styles.hint}>
-                      {reembed.completed.toLocaleString()} / {reembed.total.toLocaleString()}{' '}
-                      chunks
+                      ~{Math.round(selectedPlanSummary.tokens / 1000).toLocaleString()}k tokens ·{' '}
+                      {selectedPlanSummary.cost > 0
+                        ? `~${formatCredits(estimateCreditsFromRawUsd(selectedPlanSummary.cost))} (${formatUsd(selectedPlanSummary.cost)})`
+                        : '0 credits ($0.00)'}
                     </Text>
                   </View>
-                ) : null}
 
-                {reembed.error ? (
-                  <Text style={styles.errorText}>{reembed.error}</Text>
-                ) : null}
-
-                <View style={styles.btnRow}>
-                  {reembed.running ? (
-                    <Pressable
-                      onPress={() => reembed.pauseReembed()}
-                      style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.ghostBtnText}>Pause</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      disabled={selectedPlanSummary.items === 0}
-                      onPress={() =>
-                        void reembed.startReembed(embeddingModel, selectedScopes)
-                      }
-                      style={({ pressed }) => [
-                        styles.primaryBtn,
-                        selectedPlanSummary.items === 0 && styles.btnDisabled,
-                        pressed && selectedPlanSummary.items > 0 && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.primaryBtnText}>
-                        {selectedPlanSummary.items === 0
-                          ? 'All selected libraries embedded'
-                          : `Start Re-embed (${formatCostDisplay(selectedPlanSummary.cost)})`}
+                  {reembed.running || reembed.completed > 0 ? (
+                    <View style={styles.progressBox}>
+                      <Text style={styles.label}>
+                        {reembed.running
+                          ? `Embedding ${reembed.currentScopeLabel ?? 'library'}…`
+                          : reembed.paused
+                            ? 'Paused — resume anytime'
+                            : 'Re-embedding complete'}
                       </Text>
-                    </Pressable>
-                  )}
-                </View>
-              </>
-            )}
-          </ScrollView>
-        </View>
-      </Modal>
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${
+                                reembed.total > 0
+                                  ? Math.min(100, Math.round((reembed.completed / reembed.total) * 100))
+                                  : 100
+                              }%`,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.hint}>
+                        {reembed.completed.toLocaleString()} / {reembed.total.toLocaleString()}{' '}
+                        chunks
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {reembed.error ? (
+                    <Text style={styles.errorText}>{reembed.error}</Text>
+                  ) : null}
+
+                  <View style={styles.btnRow}>
+                    {reembed.running ? (
+                      <Pressable
+                        onPress={() => reembed.pauseReembed()}
+                        style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.ghostBtnText}>Pause</Text>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        disabled={selectedPlanSummary.items === 0}
+                        onPress={() =>
+                          void reembed.startReembed(embeddingModel, selectedScopes)
+                        }
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          selectedPlanSummary.items === 0 && styles.btnDisabled,
+                          pressed && selectedPlanSummary.items > 0 && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.primaryBtnText}>
+                          {selectedPlanSummary.items === 0
+                            ? 'All selected libraries embedded'
+                            : `Start Re-embed (${formatCostDisplay(selectedPlanSummary.cost)})`}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </Modal>
+      ) : null}
 
       {/* ── Storage Manager Modal ──────────────────────────────────────── */}
-      <Modal
-        visible={storageVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setStorageVisible(false)}
-      >
-        <View
-          style={[
-            styles.modalScreen,
-            { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
-          ]}
+      {storageVisible ? (
+        <Modal
+          visible
+          animationType={reducedMotion ? 'none' : 'slide'}
+          presentationStyle="pageSheet"
+          onRequestClose={() => setStorageVisible(false)}
         >
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Diary & Vector Storage</Text>
-            <Pressable
-              onPress={() => setStorageVisible(false)}
-              hitSlop={8}
-              style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Close storage manager"
-            >
-              <Feather name="x" size={20} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-          <ScrollView
-            contentContainerStyle={[
-              styles.modalList,
-              { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+          <View
+            style={[
+              styles.modalScreen,
+              { paddingTop: Platform.OS === 'android' ? insets.top : 0 },
             ]}
           >
-            <Text style={styles.sectionTitle}>Local Diary Media</Text>
-            <View style={styles.estimateBox}>
-              <Text style={styles.label}>
-                {diaryStats ? formatBytes(diaryStats.totalBytes) : '0 KB'} across{' '}
-                {diaryStats?.totalFiles ?? 0} files
-              </Text>
-              <Text style={styles.hint}>
-                Voice: {diaryStats?.voiceCount ?? 0} · Photos: {diaryStats?.photoCount ?? 0} ·
-                Videos: {diaryStats?.videoCount ?? 0}
-              </Text>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Diary & Vector Storage</Text>
+              <Pressable
+                onPress={() => setStorageVisible(false)}
+                hitSlop={8}
+                style={({ pressed }) => [styles.modalCloseBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Close storage manager"
+              >
+                <Feather name="x" size={20} color={colors.textPrimary} />
+              </Pressable>
             </View>
+            <ScrollView
+              contentContainerStyle={[
+                styles.modalList,
+                { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
+              ]}
+            >
+              <Text style={styles.sectionTitle}>Local Diary Media</Text>
+              <View style={styles.estimateBox}>
+                <Text style={styles.label}>
+                  {diaryStats ? formatBytes(diaryStats.totalBytes) : '0 KB'} across{' '}
+                  {diaryStats?.totalFiles ?? 0} files
+                </Text>
+                <Text style={styles.hint}>
+                  Voice: {diaryStats?.voiceCount ?? 0} · Photos: {diaryStats?.photoCount ?? 0} ·
+                  Videos: {diaryStats?.videoCount ?? 0}
+                </Text>
+              </View>
 
-            <Text style={[styles.sectionTitle, { marginTop: spacing.md }]}>
-              Stored Embedding Vector Indexes
-            </Text>
-            {vectorStats.length === 0 ? (
-              <Text style={styles.hint}>No custom SQLite vectors stored yet.</Text>
-            ) : (
-              vectorStats.map((st) => (
-                <View key={st.modelId} style={styles.storageRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.label}>{st.modelId}</Text>
-                    <Text style={styles.hint}>
-                      {st.passageVectors} library · {st.journalVectors} diary ·{' '}
-                      {st.highlightVectors} highlights ({formatBytes(st.estimatedBytes)})
-                    </Text>
+              <Text style={[styles.sectionTitle, { marginTop: spacing.md }]}>
+                Stored Embedding Vector Indexes
+              </Text>
+              {vectorStats.length === 0 ? (
+                <Text style={styles.hint}>No custom SQLite vectors stored yet.</Text>
+              ) : (
+                vectorStats.map((st) => (
+                  <View key={st.modelId} style={styles.storageRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.label}>{st.modelId}</Text>
+                      <Text style={styles.hint}>
+                        {st.passageVectors} library · {st.journalVectors} diary ·{' '}
+                        {st.highlightVectors} highlights ({formatBytes(st.estimatedBytes)})
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => handleDeleteModelVectors(st.modelId)}
+                      style={({ pressed }) => [styles.dangerGhostBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.dangerGhostText}>Clear</Text>
+                    </Pressable>
                   </View>
-                  <Pressable
-                    onPress={() => handleDeleteModelVectors(st.modelId)}
-                    style={({ pressed }) => [styles.dangerGhostBtn, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.dangerGhostText}>Clear</Text>
-                  </Pressable>
-                </View>
-              ))
-            )}
-          </ScrollView>
-        </View>
-      </Modal>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </Modal>
+      ) : null}
       <CreditPacksModal
         visible={creditsModalVisible}
         isTopUp={hasCreditKey}

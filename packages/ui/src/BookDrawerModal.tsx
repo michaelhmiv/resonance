@@ -94,7 +94,12 @@ export interface BookDrawerModalProps {
   bottomInset?: number;
 }
 
-export function BookDrawerModal({
+export function BookDrawerModal(props: BookDrawerModalProps): ReactNode {
+  if (!props.visible) return null;
+  return <BookDrawerModalInner {...props} />;
+}
+
+function BookDrawerModalInner({
   visible,
   initialTab = 'contents',
   theme,

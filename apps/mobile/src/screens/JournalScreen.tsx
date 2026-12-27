@@ -957,6 +957,8 @@ export function JournalScreen(): ReactNode {
     }
   }, []);
 
+  useEffect(() => registerDraftDrainer(flushAllDrafts), [flushAllDrafts]);
+
   const persistCurrentScrollPosition = useCallback(() => {
     const key = `${activeJournalId}:${activePageId ?? '__stream__'}`;
     const y = Math.max(0, Math.round(scrollOffsetRef.current));

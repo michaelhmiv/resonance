@@ -7,6 +7,7 @@ import { useMemo, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   fontFamilies,
+  useReducedMotion,
   useTheme,
   webFontWeight,
   type ThemeColors,
@@ -17,15 +18,21 @@ interface SpineKeyModalProps {
   onClose: () => void;
 }
 
-export function SpineKeyModal({ visible, onClose }: SpineKeyModalProps): ReactNode {
+export function SpineKeyModal(props: SpineKeyModalProps): ReactNode {
+  if (!props.visible) return null;
+  return <SpineKeyModalInner {...props} />;
+}
+
+function SpineKeyModalInner({ visible, onClose }: SpineKeyModalProps): ReactNode {
   const { colors, isDark } = useTheme();
+  const reducedMotion = useReducedMotion();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   return (
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={onClose}
     >
       <Pressable style={styles.backdrop} onPress={onClose}>

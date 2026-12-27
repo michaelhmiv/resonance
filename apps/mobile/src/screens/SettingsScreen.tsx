@@ -16,7 +16,7 @@
  * (design spec §8.2, implementation plan Task 7.1)
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -39,6 +39,7 @@ import {
   layout,
   radii,
   spacing,
+  useReducedMotion,
   useThemeColors,
   type ThemeColors,
 } from '@resonance/theme';
@@ -165,8 +166,8 @@ export function SettingsScreen(): ReactNode {
   const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
   const developerOptionsEnabled = useSettingsStore((s) => s.developerOptionsEnabled);
 
-  const installedWorkIds = useOfflineEngineStore((s) => s.installedWorkIds);
-  const personalWorks = usePersonalLibraryStore((s) => s.works);
+  const installedWorkCount = useOfflineEngineStore((s) => s.installedWorkIds.length);
+  const personalWorkCount = usePersonalLibraryStore((s) => s.works.length);
   const backupConnectedEmail = useBackupStore((s) => s.connectedEmail);
   const backupAutoEnabled = useBackupStore((s) => s.autoBackupEnabled);
   const backupStatus = useBackupStore((s) => s.status);
@@ -296,9 +297,9 @@ export function SettingsScreen(): ReactNode {
   }
 
   const librarySummary =
-    personalWorks.length > 0
-      ? `${installedWorkIds.length} Church · ${personalWorks.length} personal`
-      : `${installedWorkIds.length} Church books`;
+    personalWorkCount > 0
+      ? `${installedWorkCount} Church · ${personalWorkCount} personal`
+      : `${installedWorkCount} Church books`;
   const themeLabel =
     theme === 'auto'
       ? 'Auto'
@@ -1379,14 +1380,20 @@ function PrivacyDataSection(): ReactNode {
   const [lockBusy, setLockBusy] = useState(false);
   const [passcodeModal, setPasscodeModal] = useState<PasscodeModalState>(null);
 
+  const mountedRef = useRef(true);
+
   const refreshLockCaps = useCallback(async () => {
     const caps = await getAppLockCapabilities();
-    setLockCaps(caps);
+    if (mountedRef.current) setLockCaps(caps);
     return caps;
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void refreshLockCaps();
+    return () => {
+      mountedRef.current = false;
+    };
   }, [refreshLockCaps]);
 
   const confirmClearJournal = useCallback(async () => {
@@ -1868,7 +1875,12 @@ interface ConfirmModalProps {
   onCancel: () => void;
 }
 
-function ConfirmModal({
+function ConfirmModal(props: ConfirmModalProps): ReactNode {
+  if (!props.visible) return null;
+  return <ConfirmModalInner {...props} />;
+}
+
+function ConfirmModalInner({
   visible,
   title,
   body,
@@ -1878,6 +1890,7 @@ function ConfirmModal({
   onCancel,
 }: ConfirmModalProps): ReactNode {
   const colors = useThemeColors();
+  const reducedMotion = useReducedMotion();
   const styles = getStyles(colors);
 
   return (
@@ -1885,7 +1898,7 @@ function ConfirmModal({
       visible={visible}
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={onCancel}
     >
       <Pressable style={styles.modalOverlay} onPress={onCancel}>

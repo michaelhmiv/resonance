@@ -30,6 +30,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
@@ -72,6 +73,7 @@ function formatRelativeTime(ts: number | null): string {
 export function BackupSettingsSection(): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
 
   const loaded = useBackupStore((s) => s.loaded);
@@ -155,9 +157,15 @@ export function BackupSettingsSection(): ReactNode {
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     if (!loaded) void load();
     if (!mirrorLoaded) void loadMirror();
-    void estimateBackupAttachmentBytes().then(setSizes);
+    void estimateBackupAttachmentBytes().then((next) => {
+      if (!cancelled) setSizes(next);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loaded, load, mirrorLoaded, loadMirror]);
 
   const handleConnectDrive = useCallback(async () => {
@@ -781,341 +789,343 @@ export function BackupSettingsSection(): ReactNode {
       </Section>
 
       {/* ── Passphrase & Recovery Key Modal (Q8, Q9) ── */}
-      <Modal
-        visible={encryptModalOpen}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
-        }}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
+      {encryptModalOpen ? (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType={reducedMotion ? 'none' : 'fade'}
+          onRequestClose={() => {
+            if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
+          }}
         >
-          <Pressable
-            style={[
-              styles.backdrop,
-              {
-                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
-                paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
-              },
-            ]}
-            onPress={() => {
-              if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
-            }}
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
           >
-            <Pressable style={styles.card} onPress={() => {}}>
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-              >
-                <Text style={styles.modalTitle}>
-                  {generatedRecoveryKey
-                    ? 'Save Your Recovery Key'
-                    : 'Encrypt Backups with Passphrase'}
-                </Text>
-                {generatedRecoveryKey ? (
-                  <>
-                    <Text style={styles.modalBody}>
-                      Resonance cannot reset your passphrase or Recovery Key. Save this
-                      key somewhere safe — either your passphrase or this key can unlock
-                      encrypted backups.
-                    </Text>
-                    <View style={styles.recoveryBox}>
-                      <Text style={styles.recoveryKeyText} selectable>
-                        {generatedRecoveryKey}
+            <Pressable
+              style={[
+                styles.backdrop,
+                {
+                  paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
+                  paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
+                },
+              ]}
+              onPress={() => {
+                if (!generatedRecoveryKey || ackChecked) setEncryptModalOpen(false);
+              }}
+            >
+              <Pressable style={styles.card} onPress={() => {}}>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <Text style={styles.modalTitle}>
+                    {generatedRecoveryKey
+                      ? 'Save Your Recovery Key'
+                      : 'Encrypt Backups with Passphrase'}
+                  </Text>
+                  {generatedRecoveryKey ? (
+                    <>
+                      <Text style={styles.modalBody}>
+                        Resonance cannot reset your passphrase or Recovery Key. Save this
+                        key somewhere safe — either your passphrase or this key can unlock
+                        encrypted backups.
                       </Text>
-                    </View>
+                      <View style={styles.recoveryBox}>
+                        <Text style={styles.recoveryKeyText} selectable>
+                          {generatedRecoveryKey}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() =>
+                          void Share.share({
+                            message: `Resonance Backup Recovery Key:\n${generatedRecoveryKey}`,
+                          })
+                        }
+                        style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+                        accessibilityRole="button"
+                      >
+                        <Feather name="share-2" size={15} color={colors.accent} />
+                        <Text style={styles.secondaryBtnText}>Share / Save Recovery Key</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setAckChecked((v) => !v)}
+                        style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: ackChecked }}
+                      >
+                        <Feather
+                          name={ackChecked ? 'check-square' : 'square'}
+                          size={18}
+                          color={colors.accent}
+                        />
+                        <Text style={styles.checkLabel}>
+                          I saved my Recovery Key and understand Resonance cannot reset it.
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        disabled={!ackChecked}
+                        onPress={() => {
+                          setEncryptModalOpen(false);
+                          setGeneratedRecoveryKey(null);
+                          setNotice('Passphrase encryption enabled.');
+                        }}
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          !ackChecked && styles.disabledBtn,
+                          pressed && ackChecked && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.primaryBtnText}>Done</Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.modalBody}>
+                        Your journal, highlights, and files are encrypted on-device before
+                        leaving this phone. Neither Google nor Resonance can read them.
+                      </Text>
+                      <TextInput
+                        value={passInput}
+                        onChangeText={setPassInput}
+                        placeholder="Enter passphrase (min 6 characters)"
+                        placeholderTextColor={colors.placeholder}
+                        secureTextEntry
+                        returnKeyType="next"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => passConfirmRef.current?.focus()}
+                        style={styles.input}
+                      />
+                      <TextInput
+                        ref={passConfirmRef}
+                        value={passConfirm}
+                        onChangeText={setPassConfirm}
+                        placeholder="Confirm passphrase"
+                        placeholderTextColor={colors.placeholder}
+                        secureTextEntry
+                        returnKeyType="done"
+                        onSubmitEditing={handleSavePassphrase}
+                        style={styles.input}
+                      />
+                      {encryptError ? (
+                        <Text style={styles.errorText}>{encryptError}</Text>
+                      ) : null}
+                      <View style={styles.modalActions}>
+                        <Pressable
+                          onPress={() => setEncryptModalOpen(false)}
+                          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.cancelText}>Cancel</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={handleSavePassphrase}
+                          disabled={busy}
+                          style={({ pressed }) => [
+                            styles.primaryBtn,
+                            busy && styles.disabledBtn,
+                            pressed && !busy && styles.pressed,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.primaryBtnText}>Continue</Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  )}
+                </ScrollView>
+              </Pressable>
+            </Pressable>
+          </KeyboardAvoidingView>
+        </Modal>
+      ) : null}
+
+      {/* ── Manual Export Options Modal (Q10) ── */}
+      {exportModalOpen ? (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType={reducedMotion ? 'none' : 'fade'}
+          onRequestClose={() => setExportModalOpen(false)}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
+          >
+            <Pressable
+              style={[
+                styles.backdrop,
+                {
+                  paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
+                  paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
+                },
+              ]}
+              onPress={() => setExportModalOpen(false)}
+            >
+              <Pressable style={styles.card} onPress={() => {}}>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <Text style={styles.modalTitle}>Export Full Backup (.resbackup)</Text>
+                  <Text style={styles.modalBody}>
+                    Creates a single portable backup file you can save anywhere via the
+                    share sheet.
+                  </Text>
+                  <Pressable
+                    onPress={() => setExportEncrypt((v) => !v)}
+                    style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: exportEncrypt }}
+                  >
+                    <Feather
+                      name={exportEncrypt ? 'check-square' : 'square'}
+                      size={18}
+                      color={colors.accent}
+                    />
+                    <Text style={styles.checkLabel}>
+                      {hasConfiguredPassphrase
+                        ? 'Encrypt using my configured backup passphrase'
+                        : 'Encrypt this backup file with a passphrase'}
+                    </Text>
+                  </Pressable>
+                  {exportEncrypt && !hasConfiguredPassphrase ? (
+                    <TextInput
+                      value={exportCustomPass}
+                      onChangeText={setExportCustomPass}
+                      placeholder="Export passphrase (min 6 characters)"
+                      placeholderTextColor={colors.placeholder}
+                      secureTextEntry
+                      style={styles.input}
+                    />
+                  ) : null}
+                  <View style={styles.modalActions}>
                     <Pressable
-                      onPress={() =>
-                        void Share.share({
-                          message: `Resonance Backup Recovery Key:\n${generatedRecoveryKey}`,
-                        })
-                      }
-                      style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+                      onPress={() => setExportModalOpen(false)}
+                      style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
                       accessibilityRole="button"
                     >
-                      <Feather name="share-2" size={15} color={colors.accent} />
-                      <Text style={styles.secondaryBtnText}>Share / Save Recovery Key</Text>
+                      <Text style={styles.cancelText}>Cancel</Text>
                     </Pressable>
                     <Pressable
-                      onPress={() => setAckChecked((v) => !v)}
-                      style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: ackChecked }}
-                    >
-                      <Feather
-                        name={ackChecked ? 'check-square' : 'square'}
-                        size={18}
-                        color={colors.accent}
-                      />
-                      <Text style={styles.checkLabel}>
-                        I saved my Recovery Key and understand Resonance cannot reset it.
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      disabled={!ackChecked}
-                      onPress={() => {
-                        setEncryptModalOpen(false);
-                        setGeneratedRecoveryKey(null);
-                        setNotice('Passphrase encryption enabled.');
-                      }}
+                      onPress={handleConfirmExport}
+                      disabled={busy}
                       style={({ pressed }) => [
                         styles.primaryBtn,
-                        !ackChecked && styles.disabledBtn,
-                        pressed && ackChecked && styles.pressed,
+                        busy && styles.disabledBtn,
+                        pressed && !busy && styles.pressed,
                       ]}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.primaryBtnText}>Done</Text>
+                      <Text style={styles.primaryBtnText}>Export & Share</Text>
                     </Pressable>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.modalBody}>
-                      Your journal, highlights, and files are encrypted on-device before
-                      leaving this phone. Neither Google nor Resonance can read them.
-                    </Text>
-                    <TextInput
-                      value={passInput}
-                      onChangeText={setPassInput}
-                      placeholder="Enter passphrase (min 6 characters)"
-                      placeholderTextColor={colors.placeholder}
-                      secureTextEntry
-                      returnKeyType="next"
-                      submitBehavior="submit"
-                      onSubmitEditing={() => passConfirmRef.current?.focus()}
-                      style={styles.input}
-                    />
-                    <TextInput
-                      ref={passConfirmRef}
-                      value={passConfirm}
-                      onChangeText={setPassConfirm}
-                      placeholder="Confirm passphrase"
-                      placeholderTextColor={colors.placeholder}
-                      secureTextEntry
-                      returnKeyType="done"
-                      onSubmitEditing={handleSavePassphrase}
-                      style={styles.input}
-                    />
-                    {encryptError ? (
-                      <Text style={styles.errorText}>{encryptError}</Text>
-                    ) : null}
-                    <View style={styles.modalActions}>
-                      <Pressable
-                        onPress={() => setEncryptModalOpen(false)}
-                        style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.cancelText}>Cancel</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={handleSavePassphrase}
-                        disabled={busy}
-                        style={({ pressed }) => [
-                          styles.primaryBtn,
-                          busy && styles.disabledBtn,
-                          pressed && !busy && styles.pressed,
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.primaryBtnText}>Continue</Text>
-                      </Pressable>
-                    </View>
-                  </>
-                )}
-              </ScrollView>
+                  </View>
+                </ScrollView>
+              </Pressable>
             </Pressable>
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* ── Manual Export Options Modal (Q10) ── */}
-      <Modal
-        visible={exportModalOpen}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => setExportModalOpen(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
-        >
-          <Pressable
-            style={[
-              styles.backdrop,
-              {
-                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
-                paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
-              },
-            ]}
-            onPress={() => setExportModalOpen(false)}
-          >
-            <Pressable style={styles.card} onPress={() => {}}>
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-              >
-                <Text style={styles.modalTitle}>Export Full Backup (.resbackup)</Text>
-                <Text style={styles.modalBody}>
-                  Creates a single portable backup file you can save anywhere via the
-                  share sheet.
-                </Text>
-                <Pressable
-                  onPress={() => setExportEncrypt((v) => !v)}
-                  style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: exportEncrypt }}
-                >
-                  <Feather
-                    name={exportEncrypt ? 'check-square' : 'square'}
-                    size={18}
-                    color={colors.accent}
-                  />
-                  <Text style={styles.checkLabel}>
-                    {hasConfiguredPassphrase
-                      ? 'Encrypt using my configured backup passphrase'
-                      : 'Encrypt this backup file with a passphrase'}
-                  </Text>
-                </Pressable>
-                {exportEncrypt && !hasConfiguredPassphrase ? (
-                  <TextInput
-                    value={exportCustomPass}
-                    onChangeText={setExportCustomPass}
-                    placeholder="Export passphrase (min 6 characters)"
-                    placeholderTextColor={colors.placeholder}
-                    secureTextEntry
-                    style={styles.input}
-                  />
-                ) : null}
-                <View style={styles.modalActions}>
-                  <Pressable
-                    onPress={() => setExportModalOpen(false)}
-                    style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.cancelText}>Cancel</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={handleConfirmExport}
-                    disabled={busy}
-                    style={({ pressed }) => [
-                      styles.primaryBtn,
-                      busy && styles.disabledBtn,
-                      pressed && !busy && styles.pressed,
-                    ]}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.primaryBtnText}>Export & Share</Text>
-                  </Pressable>
-                </View>
-              </ScrollView>
-            </Pressable>
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Modal>
+          </KeyboardAvoidingView>
+        </Modal>
+      ) : null}
 
       {/* ── Pre-Restore Preview Modal (Q11, Q12) ── */}
-      <Modal
-        visible={restorePreview !== null}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => setRestorePreview(null)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
+      {restorePreview !== null ? (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType={reducedMotion ? 'none' : 'fade'}
+          onRequestClose={() => setRestorePreview(null)}
         >
-          <Pressable
-            style={[
-              styles.backdrop,
-              {
-                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
-                paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
-              },
-            ]}
-            onPress={() => setRestorePreview(null)}
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? modalKbHeight : 0 }}
           >
-            <Pressable style={styles.card} onPress={() => {}}>
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-              >
-                <Text style={styles.modalTitle}>Restore Backup</Text>
-                {restorePreview ? (
-                  <>
-                    <Text style={styles.modalBody}>
-                      {restorePreview.manifest.counts.journalSegments} journal segments ·{' '}
-                      {restorePreview.manifest.counts.highlights} highlights ·{' '}
-                      {restorePreview.manifest.counts.personalBooks} personal book(s)
-                      {restorePreview.manifest.counts.blobs > 0
-                        ? ` · ${formatBytes(restorePreview.manifest.counts.totalBlobBytes)} files`
-                        : ''}
+            <Pressable
+              style={[
+                styles.backdrop,
+                {
+                  paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
+                  paddingBottom: Math.max(insets.bottom + spacing.sm, spacing.lg),
+                },
+              ]}
+              onPress={() => setRestorePreview(null)}
+            >
+              <Pressable style={styles.card} onPress={() => {}}>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <Text style={styles.modalTitle}>Restore Backup</Text>
+                  <Text style={styles.modalBody}>
+                    {restorePreview.manifest.counts.journalSegments} journal segments ·{' '}
+                    {restorePreview.manifest.counts.highlights} highlights ·{' '}
+                    {restorePreview.manifest.counts.personalBooks} personal book(s)
+                    {restorePreview.manifest.counts.blobs > 0
+                      ? ` · ${formatBytes(restorePreview.manifest.counts.totalBlobBytes)} files`
+                      : ''}
+                  </Text>
+                  <Text style={styles.modalSubNote}>
+                    Your current device state will be snapshotted first. Entries merge
+                    by ID without overwriting existing writing.
+                  </Text>
+                  {restorePreview.manifest.encryption === 'passphrase-v1' ? (
+                    <TextInput
+                      value={restoreSecret}
+                      onChangeText={setRestoreSecret}
+                      placeholder="Passphrase or Recovery Key (RESB-…)"
+                      placeholderTextColor={colors.placeholder}
+                      secureTextEntry
+                      style={styles.input}
+                    />
+                  ) : null}
+                  <Pressable
+                    onPress={() => setRestoreApplySettings((v) => !v)}
+                    style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: restoreApplySettings }}
+                  >
+                    <Feather
+                      name={restoreApplySettings ? 'check-square' : 'square'}
+                      size={18}
+                      color={colors.accent}
+                    />
+                    <Text style={styles.checkLabel}>
+                      Also restore app preferences (font size, translation, theme)
                     </Text>
-                    <Text style={styles.modalSubNote}>
-                      Your current device state will be snapshotted first. Entries merge
-                      by ID without overwriting existing writing.
-                    </Text>
-                    {restorePreview.manifest.encryption === 'passphrase-v1' ? (
-                      <TextInput
-                        value={restoreSecret}
-                        onChangeText={setRestoreSecret}
-                        placeholder="Passphrase or Recovery Key (RESB-…)"
-                        placeholderTextColor={colors.placeholder}
-                        secureTextEntry
-                        style={styles.input}
-                      />
-                    ) : null}
+                  </Pressable>
+                  {restoreError ? (
+                    <Text style={styles.errorText}>{restoreError}</Text>
+                  ) : null}
+                  <View style={styles.modalActions}>
                     <Pressable
-                      onPress={() => setRestoreApplySettings((v) => !v)}
-                      style={({ pressed }) => [styles.checkRow, pressed && styles.pressed]}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: restoreApplySettings }}
+                      onPress={() => setRestorePreview(null)}
+                      style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+                      accessibilityRole="button"
                     >
-                      <Feather
-                        name={restoreApplySettings ? 'check-square' : 'square'}
-                        size={18}
-                        color={colors.accent}
-                      />
-                      <Text style={styles.checkLabel}>
-                        Also restore app preferences (font size, translation, theme)
-                      </Text>
+                      <Text style={styles.cancelText}>Cancel</Text>
                     </Pressable>
-                    {restoreError ? (
-                      <Text style={styles.errorText}>{restoreError}</Text>
-                    ) : null}
-                    <View style={styles.modalActions}>
-                      <Pressable
-                        onPress={() => setRestorePreview(null)}
-                        style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.cancelText}>Cancel</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={handleConfirmRestore}
-                        disabled={busy}
-                        style={({ pressed }) => [
-                          styles.primaryBtn,
-                          busy && styles.disabledBtn,
-                          pressed && !busy && styles.pressed,
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.primaryBtnText}>Restore & Merge</Text>
-                      </Pressable>
-                    </View>
-                  </>
-                ) : null}
-              </ScrollView>
+                    <Pressable
+                      onPress={handleConfirmRestore}
+                      disabled={busy}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        busy && styles.disabledBtn,
+                        pressed && !busy && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.primaryBtnText}>Restore & Merge</Text>
+                    </Pressable>
+                  </View>
+                </ScrollView>
+              </Pressable>
             </Pressable>
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Modal>
+          </KeyboardAvoidingView>
+        </Modal>
+      ) : null}
     </>
   );
 }

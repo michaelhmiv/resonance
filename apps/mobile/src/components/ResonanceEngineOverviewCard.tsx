@@ -9,7 +9,7 @@
  *     like re-embedding for a custom model or downloading the free Bible pack).
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -145,12 +145,11 @@ export function ResonanceEngineOverviewCard({
 
   const offlinePhase = useOfflineEngineStore((s) => s.phase);
   const rerankerPhase = useOfflineEngineStore((s) => s.rerankerPhase);
-  const installedWorkIds = useOfflineEngineStore((s) => s.installedWorkIds);
+  const installedWorkCount = useOfflineEngineStore((s) => s.installedWorkIds.length);
   const setEngineSheetVisible = useOfflineEngineStore((s) => s.setSheetVisible);
 
   const libraryRevision = usePersonalLibraryStore((s) => s.libraryRevision);
   const reembedRunning = useReembedStore((s) => s.running);
-  const reembedCompleted = useReembedStore((s) => s.completed);
 
   const [report, setReport] = useState<IndexCoverageReport | null>(null);
   const [health, setHealth] = useState<DeviceHealthAuditReport | null>(null);
@@ -159,12 +158,23 @@ export function ResonanceEngineOverviewCard({
   const [backfilling, setBackfilling] = useState(false);
   const [actionNote, setActionNote] = useState<string | null>(null);
   const [coverageOpen, setCoverageOpen] = useState(false);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadReport = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setRefreshing(true);
     try {
       const next = await getIndexCoverageReport();
       const audit = await runDeviceHealthAudit(next);
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setReport(next);
       setHealth(audit);
       // Auto-expand only when initial re-embedding or storage repair is needed
@@ -172,7 +182,9 @@ export function ResonanceEngineOverviewCard({
         setCoverageOpen(true);
       }
     } finally {
-      setRefreshing(false);
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -182,14 +194,16 @@ export function ResonanceEngineOverviewCard({
     try {
       const { purgedTruncated, cleanedOrphans } = await repairDeviceVectorHealth();
       const total = purgedTruncated + cleanedOrphans;
-      setActionNote(
-        total > 0
-          ? `Cleaned ${total.toLocaleString()} invalid/orphaned vector rows.`
-          : 'Storage already clean.'
-      );
+      if (mountedRef.current) {
+        setActionNote(
+          total > 0
+            ? `Cleaned ${total.toLocaleString()} invalid/orphaned vector rows.`
+            : 'Storage already clean.'
+        );
+      }
       await loadReport();
     } finally {
-      setRepairing(false);
+      if (mountedRef.current) setRepairing(false);
     }
   }, [loadReport]);
 
@@ -203,14 +217,16 @@ export function ResonanceEngineOverviewCard({
         res.highlightsEmbedded > 0 ? `${res.highlightsEmbedded} highlights` : null,
         res.personalQueued ? 'personal books queued' : null,
       ].filter(Boolean);
-      setActionNote(
-        parts.length > 0
-          ? `Indexed: ${parts.join(', ')}.`
-          : 'Everything eligible is already embedded.'
-      );
+      if (mountedRef.current) {
+        setActionNote(
+          parts.length > 0
+            ? `Indexed: ${parts.join(', ')}.`
+            : 'Everything eligible is already embedded.'
+        );
+      }
       await loadReport();
     } finally {
-      setBackfilling(false);
+      if (mountedRef.current) setBackfilling(false);
     }
   }, [loadReport]);
 
@@ -228,10 +244,9 @@ export function ResonanceEngineOverviewCard({
     creditsExhausted,
     offlinePhase,
     rerankerPhase,
-    installedWorkIds.length,
+    installedWorkCount,
     libraryRevision,
     reembedRunning,
-    reembedCompleted,
   ]);
 
   const pipeline = report?.pipeline;

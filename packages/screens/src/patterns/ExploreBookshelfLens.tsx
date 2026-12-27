@@ -41,6 +41,8 @@ import {
   type ThemeColors,
 } from '@resonance/theme';
 
+const EMPTY_VOLUMES: BookshelfVolume[] = [];
+
 interface ExploreBookshelfLensProps {
   bookshelf: BookshelfSummary | undefined;
   timeframe: PatternTimeframe;
@@ -182,8 +184,8 @@ export function ExploreBookshelfLens({
   const [bridge, setBridge] = useState<BookBridgeResult | null>(null);
   const [loadingBridge, setLoadingBridge] = useState(false);
 
-  const scriptureList = bookshelf?.scripture ?? [];
-  const literatureList = bookshelf?.literature ?? [];
+  const scriptureList = bookshelf?.scripture ?? EMPTY_VOLUMES;
+  const literatureList = bookshelf?.literature ?? EMPTY_VOLUMES;
 
   const scriptureByName = useMemo(() => {
     const map = new Map<string, BookshelfVolume>();

@@ -166,7 +166,42 @@ function MinimizedProgressCircle({
   );
 }
 
-export function BackgroundActivityBar({
+export function BackgroundActivityBar(props: BackgroundActivityBarProps): ReactNode {
+  const hasPersonalActivity = usePersonalLibraryStore((s) =>
+    Boolean(
+      (s.batchImporting && s.batchProgress) ||
+        s.batchError ||
+        s.embeddingProgress?.phase === 'loading_model' ||
+        s.embeddingProgress?.phase === 'embedding' ||
+        s.embeddingProgress?.phase === 'error' ||
+        (s.embeddingPaused &&
+          s.embeddingProgress &&
+          s.embeddingProgress.totalChunks > s.embeddingProgress.embeddedChunks) ||
+        s.lastImportedWork
+    )
+  );
+  const hasReembedActivity = useReembedStore(
+    (s) => s.running || (s.paused && s.total > s.completed)
+  );
+  const hasMediaActivity = useDiaryMediaStore(
+    (s) =>
+      s.processingQueueRunning ||
+      (s.processingPaused &&
+        s.allMedia.some(
+          (m) => m.processingStatus === 'queued' || m.processingStatus === 'processing'
+        ))
+  );
+  const hasBackupActivity = useBackupStore(
+    (s) => s.status === 'backing_up' || s.status === 'restoring'
+  );
+
+  if (!hasPersonalActivity && !hasReembedActivity && !hasMediaActivity && !hasBackupActivity) {
+    return null;
+  }
+  return <BackgroundActivityBarInner {...props} />;
+}
+
+function BackgroundActivityBarInner({
   bottomOffset,
   onOpenBook,
 }: BackgroundActivityBarProps): ReactNode {

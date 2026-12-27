@@ -27,6 +27,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
@@ -196,10 +197,18 @@ export function AppLockGate(): ReactNode {
   const coldLaunchCheckedRef = useRef(false);
   const backgroundedAtRef = useRef<number | null>(null);
   const lastPromptedNonceRef = useRef<number>(-1);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refreshCapabilities = useCallback(async () => {
     const caps = await getAppLockCapabilities();
-    setCapabilities(caps);
+    if (mountedRef.current) setCapabilities(caps);
     return caps;
   }, []);
 
@@ -487,7 +496,12 @@ export interface PasscodeSetupModalProps {
   onSuccess: () => void;
 }
 
-export function PasscodeSetupModal({
+export function PasscodeSetupModal(props: PasscodeSetupModalProps): ReactNode {
+  if (!props.visible) return null;
+  return <PasscodeSetupModalInner {...props} />;
+}
+
+function PasscodeSetupModalInner({
   visible,
   mode,
   title,
@@ -496,6 +510,7 @@ export function PasscodeSetupModal({
   onSuccess,
 }: PasscodeSetupModalProps): ReactNode {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
 
   const [step, setStep] = useState<'enter' | 'confirm'>('enter');
@@ -594,12 +609,10 @@ export function PasscodeSetupModal({
     setPin((prev) => prev.slice(0, -1));
   }, []);
 
-  if (!visible) return null;
-
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType={reducedMotion ? 'none' : 'slide'}
       statusBarTranslucent
       onRequestClose={onCancel}
     >
