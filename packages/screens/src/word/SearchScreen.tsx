@@ -54,6 +54,7 @@ interface SearchScreenProps {
   onCancel: () => void;
   onOpenScripture: (bookName: string, chapter: number, verse?: number) => void;
   onOpenLibrary?: (bookId: string, passageId?: number) => void;
+  isTabFocused?: boolean;
 }
 
 const SCOPES: Array<{ id: SearchScope; label: string }> = [
@@ -73,6 +74,7 @@ export function SearchScreen({
   onCancel,
   onOpenScripture,
   onOpenLibrary,
+  isTabFocused = true,
 }: SearchScreenProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -99,13 +101,13 @@ export function SearchScreen({
   }, []);
 
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web' || !isTabFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       onCancel();
       return true;
     });
     return () => sub.remove();
-  }, [onCancel]);
+  }, [onCancel, isTabFocused]);
 
   const handleStopSearch = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);

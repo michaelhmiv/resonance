@@ -416,8 +416,9 @@ export class MobileDataLayer implements DataLayer {
     if (!db) return [];
     try {
       return await db.getAllAsync<JournalSegment>(
-        `SELECT id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date
+        `SELECT id, journal_id, created_at, updated_at, segment_type, text, position_index, parent_date, deleted_at
          FROM journal_segments
+         WHERE deleted_at IS NULL
          ORDER BY journal_id ASC, position_index ASC;`,
       );
     } catch {

@@ -230,7 +230,12 @@ function ZoomablePhotoSlide({
   );
 }
 
-export function PhotoGalleryLightbox({
+export function PhotoGalleryLightbox(props: PhotoGalleryLightboxProps): ReactNode {
+  if (!props.visible || props.photos.length === 0) return null;
+  return <PhotoGalleryLightboxInner {...props} />;
+}
+
+function PhotoGalleryLightboxInner({
   visible,
   photos,
   initialIndex,

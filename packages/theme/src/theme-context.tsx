@@ -28,16 +28,15 @@ export interface ThemeContextValue {
   reducedMotion: boolean;
 }
 
-const DEFAULT_THEME_VALUE: ThemeContextValue = {
+const ThemeCoreContext = createContext<Omit<ThemeContextValue, 'reducedMotion'>>({
   preference: 'light',
   resolved: 'light',
   isDark: false,
   colors: lightColors,
   readerPalette: lightReaderPalette,
-  reducedMotion: false,
-};
+});
 
-const ThemeContext = createContext<ThemeContextValue>(DEFAULT_THEME_VALUE);
+const ReducedMotionContext = createContext<boolean>(false);
 
 export interface ThemeProviderProps {
   preference?: ThemePreference;
@@ -53,17 +52,18 @@ export function ThemeProvider({
   const systemScheme = useColorScheme();
   const systemReducedMotion = useSystemReducedMotion();
   const reducedMotion = Boolean(reduceMotionOverride) || systemReducedMotion;
-  const value = useMemo<ThemeContextValue>(() => {
-    const resolved: ResolvedTheme =
-      preference === 'warm_night'
-        ? 'warm_night'
-        : preference === 'dark'
-          ? 'dark'
-          : preference === 'light'
-            ? 'light'
-            : systemScheme === 'dark'
-              ? 'dark'
-              : 'light';
+  const resolved: ResolvedTheme =
+    preference === 'warm_night'
+      ? 'warm_night'
+      : preference === 'dark'
+        ? 'dark'
+        : preference === 'light'
+          ? 'light'
+          : systemScheme === 'dark'
+            ? 'dark'
+            : 'light';
+
+  const coreValue = useMemo<Omit<ThemeContextValue, 'reducedMotion'>>(() => {
     const isDark = resolved === 'dark' || resolved === 'warm_night';
     const colors =
       resolved === 'warm_night'
@@ -83,25 +83,35 @@ export function ThemeProvider({
       isDark,
       colors,
       readerPalette,
-      reducedMotion,
     };
-  }, [preference, systemScheme, reducedMotion]);
+  }, [preference, resolved]);
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeCoreContext.Provider value={coreValue}>
+      <ReducedMotionContext.Provider value={reducedMotion}>
+        {children}
+      </ReducedMotionContext.Provider>
+    </ThemeCoreContext.Provider>
+  );
 }
 
 export function useTheme(): ThemeContextValue {
-  return useContext(ThemeContext);
+  const core = useContext(ThemeCoreContext);
+  const reducedMotion = useContext(ReducedMotionContext);
+  return useMemo(
+    () => ({ ...core, reducedMotion }),
+    [core, reducedMotion]
+  );
 }
 
 export function useThemeColors(): ThemeColors {
-  return useContext(ThemeContext).colors;
+  return useContext(ThemeCoreContext).colors;
 }
 
 export function useReaderPalette(): ReaderThemePalette {
-  return useContext(ThemeContext).readerPalette;
+  return useContext(ThemeCoreContext).readerPalette;
 }
 
 export function useReducedMotion(): boolean {
-  return useContext(ThemeContext).reducedMotion;
+  return useContext(ReducedMotionContext);
 }

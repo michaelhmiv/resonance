@@ -43,7 +43,12 @@ export interface ReferencePreviewPopoverProps {
   bottomInset?: number;
 }
 
-export function ReferencePreviewPopover({
+export function ReferencePreviewPopover(props: ReferencePreviewPopoverProps): ReactNode {
+  if (!props.visible) return null;
+  return <ReferencePreviewPopoverInner {...props} />;
+}
+
+function ReferencePreviewPopoverInner({
   visible,
   mode,
   title,

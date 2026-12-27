@@ -24,6 +24,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
@@ -43,7 +44,12 @@ interface Props {
   onOpenRecoveryRestore: () => void;
 }
 
-export function CreditPacksModal({
+export function CreditPacksModal(props: Props): ReactNode {
+  if (!props.visible) return null;
+  return <CreditPacksModalInner {...props} />;
+}
+
+function CreditPacksModalInner({
   visible,
   isTopUp = false,
   onClose,
@@ -51,6 +57,7 @@ export function CreditPacksModal({
   onOpenRecoveryRestore,
 }: Props): ReactNode {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
 
@@ -63,11 +70,19 @@ export function CreditPacksModal({
 
   useEffect(() => {
     if (!visible) return;
+    let cancelled = false;
     setError(null);
     setLoading(true);
     void loadAvailableCreditPacks()
-      .then(setPacks)
-      .finally(() => setLoading(false));
+      .then((loaded) => {
+        if (!cancelled) setPacks(loaded);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [visible]);
 
   const handleBuy = useCallback(
@@ -92,7 +107,7 @@ export function CreditPacksModal({
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType={reducedMotion ? 'none' : 'slide'}
       presentationStyle="pageSheet"
       onRequestClose={() => {
         if (!purchasingId) onClose();

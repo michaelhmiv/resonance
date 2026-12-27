@@ -66,7 +66,12 @@ function getStyles(colors: ThemeColors) {
   return cached;
 }
 
-export function BottomSheetModal({
+export function BottomSheetModal(props: BottomSheetModalProps): ReactNode {
+  if (!props.visible) return null;
+  return <BottomSheetModalInner {...props} />;
+}
+
+function BottomSheetModalInner({
   visible,
   onClose,
   height,

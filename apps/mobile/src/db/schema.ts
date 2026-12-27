@@ -747,6 +747,46 @@ export const MIGRATIONS: Migration[] = [
         ON passages (book_id, chapter);
     `,
   },
+  {
+    version: 13,
+    description: 'PR 1 performance indexes: drop redundant v12 duplicates and index hot filters/sorts',
+    sql: `
+      DROP INDEX IF EXISTS idx_jsv_model_segment;
+      DROP INDEX IF EXISTS idx_passages_book_chapter;
+
+      CREATE INDEX IF NOT EXISTS idx_segments_page_id
+        ON journal_segments (page_id)
+        WHERE page_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_segments_live_journal_pos
+        ON journal_segments (journal_id, position_index)
+        WHERE deleted_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_pages_section_id
+        ON journal_pages (section_id)
+        WHERE section_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_sections_parent_only
+        ON journal_sections (parent_section_id)
+        WHERE parent_section_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_sections_deleted
+        ON journal_sections (deleted_at)
+        WHERE deleted_at IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_bookmarks_verse_ref
+        ON bookmarks (verse_ref);
+      CREATE INDEX IF NOT EXISTS idx_passages_trans_book_chap
+        ON passages (translation, book_id, chapter, verse_start);
+      CREATE INDEX IF NOT EXISTS idx_highlight_vectors_model
+        ON highlight_vectors (model_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_resonance_history_surfaced
+        ON resonance_history (surfaced_at, passage_id);
+      CREATE INDEX IF NOT EXISTS idx_resonance_events_type_created
+        ON resonance_events (event_type, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_resonance_cache_node
+        ON resonance_result_cache (source_node_id, content_hash, status, expires_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_resonance_nodes_source_id
+        ON resonance_nodes (source_id, status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_pinned_echoes_source_target
+        ON pinned_echoes (source_id, target_id);
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

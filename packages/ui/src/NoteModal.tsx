@@ -27,6 +27,7 @@ import {
   radii,
   spacing,
   useReaderPalette,
+  useReducedMotion,
   useThemeColors,
   withAlpha,
   type ReaderThemePalette,
@@ -58,7 +59,12 @@ export interface NoteModalProps {
   bottomInset?: number;
 }
 
-export function NoteModal({
+export function NoteModal(props: NoteModalProps): ReactNode {
+  if (!props.visible) return null;
+  return <NoteModalInner {...props} />;
+}
+
+function NoteModalInner({
   visible,
   quoteContext,
   verseRef,
@@ -73,6 +79,7 @@ export function NoteModal({
   bottomInset = 0,
 }: NoteModalProps): ReactNode {
   const themeColors = useThemeColors();
+  const reducedMotion = useReducedMotion();
   const defaultPalette = useReaderPalette();
   const theme = themeOverride ?? defaultPalette;
   const resolvedInitialColor = initialColor || themeColors.highlightGold;
@@ -100,14 +107,8 @@ export function NoteModal({
     };
   }, [visible]);
 
-  useEffect(() => {
-    if (visible) {
-      setDraft(initialText);
-      setTags(initialTags);
-      setTagInput('');
-      setColor(initialColor || themeColors.highlightGold);
-    }
-  }, [visible, initialText, initialTags, initialColor, themeColors.highlightGold]);
+  // NoteModalInner mounts fresh on open, so draft/tags/color initialize once above
+  // and parent re-renders with new initialTags array refs never wipe in-progress edits.
 
   const toggleTag = (tag: string) => {
     const clean = tag.trim().toLowerCase().replace(/^#/, '');
@@ -144,7 +145,7 @@ export function NoteModal({
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView

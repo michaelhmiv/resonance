@@ -934,7 +934,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       name: string;
       relationship: string | null;
       created_at: number;
-    }>(`SELECT * FROM diary_people WHERE LOWER(name) = LOWER(?);`, [cleaned]);
+    }>(`SELECT * FROM diary_people WHERE name = ? COLLATE NOCASE;`, [cleaned]);
 
     if (!person) {
       const id = generateId('per');
@@ -991,7 +991,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       name: string;
       relationship: string | null;
       created_at: number;
-    }>(`SELECT * FROM diary_people WHERE LOWER(name) = LOWER(?);`, [cleaned]);
+    }>(`SELECT * FROM diary_people WHERE name = ? COLLATE NOCASE;`, [cleaned]);
 
     if (!person) {
       const id = generateId('per');

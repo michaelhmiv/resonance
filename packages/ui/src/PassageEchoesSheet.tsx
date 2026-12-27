@@ -55,7 +55,12 @@ export function getEchoCardKey(card: ResonanceCard): string {
   return `${card.kind}:${card.bookId}:${card.passageId}:${card.highlightId ?? ''}`;
 }
 
-export function PassageEchoesSheet({
+export function PassageEchoesSheet(props: PassageEchoesSheetProps): ReactNode {
+  if (!props.visible) return null;
+  return <PassageEchoesSheetInner {...props} />;
+}
+
+function PassageEchoesSheetInner({
   visible,
   theme,
   sourceLabel,

@@ -10,7 +10,7 @@
  *   - 1-tap Markdown export/share for your commonplace book
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BackHandler,
   FlatList,
@@ -56,12 +56,14 @@ export interface HighlightsHubProps {
   onBack: () => void;
   onOpenScripture: (bookName: string, chapter: number, verse?: number) => void;
   onOpenLibrary: (bookId: string, passageId?: number) => void;
+  isTabFocused?: boolean;
 }
 
 export function HighlightsHub({
   onBack,
   onOpenScripture,
   onOpenLibrary,
+  isTabFocused = true,
 }: HighlightsHubProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -74,17 +76,24 @@ export function HighlightsHub({
   const [bookFilter, setBookFilter] = useState<string | null>(null);
   const [hasNoteOnly, setHasNoteOnly] = useState(false);
   const [exportedFeedback, setExportedFeedback] = useState(false);
+  const exportFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportFeedbackTimerRef.current) clearTimeout(exportFeedbackTimerRef.current);
+    };
+  }, []);
 
   const renderSep = useCallback(() => <View style={styles.sep} />, [styles]);
 
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web' || !isTabFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack]);
+  }, [onBack, isTabFocused]);
 
   useEffect(() => {
     let cancelled = false;
@@ -195,14 +204,22 @@ export function HighlightsHub({
       if (copied) {
         setExportedFeedback(true);
         showToast({ message: `Copied ${filtered.length} marks as Markdown`, tone: 'success' });
-        setTimeout(() => setExportedFeedback(false), 2000);
+        if (exportFeedbackTimerRef.current) clearTimeout(exportFeedbackTimerRef.current);
+        exportFeedbackTimerRef.current = setTimeout(() => {
+          exportFeedbackTimerRef.current = null;
+          setExportedFeedback(false);
+        }, 2000);
         return;
       }
     }
     const shared = await shareTextNative(md, 'Resonance Commonplace Book');
     if (shared) {
       setExportedFeedback(true);
-      setTimeout(() => setExportedFeedback(false), 2000);
+      if (exportFeedbackTimerRef.current) clearTimeout(exportFeedbackTimerRef.current);
+      exportFeedbackTimerRef.current = setTimeout(() => {
+        exportFeedbackTimerRef.current = null;
+        setExportedFeedback(false);
+      }, 2000);
     } else {
       await copyTextToClipboard(md);
       showToast({ message: 'Copied Markdown to clipboard', tone: 'success' });

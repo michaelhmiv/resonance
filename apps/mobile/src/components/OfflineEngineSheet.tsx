@@ -29,6 +29,7 @@ import {
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
+import { useShallow } from 'zustand/react/shallow';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import { formatBytes } from '../db/queries/settingsQueries';
 import { BottomSheetModal } from './BottomSheetModal';
@@ -57,7 +58,23 @@ function OfflineEngineSheetInner(): ReactNode {
     setWifiOnly,
     startDownload,
     pauseDownload,
-  } = useOfflineEngineStore();
+  } = useOfflineEngineStore(
+    useShallow((s) => ({
+      sheetVisible: s.sheetVisible,
+      phase: s.phase,
+      wifiOnly: s.wifiOnly,
+      activeArtifactLabel: s.activeArtifactLabel,
+      downloadedBytes: s.downloadedBytes,
+      totalBytes: s.totalBytes,
+      groups: s.groups,
+      errorMessage: s.errorMessage,
+      setSheetVisible: s.setSheetVisible,
+      dismissFirstLaunchPrompt: s.dismissFirstLaunchPrompt,
+      setWifiOnly: s.setWifiOnly,
+      startDownload: s.startDownload,
+      pauseDownload: s.pauseDownload,
+    }))
+  );
 
   const pct =
     totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;

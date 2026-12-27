@@ -191,6 +191,7 @@ interface ReadingViewProps {
 }
 
 const EMPTY_HIGHLIGHTS: Highlight[] = Object.freeze([]) as unknown as Highlight[];
+const EMPTY_TAGS: string[] = [];
 const CHAPTER_CACHE_MAX = 8;
 
 interface CachedChapterDoc {
@@ -652,18 +653,30 @@ export function ReadingView({
 
   const listRef = useRef<FlatList<ReadingBlock>>(null);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const journalSentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredKeyRef = useRef<string | null>(null);
   const echoesAbortRef = useRef<AbortController | null>(null);
   const findAbortRef = useRef<AbortController | null>(null);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
 
   const bookId = mode.kind === 'scripture' ? mode.bookName : mode.bookId;
 
   const triggerFlash = useCallback(
     (blockId: string) => {
       setFlashBlockId(blockId);
+      if (flashTimerRef.current) {
+        clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
       if (reducedMotion) {
         flashOpacity.setValue(1);
-        setTimeout(() => {
+        flashTimerRef.current = setTimeout(() => {
+          flashTimerRef.current = null;
           flashOpacity.setValue(0);
           setFlashBlockId((cur) => (cur === blockId ? null : cur));
         }, 900);
@@ -685,6 +698,9 @@ export function ReadingView({
   useEffect(() => {
     return () => {
       if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current);
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (journalSentTimerRef.current) clearTimeout(journalSentTimerRef.current);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       echoesAbortRef.current?.abort();
       findAbortRef.current?.abort();
     };
@@ -692,9 +708,11 @@ export function ReadingView({
 
   // ── Load persisted Reader preferences & last-used highlight style ──────
   useEffect(() => {
+    let cancelled = false;
     dataLayer
       .getSettings()
       .then((settings) => {
+        if (cancelled) return;
         const parsed = parseReaderPreferences(
           settings?.[READER_PREFS_SETTING_KEY],
           settings?.fontSize
@@ -708,12 +726,17 @@ export function ReadingView({
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [dataLayer]);
 
   useEffect(() => {
+    let cancelled = false;
     dataLayer
       .getPinnedEchoes?.()
       .then((rows) => {
+        if (cancelled) return;
         const m = new Map<string, string>();
         for (const r of rows) {
           m.set(`${r.target_kind}:${r.target_book_id ?? ''}:${r.target_passage_id ?? 0}:`, r.id);
@@ -722,6 +745,9 @@ export function ReadingView({
         setPinnedEchoMap(m);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [dataLayer]);
 
   const updatePrefs = useCallback(
@@ -826,6 +852,7 @@ export function ReadingView({
   useEffect(() => {
     flushReadingProgress();
     let cancelled = false;
+    let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
     const seq = ++loadSeqRef.current;
     isRestoredRef.current = false;
 
@@ -889,7 +916,7 @@ export function ReadingView({
     };
 
     const runFadeIn = () => {
-      if (reducedMotion) {
+      if (reducedMotionRef.current) {
         chapterFadeAnim.setValue(1);
         return;
       }
@@ -906,7 +933,9 @@ export function ReadingView({
       const neighbors = [mode.chapter - 1, mode.chapter + 1].filter(
         (ch) => ch >= 1 && ch <= mode.totalChapters
       );
-      setTimeout(() => {
+      if (prewarmTimer) clearTimeout(prewarmTimer);
+      prewarmTimer = setTimeout(() => {
+        prewarmTimer = null;
         if (cancelled || loadSeqRef.current !== seq) return;
         for (const ch of neighbors) {
           const nKey = `s:${mode.bookName}:${mode.translation}:${ch}`;
@@ -1025,8 +1054,9 @@ export function ReadingView({
     void loadData();
     return () => {
       cancelled = true;
+      if (prewarmTimer) clearTimeout(prewarmTimer);
     };
-  }, [mode, bookId, dataLayer, flushReadingProgress, reducedMotion, chapterFadeAnim]);
+  }, [mode, bookId, dataLayer, flushReadingProgress, chapterFadeAnim]);
 
   // ── Restore Exact Position or Deep-Link Scroll ─────────────────────────
   const restoreKey =
@@ -1040,13 +1070,16 @@ export function ReadingView({
     restoredKeyRef.current = restoreKey;
     const seq = loadSeqRef.current;
     let cancelled = false;
+    let restoreScrollTimer: ReturnType<typeof setTimeout> | null = null;
 
     const scrollToBlock = (idx: number, flash = false) => {
       if (idx < 0 || idx >= blocks.length) return;
       setCurrentBlockIdx(idx);
       setCurrentChapterIdx(blocks[idx]?.chapterIndex ?? 0);
       if (idx > 0) {
-        setTimeout(() => {
+        if (restoreScrollTimer) clearTimeout(restoreScrollTimer);
+        restoreScrollTimer = setTimeout(() => {
+          restoreScrollTimer = null;
           if (cancelled || loadSeqRef.current !== seq) return;
           listRef.current?.scrollToIndex({
             index: idx,
@@ -1060,26 +1093,23 @@ export function ReadingView({
       }
     };
 
-    if (isScripture && initialVerse != null) {
-      const idx = blocks.findIndex((b) => b.verseStart === initialVerse);
-      if (idx >= 0) {
-        scrollToBlock(idx, true);
-        isRestoredRef.current = true;
-        return;
-      }
-    }
+    const scriptureTargetIdx =
+      isScripture && initialVerse != null
+        ? blocks.findIndex((b) => b.verseStart === initialVerse)
+        : -1;
+    const libraryTargetIdx =
+      !isScripture && initialPassageId != null
+        ? blocks.findIndex((b) => b.passageId === initialPassageId)
+        : -1;
 
-    if (!isScripture && initialPassageId != null) {
-      const idx = blocks.findIndex((b) => b.passageId === initialPassageId);
-      if (idx >= 0) {
-        scrollToBlock(idx, true);
-        isRestoredRef.current = true;
-        return;
-      }
-    }
-
-    // Resume saved exact reading progress for Library books
-    if (!isScripture && dataLayer.getReadingProgress) {
+    if (scriptureTargetIdx >= 0) {
+      scrollToBlock(scriptureTargetIdx, true);
+      isRestoredRef.current = true;
+    } else if (libraryTargetIdx >= 0) {
+      scrollToBlock(libraryTargetIdx, true);
+      isRestoredRef.current = true;
+    } else if (!isScripture && dataLayer.getReadingProgress) {
+      // Resume saved exact reading progress for Library books
       void dataLayer
         .getReadingProgress(bookId)
         .then((prog) => {
@@ -1106,6 +1136,7 @@ export function ReadingView({
 
     return () => {
       cancelled = true;
+      if (restoreScrollTimer) clearTimeout(restoreScrollTimer);
     };
   }, [loading, blocks, isScripture, initialVerse, initialPassageId, restoreKey, bookId, dataLayer]);
 
@@ -1669,7 +1700,8 @@ export function ReadingView({
         return;
       }
       // If clicking the exact same already-selected block, toggle off selection cleanly
-      if (selection && selection.block.id === blk.id) {
+      const currentSelection = selectionRef.current;
+      if (currentSelection && currentSelection.block.id === blk.id) {
         setSelection(null);
         return;
       }
@@ -1703,7 +1735,7 @@ export function ReadingView({
         existingHighlight: existing,
       });
     },
-    [immersive, selection, isScripture, highlightsByRef]
+    [immersive, isScripture, highlightsByRef]
   );
 
   const handlePressHighlight = useCallback(
@@ -2148,7 +2180,11 @@ export function ReadingView({
       hapticLight();
       setJournalSentFeedback(true);
       showToast({ message: 'Sent passage to Journal', tone: 'success' });
-      setTimeout(() => setJournalSentFeedback(false), 1800);
+      if (journalSentTimerRef.current) clearTimeout(journalSentTimerRef.current);
+      journalSentTimerRef.current = setTimeout(() => {
+        journalSentTimerRef.current = null;
+        setJournalSentFeedback(false);
+      }, 1800);
     } catch {
       // ignore
     }
@@ -2174,9 +2210,18 @@ export function ReadingView({
       hapticLight();
       setCopiedFeedback(true);
       showToast({ message: 'Copied citation', tone: 'success' });
-      setTimeout(() => setCopiedFeedback(false), 1800);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedFeedback(false);
+      }, 1800);
     }
   }, [buildSelectionCitation]);
+
+  const pinnedCardKeys = useMemo(
+    () => new Set(pinnedEchoMap.keys()),
+    [pinnedEchoMap]
+  );
 
   const handleShareSelectionCitation = useCallback(async () => {
     const formatted = buildSelectionCitation();
@@ -3203,155 +3248,165 @@ export function ReadingView({
       )}
 
       {/* ── Unified Book Drawer (Contents · Highlights · Bookmarks) ────── */}
-      <BookDrawerModal
-        visible={drawerState.open}
-        initialTab={drawerState.tab}
-        theme={theme}
-        bookTitle={headerTitle}
-        bookAuthor={isScripture ? `${mode.translation} Scripture` : libraryBook?.author}
-        isScripture={isScripture}
-        currentBookName={isScripture ? mode.bookName : undefined}
-        totalChapters={isScripture ? mode.totalChapters : undefined}
-        currentChapterNumber={isScripture ? mode.chapter : undefined}
-        onSelectScriptureChapter={(ch) =>
-          isScripture && onNavigateChapter?.(mode.bookName, ch)
-        }
-        onSelectScriptureBookChapterVerse={
-          isScripture && onNavigateChapter
-            ? (bn, ch, v) => onNavigateChapter(bn, ch, v)
-            : undefined
-        }
-        onLoadBookChapters={
-          isScripture
-            ? async (bn) => {
-                const list = await dataLayer.getChapters(
-                  bn,
-                  mode.kind === 'scripture' ? mode.translation : 'WEB'
-                );
-                return list.length;
-              }
-            : undefined
-        }
-        onLoadChapterVerses={
-          isScripture
-            ? async (bn, ch) => {
-                const list = await dataLayer.getVerses(
-                  bn,
-                  ch,
-                  mode.kind === 'scripture' ? mode.translation : 'WEB'
-                );
-                return list.reduce((mx, v) => Math.max(mx, v.verse_start ?? 0), 0);
-              }
-            : undefined
-        }
-        chapters={chapters}
-        currentChapterIndex={currentChapterIdx}
-        highlightCountsByChapter={highlightCountsByChapter}
-        onSelectLibraryChapter={jumpToLibraryChapter}
-        highlights={highlights}
-        bookmarks={bookBookmarks}
-        recentHistory={recentHistory}
-        onSelectRecent={onSelectRecent}
-        onJumpToHighlight={handleJumpToHighlight}
-        onJumpToBookmark={handleJumpToBookmark}
-        onRemoveBookmark={(ref) => void handleRemoveBookmark(ref)}
-        onClose={() => setDrawerState((prev) => ({ ...prev, open: false }))}
-        bottomInset={bottomInset}
-      />
+      {drawerState.open ? (
+        <BookDrawerModal
+          visible
+          initialTab={drawerState.tab}
+          theme={theme}
+          bookTitle={headerTitle}
+          bookAuthor={isScripture ? `${mode.translation} Scripture` : libraryBook?.author}
+          isScripture={isScripture}
+          currentBookName={isScripture ? mode.bookName : undefined}
+          totalChapters={isScripture ? mode.totalChapters : undefined}
+          currentChapterNumber={isScripture ? mode.chapter : undefined}
+          onSelectScriptureChapter={(ch) =>
+            isScripture && onNavigateChapter?.(mode.bookName, ch)
+          }
+          onSelectScriptureBookChapterVerse={
+            isScripture && onNavigateChapter
+              ? (bn, ch, v) => onNavigateChapter(bn, ch, v)
+              : undefined
+          }
+          onLoadBookChapters={
+            isScripture
+              ? async (bn) => {
+                  const list = await dataLayer.getChapters(
+                    bn,
+                    mode.kind === 'scripture' ? mode.translation : 'WEB'
+                  );
+                  return list.length;
+                }
+              : undefined
+          }
+          onLoadChapterVerses={
+            isScripture
+              ? async (bn, ch) => {
+                  const list = await dataLayer.getVerses(
+                    bn,
+                    ch,
+                    mode.kind === 'scripture' ? mode.translation : 'WEB'
+                  );
+                  return list.reduce((mx, v) => Math.max(mx, v.verse_start ?? 0), 0);
+                }
+              : undefined
+          }
+          chapters={chapters}
+          currentChapterIndex={currentChapterIdx}
+          highlightCountsByChapter={highlightCountsByChapter}
+          onSelectLibraryChapter={jumpToLibraryChapter}
+          highlights={highlights}
+          bookmarks={bookBookmarks}
+          recentHistory={recentHistory}
+          onSelectRecent={onSelectRecent}
+          onJumpToHighlight={handleJumpToHighlight}
+          onJumpToBookmark={handleJumpToBookmark}
+          onRemoveBookmark={(ref) => void handleRemoveBookmark(ref)}
+          onClose={() => setDrawerState((prev) => ({ ...prev, open: false }))}
+          bottomInset={bottomInset}
+        />
+      ) : null}
 
       {/* ── Reading Typography Sheet (`Aa`) ────────────────────────────── */}
-      <ReaderAppearanceSheet
-        visible={appearanceOpen}
-        prefs={prefs}
-        theme={theme}
-        isScripture={isScripture}
-        onChange={updatePrefs}
-        onClose={() => setAppearanceOpen(false)}
-        bottomInset={bottomInset}
-      />
+      {appearanceOpen ? (
+        <ReaderAppearanceSheet
+          visible
+          prefs={prefs}
+          theme={theme}
+          isScripture={isScripture}
+          onChange={updatePrefs}
+          onClose={() => setAppearanceOpen(false)}
+          bottomInset={bottomInset}
+        />
+      ) : null}
 
       {/* ── Margin Note Composer Modal ─────────────────────────────────── */}
-      <NoteModal
-        visible={noteModal !== null}
-        verseRef={noteModal ? sourceLabelForBlock(noteModal.block) : ''}
-        quoteContext={noteModal?.quoteContext ?? null}
-        initialText={noteModal?.highlight?.note_text ?? ''}
-        initialTags={noteModal?.highlight?.tags ?? []}
-        initialColor={noteModal?.highlight?.color ?? activeColor}
-        theme={theme}
-        isEdit={Boolean(
-          noteModal?.highlight?.id && !noteModal.highlight.id.startsWith('opt-')
-        )}
-        onSave={(txt, meta) => void handleNoteSave(txt, meta)}
-        onDelete={() => void handleNoteDelete()}
-        onClose={() => setNoteModal(null)}
-        bottomInset={bottomInset}
-      />
+      {noteModal !== null ? (
+        <NoteModal
+          visible
+          verseRef={sourceLabelForBlock(noteModal.block)}
+          quoteContext={noteModal.quoteContext}
+          initialText={noteModal.highlight?.note_text ?? ''}
+          initialTags={noteModal.highlight?.tags ?? EMPTY_TAGS}
+          initialColor={noteModal.highlight?.color ?? activeColor}
+          theme={theme}
+          isEdit={Boolean(
+            noteModal.highlight?.id && !noteModal.highlight.id.startsWith('opt-')
+          )}
+          onSave={(txt, meta) => void handleNoteSave(txt, meta)}
+          onDelete={() => void handleNoteDelete()}
+          onClose={() => setNoteModal(null)}
+          bottomInset={bottomInset}
+        />
+      ) : null}
 
       {/* ── Bidirectional Passage Echoes Sheet (`✦`) ───────────────────── */}
-      <PassageEchoesSheet
-        visible={echoesState.visible}
-        theme={theme}
-        sourceLabel={echoesState.sourceLabel}
-        passageExcerpt={echoesState.excerpt}
-        loading={echoesState.loading}
-        result={echoesState.result}
-        onCancel={handleCancelEchoes}
-        onOpenCard={handleOpenEchoCard}
-        onSendToJournal={(quote, src) => {
-          void dataLayer.appendQuoteToJournal(quote, src);
-          showToast({ message: 'Sent echo to Journal', tone: 'success' });
-        }}
-        pinnedCardKeys={new Set(pinnedEchoMap.keys())}
-        onTogglePinCard={(card) => void handleTogglePinEchoCard(card)}
-        onDismissCard={handleDismissEchoCard}
-        onClose={() => {
-          echoesAbortRef.current?.abort();
-          setEchoesState((prev) => ({ ...prev, visible: false, loading: false }));
-        }}
-        bottomInset={bottomInset}
-      />
+      {echoesState.visible ? (
+        <PassageEchoesSheet
+          visible
+          theme={theme}
+          sourceLabel={echoesState.sourceLabel}
+          passageExcerpt={echoesState.excerpt}
+          loading={echoesState.loading}
+          result={echoesState.result}
+          onCancel={handleCancelEchoes}
+          onOpenCard={handleOpenEchoCard}
+          onSendToJournal={(quote, src) => {
+            void dataLayer.appendQuoteToJournal(quote, src);
+            showToast({ message: 'Sent echo to Journal', tone: 'success' });
+          }}
+          pinnedCardKeys={pinnedCardKeys}
+          onTogglePinCard={(card) => void handleTogglePinEchoCard(card)}
+          onDismissCard={handleDismissEchoCard}
+          onClose={() => {
+            echoesAbortRef.current?.abort();
+            setEchoesState((prev) => ({ ...prev, visible: false, loading: false }));
+          }}
+          bottomInset={bottomInset}
+        />
+      ) : null}
 
       {/* ── Compare Translation / Cross-Ref / Footnote Popover ─────────── */}
-      <ReferencePreviewPopover
-        visible={previewState.visible}
-        mode={previewState.mode}
-        title={previewState.title}
-        subtitle={previewState.subtitle}
-        bodyText={previewState.bodyText}
-        loading={previewState.loading}
-        primaryLabel={previewState.primaryLabel}
-        primaryText={previewState.primaryText}
-        alternateLabel={previewState.alternateLabel}
-        alternateText={previewState.alternateText}
-        onSwitchTranslation={
-          previewState.targetTranslation && onChangeTranslation
-            ? () => {
-                onChangeTranslation(previewState.targetTranslation!);
-                setPreviewState((prev) => ({ ...prev, visible: false }));
-              }
-            : undefined
-        }
-        onOpenInWord={
-          previewState.targetRef
-            ? () => {
-                handleNavigateScriptureRef(previewState.targetRef!);
-                setPreviewState((prev) => ({ ...prev, visible: false }));
-              }
-            : undefined
-        }
-        onCopy={() => {
-          const text = previewState.mode === 'compare'
-            ? `${previewState.title} (${previewState.primaryLabel})\n${previewState.primaryText ?? ''}\n\n(${previewState.alternateLabel})\n${previewState.alternateText ?? ''}`
-            : `${previewState.title}\n${previewState.bodyText ?? ''}`;
-          void copyTextToClipboard(text).then((ok) => {
-            if (ok) showToast({ message: 'Copied preview', tone: 'success' });
-          });
-        }}
-        onClose={() => setPreviewState((prev) => ({ ...prev, visible: false }))}
-        theme={theme}
-        bottomInset={bottomInset}
-      />
+      {previewState.visible ? (
+        <ReferencePreviewPopover
+          visible
+          mode={previewState.mode}
+          title={previewState.title}
+          subtitle={previewState.subtitle}
+          bodyText={previewState.bodyText}
+          loading={previewState.loading}
+          primaryLabel={previewState.primaryLabel}
+          primaryText={previewState.primaryText}
+          alternateLabel={previewState.alternateLabel}
+          alternateText={previewState.alternateText}
+          onSwitchTranslation={
+            previewState.targetTranslation && onChangeTranslation
+              ? () => {
+                  onChangeTranslation(previewState.targetTranslation!);
+                  setPreviewState((prev) => ({ ...prev, visible: false }));
+                }
+              : undefined
+          }
+          onOpenInWord={
+            previewState.targetRef
+              ? () => {
+                  handleNavigateScriptureRef(previewState.targetRef!);
+                  setPreviewState((prev) => ({ ...prev, visible: false }));
+                }
+              : undefined
+          }
+          onCopy={() => {
+            const text = previewState.mode === 'compare'
+              ? `${previewState.title} (${previewState.primaryLabel})\n${previewState.primaryText ?? ''}\n\n(${previewState.alternateLabel})\n${previewState.alternateText ?? ''}`
+              : `${previewState.title}\n${previewState.bodyText ?? ''}`;
+            void copyTextToClipboard(text).then((ok) => {
+              if (ok) showToast({ message: 'Copied preview', tone: 'success' });
+            });
+          }}
+          onClose={() => setPreviewState((prev) => ({ ...prev, visible: false }))}
+          theme={theme}
+          bottomInset={bottomInset}
+        />
+      ) : null}
     </View>
   );
 }

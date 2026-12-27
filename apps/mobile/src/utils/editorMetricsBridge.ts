@@ -106,7 +106,10 @@ export function subscribeImeFrame(
   imeListenerRefCount += 1;
   const sub = emitter.addListener('ResonanceImeFrame', listener);
 
+  let unsubscribed = false;
   return () => {
+    if (unsubscribed) return;
+    unsubscribed = true;
     sub.remove();
     imeListenerRefCount = Math.max(0, imeListenerRefCount - 1);
     if (imeListenerRefCount === 0) {

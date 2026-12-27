@@ -46,7 +46,7 @@ import {
   getUiPref,
   setUiPref,
 } from '../db/queries/uiPrefsQueries';
-import { useKeyboardHeight } from '../utils/useKeyboardHeight';
+import { useIsFocused } from '@react-navigation/native';
 import { SwipeableRow } from './SwipeableRow';
 
 export type BinderSortMode = 'recent' | 'created' | 'alpha' | 'pinned';
@@ -152,7 +152,7 @@ export function BinderIndexView({
 }: BinderIndexViewProps): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
-  const keyboardHeight = useKeyboardHeight();
+  const isFocused = useIsFocused();
 
   const [sortMode, setSortMode] = useState<BinderSortMode>('recent');
   const [viewMode, setViewMode] = useState<BinderViewMode>('list');
@@ -182,14 +182,14 @@ export function BinderIndexView({
   }, [selectionMode, onSelectionModeChange]);
 
   useEffect(() => {
-    if (!selectionMode) return;
+    if (!selectionMode || !isFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       setSelectedPageIds(new Set());
       setBatchSectionPickerOpen(false);
       return true;
     });
     return () => sub.remove();
-  }, [selectionMode]);
+  }, [selectionMode, isFocused]);
 
   useEffect(() => {
     let cancelled = false;

@@ -462,9 +462,15 @@ export async function getHighlightsForBook(
               note_text, note_updated_at, created_at, updated_at,
               book_id, chapter_id, quote_prefix, quote_suffix, tags_json, style, embedded_at
        FROM highlights
-       WHERE book_id = ? OR verse_ref LIKE ?
+       WHERE book_id = ?
+       UNION
+       SELECT id, verse_ref, color, start_offset, end_offset, selected_text,
+              note_text, note_updated_at, created_at, updated_at,
+              book_id, chapter_id, quote_prefix, quote_suffix, tags_json, style, embedded_at
+       FROM highlights
+       WHERE verse_ref >= ? AND verse_ref < ?
        ORDER BY created_at DESC;`,
-      [bookId, `${bookId} %`]
+      [bookId, `${bookId} `, `${bookId}!`]
     );
     return rows.map(mapFullHighlightRow);
   } catch {

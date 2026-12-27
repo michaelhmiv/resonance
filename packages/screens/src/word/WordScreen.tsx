@@ -488,6 +488,7 @@ export function WordScreen({
         onCancel={() => setView({ name: 'browse' })}
         onOpenScripture={openScriptureFromSearch}
         onOpenLibrary={openLibraryBook}
+        isTabFocused={isTabFocused}
       />
     );
   }
@@ -498,6 +499,7 @@ export function WordScreen({
         onBack={() => setView({ name: 'browse' })}
         onOpenScripture={openScriptureFromSearch}
         onOpenLibrary={openLibraryBook}
+        isTabFocused={isTabFocused}
       />
     );
   }
@@ -687,6 +689,7 @@ export function WordScreen({
           translation={translation}
           onOpenChapter={openScriptureFromBrowser}
           ListHeaderComponent={browseListHeader}
+          isTabFocused={isTabFocused}
         />
       ) : (
         <LibraryBrowser

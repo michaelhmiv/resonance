@@ -272,10 +272,55 @@ try {
     'idx_segments_live_journal_date',
     'idx_segments_live_created',
     'idx_diary_media_segment_status',
-    'idx_jsv_model_segment',
-    'idx_passages_book_chapter',
+    'idx_journal_segment_vectors_model',
+    'idx_passages_ref',
+    'idx_segments_page_id',
+    'idx_segments_live_journal_pos',
+    'idx_pages_section_id',
+    'idx_sections_parent_only',
+    'idx_sections_deleted',
+    'idx_bookmarks_verse_ref',
+    'idx_passages_trans_book_chap',
+    'idx_highlight_vectors_model',
+    'idx_resonance_history_surfaced',
+    'idx_resonance_events_type_created',
+    'idx_resonance_cache_node',
+    'idx_resonance_nodes_source_id',
+    'idx_pinned_echoes_source_target',
   ]) {
-    assert.ok(indexes.has(expectedIdx), `Migration v12 must create index ${expectedIdx}`);
+    assert.ok(indexes.has(expectedIdx), `Migration v13 must preserve/create index ${expectedIdx}`);
+  }
+  for (const droppedIdx of ['idx_jsv_model_segment', 'idx_passages_book_chapter']) {
+    assert.ok(!indexes.has(droppedIdx), `Migration v13 must drop redundant index ${droppedIdx}`);
+  }
+
+  const hotPlanQueries = [
+    `SELECT id FROM journal_segments WHERE page_id = 'p1'`,
+    `SELECT id FROM journal_segments WHERE journal_id = 'main' AND deleted_at IS NULL ORDER BY position_index ASC`,
+    `SELECT id FROM journal_segments WHERE journal_id = 'main' AND parent_date = '2026-12-23' AND deleted_at IS NULL ORDER BY position_index ASC`,
+    `SELECT id FROM journal_segments WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 20`,
+    `SELECT id FROM journal_pages WHERE section_id = 's1'`,
+    `SELECT id FROM journal_sections WHERE parent_section_id = 's1'`,
+    `SELECT id FROM journal_sections WHERE deleted_at IS NOT NULL`,
+    `SELECT id FROM bookmarks WHERE verse_ref = 'jhn 1:1'`,
+    `SELECT id FROM passages WHERE translation = 'WEB' AND book_id = 'jhn' AND chapter = 1 ORDER BY verse_start`,
+    `SELECT id FROM passages WHERE book_id = 'jhn' AND chapter = 1 ORDER BY verse_start`,
+    `SELECT segment_id FROM journal_segment_vectors WHERE model_id = 'm1' AND segment_id = 's1'`,
+    `SELECT id FROM highlight_vectors WHERE model_id = 'm1' ORDER BY updated_at DESC`,
+    `SELECT id FROM resonance_history WHERE surfaced_at > 0 AND passage_id = 1`,
+    `SELECT id FROM resonance_events WHERE event_type = 'x' ORDER BY created_at DESC`,
+    `SELECT id FROM resonance_result_cache WHERE source_node_id = 'n1' AND content_hash = 'h' AND status = 'fresh' ORDER BY expires_at DESC`,
+    `SELECT id FROM resonance_nodes WHERE source_id = 's1' AND status = 'active' ORDER BY updated_at DESC`,
+    `SELECT id FROM pinned_echoes WHERE source_id = 's1' AND target_id = 't1'`,
+    `SELECT id FROM diary_people WHERE name = 'Alice' COLLATE NOCASE`,
+    `SELECT pb.book_id FROM personal_books pb WHERE pb.content_sha256 = 'abc' LIMIT 1`,
+    `SELECT pb.book_id FROM personal_books pb WHERE pb.file_hash = 'def' LIMIT 1`,
+    `SELECT id, created_at FROM highlights WHERE book_id = 'jhn' UNION SELECT id, created_at FROM highlights WHERE verse_ref >= 'jhn ' AND verse_ref < 'jhn!' ORDER BY created_at DESC`,
+  ];
+  for (const q of hotPlanQueries) {
+    const planRows = db.prepare(`EXPLAIN QUERY PLAN ${q}`).all();
+    const details = planRows.map((r) => String(r.detail ?? '')).join(' | ');
+    assert.ok(!/\bSCAN\b/.test(details), `Hot query must not perform table SCAN: ${q} -> ${details}`);
   }
 
   // Test live + backdated COALESCE(parent_date, local date of created_at) query behavior

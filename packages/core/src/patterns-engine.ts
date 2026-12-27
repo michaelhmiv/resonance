@@ -1271,24 +1271,23 @@ function buildBookshelf(
   // Group installed voices by author (so multi-volume authors like Augustine stand as one crisp volume,
   // while keeping primary bookId & work subtitle for direct navigation)
   const voiceByBookId = new Map<string, InstalledVoiceBookInfo>();
-  const voiceGroupsByAuthor = new Map<
-    string,
-    {
-      id: string;
-      primaryBookId: string;
-      bookIds: Set<string>;
-      author: string;
-      spineLabel: string;
-      primaryWork: string;
-      groupId: string;
-      worksCount: number;
-      read: number;
-      highlights: number;
-      notes: number;
-      bookmarks: number;
-      echoes: number;
-    }
-  >();
+  type VoiceGroupEntry = {
+    id: string;
+    primaryBookId: string;
+    bookIds: Set<string>;
+    author: string;
+    spineLabel: string;
+    primaryWork: string;
+    groupId: string;
+    worksCount: number;
+    read: number;
+    highlights: number;
+    notes: number;
+    bookmarks: number;
+    echoes: number;
+  };
+  const voiceGroupsByAuthor = new Map<string, VoiceGroupEntry>();
+  const voiceGroupByBookId = new Map<string, VoiceGroupEntry>();
 
   for (const v of raw.installedVoices) {
     voiceByBookId.set(v.id, v);
@@ -1299,8 +1298,9 @@ function buildBookshelf(
     if (existing) {
       existing.bookIds.add(v.id);
       existing.worksCount += 1;
+      voiceGroupByBookId.set(v.id, existing);
     } else {
-      voiceGroupsByAuthor.set(authorKey, {
+      const group: VoiceGroupEntry = {
         id: v.id,
         primaryBookId: v.id,
         bookIds: new Set([v.id]),
@@ -1314,15 +1314,16 @@ function buildBookshelf(
         notes: 0,
         bookmarks: 0,
         echoes: 0,
-      });
+      };
+      voiceGroupsByAuthor.set(authorKey, group);
+      voiceGroupByBookId.set(v.id, group);
     }
   }
 
   const findVoiceGroup = (bookId?: string | null, ref?: string | null) => {
     if (bookId) {
-      for (const g of voiceGroupsByAuthor.values()) {
-        if (g.bookIds.has(bookId)) return g;
-      }
+      const direct = voiceGroupByBookId.get(bookId);
+      if (direct) return direct;
     }
     if (ref) {
       const lower = ref.toLowerCase();

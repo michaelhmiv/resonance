@@ -49,6 +49,7 @@ interface ScriptureBrowserProps {
   onOpenChapter: (bookName: string, chapter: number, totalChapters?: number) => void;
   /** Optional header element rendered above the book list (e.g. Continue Reading). */
   ListHeaderComponent?: ReactElement | null;
+  isTabFocused?: boolean;
 }
 
 interface ChapterData {
@@ -89,6 +90,7 @@ export function ScriptureBrowser({
   translation,
   onOpenChapter,
   ListHeaderComponent,
+  isTabFocused = true,
 }: ScriptureBrowserProps): ReactNode {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -111,13 +113,13 @@ export function ScriptureBrowser({
 
   // Android hardware back exits chapter grid back to books list
   useEffect(() => {
-    if (Platform.OS === 'web' || !chapterView) return;
+    if (Platform.OS === 'web' || !chapterView || !isTabFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       setChapterView(null);
       return true;
     });
     return () => sub.remove();
-  }, [chapterView]);
+  }, [chapterView, isTabFocused]);
 
   useEffect(() => {
     let cancelled = false;

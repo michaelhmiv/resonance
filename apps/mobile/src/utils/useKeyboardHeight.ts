@@ -45,14 +45,15 @@ export function useKeyboardMetrics(enabled = true): KeyboardMetrics {
 
     if (Platform.OS === 'android' && isNativeImeInsetsAvailable()) {
       return subscribeImeFrame((evt) => {
+        if (evt.animating) return;
         const rawOverlap = Math.max(0, Math.round(evt.heightDp));
         if (rawOverlap <= 0) {
-          setHeight(0);
-          setProgress(0);
+          setHeight((prev) => (prev === 0 ? prev : 0));
+          setProgress((prev) => (prev === 0 ? prev : 0));
           return;
         }
-        setHeight(rawOverlap);
-        setProgress(evt.progress);
+        setHeight((prev) => (prev === rawOverlap ? prev : rawOverlap));
+        setProgress((prev) => (prev === evt.progress ? prev : evt.progress));
       });
     }
 
