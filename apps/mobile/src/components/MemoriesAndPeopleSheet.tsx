@@ -28,6 +28,7 @@ import {
   fontFamilies,
   radii,
   spacing,
+  useReducedMotion,
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
@@ -64,6 +65,7 @@ function MemoriesAndPeopleSheetInner({
   onSelectMemory,
 }: Props): ReactNode {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const styles = getStyles(colors);
   const insets = useSafeAreaInsets();
 
@@ -101,7 +103,7 @@ function MemoriesAndPeopleSheetInner({
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType={reducedMotion ? 'none' : 'slide'}
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >

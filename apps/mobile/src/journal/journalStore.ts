@@ -720,8 +720,23 @@ function computeIncrementalSlices(
         }
       }
       tagCountsByJournal.set(jid, counts);
-      nextTags[jid] = Array.from(counts.keys()).sort();
-      nextDates[jid] = Array.from(dateSet).sort();
+      const nextTagsArr = Array.from(counts.keys()).sort();
+      const prevTagsArr = prevTags[jid];
+      nextTags[jid] =
+        prevTagsArr !== undefined &&
+        prevTagsArr.length === nextTagsArr.length &&
+        prevTagsArr.every((item, idx) => item === nextTagsArr[idx])
+          ? prevTagsArr
+          : nextTagsArr;
+
+      const nextDatesArr = Array.from(dateSet).sort();
+      const prevDatesArr = prevDates[jid];
+      nextDates[jid] =
+        prevDatesArr !== undefined &&
+        prevDatesArr.length === nextDatesArr.length &&
+        prevDatesArr.every((item, idx) => item === nextDatesArr[idx])
+          ? prevDatesArr
+          : nextDatesArr;
     }
   }
 
@@ -747,18 +762,24 @@ function computeIncrementalSlices(
   return {
     segmentsByJournalId: nextByJournal,
     tagsByJournalId: nextTags,
-    datesByJournalId: prevDates === nextDates ? prevDates : nextDates,
+    datesByJournalId: nextDates,
   };
 }
 
-export const useJournalStore = create<JournalStoreState>((rawSet, get) => {
+export const useJournalStore = create<JournalStoreState>((rawSet, get, api) => {
   const set: typeof rawSet = (partial, replace) => {
     rawSet((state) => {
       const patch =
         typeof partial === 'function'
           ? (partial as (s: JournalStoreState) => Partial<JournalStoreState> | JournalStoreState)(state)
           : partial;
-      if (!patch || !('segments' in patch) || !patch.segments || patch.segments === state.segments) {
+      if (
+        !patch ||
+        !('segments' in patch) ||
+        'segmentsByJournalId' in patch ||
+        !patch.segments ||
+        patch.segments === state.segments
+      ) {
         return patch as Partial<JournalStoreState>;
       }
       const slices = computeIncrementalSlices(
@@ -771,6 +792,7 @@ export const useJournalStore = create<JournalStoreState>((rawSet, get) => {
       return { ...(patch as Partial<JournalStoreState>), ...slices };
     }, replace as false);
   };
+  api.setState = set;
 
   return {
   journals: [createMainJournalRecord()],

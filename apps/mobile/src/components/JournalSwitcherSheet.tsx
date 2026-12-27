@@ -45,7 +45,7 @@ export interface JournalSwitcherSheetProps {
   visible: boolean;
   onClose: () => void;
   journals: Journal[];
-  segments: JournalSegment[];
+  segments?: JournalSegment[];
   activeJournalId: string;
   useCustomOrder?: boolean;
   trashedCount?: number;
@@ -144,6 +144,8 @@ function JournalSwitcherSheetInner({
 }: JournalSwitcherSheetProps): ReactNode {
   const { colors } = useTheme();
   const styles = getStyles(colors);
+  const storeSegments = useJournalStore((s) => s.segments);
+  const resolvedSegments = segments ?? storeSegments;
   const scrollRef = useRef<ScrollView>(null);
 
   const [creating, setCreating] = useState(false);
@@ -181,20 +183,20 @@ function JournalSwitcherSheetInner({
   const { activeJournals, archivedJournals, entryCounts } = useMemo(() => {
     const active = sortJournalsForSwitcher(
       journals.filter((j) => j.is_main || j.id === MAIN_JOURNAL_ID || j.archived_at == null),
-      segments,
+      resolvedSegments,
       useCustomOrder
     );
     const archived = sortJournalsForSwitcher(
       journals.filter((j) => !j.is_main && j.id !== MAIN_JOURNAL_ID && j.archived_at != null),
-      segments,
+      resolvedSegments,
       useCustomOrder
     );
     const counts = new Map<string, number>();
     for (const j of journals) {
-      counts.set(j.id, countJournalEntries(segments, j.id));
+      counts.set(j.id, countJournalEntries(resolvedSegments, j.id));
     }
     return { activeJournals: active, archivedJournals: archived, entryCounts: counts };
-  }, [journals, segments, useCustomOrder]);
+  }, [journals, resolvedSegments, useCustomOrder]);
 
   const handleMoveOrder = useCallback(
     (journalId: string, direction: 'up' | 'down') => {

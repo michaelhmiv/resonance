@@ -38,17 +38,24 @@ appId: app.resonance.journal
     timeout: 10000
 - waitForAnimationToEnd:
     timeout: 3000
-- tapOn:
-    point: "50%,75%"
+# New page auto-focuses the editor; only tap the canvas if the keyboard isn't already open
+# (tapping 50%,75% while the soft keyboard is up presses the "G" key on Pixel 6).
+- runFlow:
+    when:
+      notVisible:
+        id: "journal-keyboard-done"
+    commands:
+      - tapOn:
+          point: "50%,75%"
 - extendedWaitUntil:
     visible:
       id: "journal-keyboard-done"
     timeout: 10000
 - waitForAnimationToEnd:
     timeout: 2000
-- inputText: "Quiet Binder smoke check"
-# Match "Quiet Binder" uniquely (header is "QC Binder") to avoid AOSP LatinIME trailing-char flakes (e.g. "chek").
-- assertVisible: "[\\s\\S]*Quiet Binder[\\s\\S]*"
+# Use a compact 5-char token (unique vs "QC Binder" header) to avoid AOSP LatinIME burst key drops.
+- inputText: "Quiet"
+- assertVisible: "[\\s\\S]*Quiet[\\s\\S]*"
 - tapOn:
     id: "journal-keyboard-done"
 - tapOn: "Back to binder index"

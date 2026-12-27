@@ -8,7 +8,7 @@
  *   - Warm EmptyState with 1-tap primary action (#100)
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -128,7 +128,7 @@ function comparePages(a: JournalPage, b: JournalPage, sortMode: BinderSortMode):
   return b.created_at - a.created_at;
 }
 
-export function BinderIndexView({
+export const BinderIndexView = memo(function BinderIndexView({
   journal,
   sections,
   pages,
@@ -1444,7 +1444,7 @@ export function BinderIndexView({
       ) : null}
     </View>
   );
-}
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
