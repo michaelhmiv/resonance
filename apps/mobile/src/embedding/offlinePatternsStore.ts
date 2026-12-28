@@ -254,13 +254,18 @@ async function loadLocalRaw(
  * Returns [] cleanly when vectors haven't been embedded yet so lexical/cross-ref
  * bridges take over seamlessly.
  */
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function computeBookVectorBridges(
   bookIds: string[],
   bookPassages: CandidateBookPassage[],
   start: string,
   end: string,
+  signal?: AbortSignal,
 ): Promise<VectorBridgeHit[]> {
-  if (bookIds.length === 0 || bookPassages.length === 0) return [];
+  if (signal?.aborted || bookIds.length === 0 || bookPassages.length === 0) return [];
 
   const activeModel = getActiveEmbeddingModelId('search');
   const candidateSpaces: string[][] = isVoyage4SharedSpace(activeModel)
@@ -352,7 +357,13 @@ async function computeBookVectorBridges(
   for (const p of bookPassages) passageById.set(p.id, p);
 
   const hits: VectorBridgeHit[] = [];
+  let iter = 0;
   for (const pv of pvRows) {
+    if ((++iter & 63) === 0) {
+      if (signal?.aborted) return [];
+      await yieldToUi();
+      if (signal?.aborted) return [];
+    }
     const passage = passageById.get(pv.passage_id);
     if (!passage || !pv.vector_int8 || pv.dim <= 0) continue;
     const rawBytes =

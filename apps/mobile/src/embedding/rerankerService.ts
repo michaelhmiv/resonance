@@ -294,8 +294,13 @@ export async function rerankCandidatePool(
     isRerankerReady() || (localInstalled && (await ensureRerankerReady()));
   if (!canLocal) return scores;
 
-  for (const c of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
     if (options?.signal?.aborted) break;
+    if (i > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (options?.signal?.aborted) break;
+    }
+    const c = candidates[i];
     const scored = await scoreCandidatePair(query, c.text, c.source);
     if (scored) {
       scores.set(c.id, { ...scored, source: 'local' });

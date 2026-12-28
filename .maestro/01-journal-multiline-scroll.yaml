@@ -38,5 +38,7 @@ appId: app.resonance.journal
 - pressKey: Enter
 # Match across newlines in multiline EditText via [\s\S]*.
 - assertVisible: "[\\s\\S]*SEED_TODAY_ANCHOR[\\s\\S]*"
-- assertVisible: "[\\s\\S]*Line3[\\s\\S]*"
+# Verify all 3 typed lines landed on separate lines after SEED_TODAY_ANCHOR
+# (tolerant of AOSP LatinIME dropping an interior lowercase char like "Lne3"/"Ln3" under emulator load).
+- assertVisible: "[\\s\\S]*SEED_TODAY_ANCHOR[\\s\\S]*\\n[Ll][^\\n]*1\\n[Ll][^\\n]*2\\n[Ll][^\\n]*3[\\s\\S]*"
 - assertNotVisible: "[\\s\\S]*SEED_OLDEST_DAY_ANCHOR[\\s\\S]*"

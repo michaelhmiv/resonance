@@ -106,7 +106,43 @@ interface PackedVectorMatrix {
   }>;
 }
 
+const MAX_CACHED_VECTOR_SPACES = 2;
+const LOCAL_VECTOR_SPACE_ID = getVectorSpaceId(DEFAULT_LOCAL_EMBEDDING_MODEL);
+
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function touchVectorSpaceCache<T>(cache: Map<string, T>, key: string): T | undefined {
+  const val = cache.get(key);
+  if (val !== undefined) {
+    cache.delete(key);
+    cache.set(key, val);
+  }
+  return val;
+}
+
+function setBoundedVectorSpaceCache<T>(cache: Map<string, T>, key: string, value: T): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > MAX_CACHED_VECTOR_SPACES) {
+    let evictKey: string | undefined;
+    for (const k of cache.keys()) {
+      if (k !== LOCAL_VECTOR_SPACE_ID) {
+        evictKey = k;
+        break;
+      }
+    }
+    if (evictKey === undefined) {
+      evictKey = cache.keys().next().value;
+    }
+    if (evictKey === undefined) break;
+    cache.delete(evictKey);
+  }
+}
+
 const loadedMatricesBySpace = new Map<string, PackedVectorMatrix[]>();
+const scriptureBookChapIndexCache = new WeakMap<PackedVectorMatrix, Map<string, number[]>>();
 
 function getCompatibleModelIds(activeModel: string): string[] {
   if (isVoyage4SharedSpace(activeModel)) {
@@ -192,12 +228,11 @@ export async function loadLibraryVectors(
 ): Promise<PackedVectorMatrix[]> {
   const targetModel = overrideModelId ?? getActiveEmbeddingModelId('search');
   const spaceId = getVectorSpaceId(targetModel);
-  const cached = loadedMatricesBySpace.get(spaceId);
+  const cached = touchVectorSpaceCache(loadedMatricesBySpace, spaceId);
   if (cached !== undefined) return cached;
 
   const db = getDatabase();
   if (!db) {
-    loadedMatricesBySpace.set(spaceId, []);
     return [];
   }
 
@@ -262,6 +297,7 @@ export async function loadLibraryVectors(
               })),
             });
           }
+          await yieldToUi();
         } catch {
           // Skip corrupt/incomplete pack gracefully
         }
@@ -320,6 +356,7 @@ export async function loadLibraryVectors(
               })),
             });
           }
+          await yieldToUi();
         } catch {
           // Skip corrupt work file gracefully
         }
@@ -411,7 +448,7 @@ export async function loadLibraryVectors(
     // Leave whatever loaded cleanly
   }
 
-  loadedMatricesBySpace.set(spaceId, matrices);
+  setBoundedVectorSpaceCache(loadedMatricesBySpace, spaceId, matrices);
   return matrices;
 }
 
@@ -477,7 +514,7 @@ export async function loadHighlightVectors(
 }> {
   const targetModel = overrideModelId ?? getActiveEmbeddingModelId('search');
   const spaceId = getVectorSpaceId(targetModel);
-  const cachedMat = loadedHighlightsBySpace.get(spaceId);
+  const cachedMat = touchVectorSpaceCache(loadedHighlightsBySpace, spaceId);
   if (cachedMat !== undefined && loadedHighlightedRefSet !== null) {
     return { matrix: cachedMat, highlightedRefs: loadedHighlightedRefSet };
   }
@@ -493,8 +530,6 @@ export async function loadHighlightVectors(
 
   const db = getDatabase();
   if (!db) {
-    loadedHighlightsBySpace.set(spaceId, empty);
-    loadedHighlightedRefSet = refSet;
     return { matrix: empty, highlightedRefs: refSet };
   }
 
@@ -569,14 +604,14 @@ export async function loadHighlightVectors(
       }
 
       const mat: PackedHighlightMatrix = { dim, count, scales, vectors, meta };
-      loadedHighlightsBySpace.set(spaceId, mat);
+      setBoundedVectorSpaceCache(loadedHighlightsBySpace, spaceId, mat);
       return { matrix: mat, highlightedRefs: refSet };
     }
   } catch {
     // Table may not exist pre-v4; return empty gracefully
   }
 
-  loadedHighlightsBySpace.set(spaceId, empty);
+  setBoundedVectorSpaceCache(loadedHighlightsBySpace, spaceId, empty);
   return { matrix: empty, highlightedRefs: refSet };
 }
 
@@ -843,24 +878,43 @@ async function resolveCanonicalBibleRefs(
   const seenBooks = new Set<string>();
   const seenPassageIds = new Set<number>();
 
-  // Pre-group in-memory Scripture matrix rows by `canonicalBook::chapter`
+  // Pre-group in-memory Scripture matrix rows by `canonicalBook::chapter` (cached per matrix)
   const byBookChap = new Map<
     string,
     Array<{ mat: PackedVectorMatrix; idx: number }>
   >();
+  let scannedIdx = 0;
   for (const mat of scriptureMats) {
-    for (let i = 0; i < mat.count; i++) {
-      const m = mat.meta[i];
-      if (m.chapter == null) continue;
-      const canon = resolveBibleBookName(m.bookId) ?? resolveBibleBookName(extractBibleBookKey(m.source));
-      if (!canon) continue;
-      const key = `${canon}::${m.chapter}`;
+    let matIndex = scriptureBookChapIndexCache.get(mat);
+    if (!matIndex) {
+      matIndex = new Map<string, number[]>();
+      for (let i = 0; i < mat.count; i++) {
+        if ((++scannedIdx & 4095) === 0) {
+          await yieldToUi();
+        }
+        const m = mat.meta[i];
+        if (m.chapter == null) continue;
+        const canon = resolveBibleBookName(m.bookId) ?? resolveBibleBookName(extractBibleBookKey(m.source));
+        if (!canon) continue;
+        const key = `${canon}::${m.chapter}`;
+        let rowList = matIndex.get(key);
+        if (!rowList) {
+          rowList = [];
+          matIndex.set(key, rowList);
+        }
+        rowList.push(i);
+      }
+      scriptureBookChapIndexCache.set(mat, matIndex);
+    }
+    for (const [key, rowIndices] of matIndex.entries()) {
       let list = byBookChap.get(key);
       if (!list) {
         list = [];
         byBookChap.set(key, list);
       }
-      list.push({ mat, idx: i });
+      for (const idx of rowIndices) {
+        list.push({ mat, idx });
+      }
     }
   }
 
@@ -1051,9 +1105,10 @@ async function resolveCanonicalWitnessTargets(
     excludePassageId?: number | null;
     highlightedRefs?: Set<string>;
     recentBooks?: Map<string, number>;
+    signal?: AbortSignal;
   }
 ): Promise<ResonanceCard[]> {
-  if (targets.length === 0) return [];
+  if (options?.signal?.aborted || targets.length === 0) return [];
   const maxCards = options?.maxCards ?? 3;
   const witnessMats = matrices.filter((m) => m.library === 'witness' && m.count > 0);
   if (witnessMats.length === 0) return [];
@@ -1077,8 +1132,10 @@ async function resolveCanonicalWitnessTargets(
 
   const cards: ResonanceCard[] = [];
   const seenPassageIds = new Set<number>();
+  let scannedCount = 0;
 
   for (let i = 0; i < targets.length; i++) {
+    if (options?.signal?.aborted) return [];
     if (cards.length >= maxCards) break;
     const t = targets[i];
     const qv = targetVecs[i] ?? fallbackQueryVec;
@@ -1090,6 +1147,11 @@ async function resolveCanonicalWitnessTargets(
     for (const mat of witnessMats) {
       if (mat.dim !== qv.length) continue;
       for (let row = 0; row < mat.count; row++) {
+        if ((++scannedCount & 2047) === 0) {
+          if (options?.signal?.aborted) return [];
+          await yieldToUi();
+          if (options?.signal?.aborted) return [];
+        }
         const m = mat.meta[row];
         if (m.workId !== t.workId) continue;
         if (options?.excludePassageId != null && m.passageId === options.excludePassageId) {
@@ -1429,14 +1491,14 @@ async function loadSegmentMultimodalContext(segmentId: string): Promise<{
     const media = await db.getFirstAsync<{
       kind: string;
       local_uri: string | null;
-      thumbnail_uri: string | null;
+      thumb_uri: string | null;
       mime_type: string | null;
       caption: string | null;
       transcript: string | null;
       ai_summary: string | null;
-      ai_ocr_text: string | null;
+      ocr_text: string | null;
     }>(
-      `SELECT kind, local_uri, thumbnail_uri, mime_type, caption, transcript, ai_summary, ai_ocr_text
+      `SELECT kind, local_uri, thumb_uri, mime_type, caption, transcript, ai_summary, ocr_text
        FROM diary_media
        WHERE segment_id = ?
        LIMIT 1;`,
@@ -1447,7 +1509,7 @@ async function loadSegmentMultimodalContext(segmentId: string): Promise<{
       media?.caption?.trim(),
       media?.transcript?.trim(),
       media?.ai_summary?.trim(),
-      media?.ai_ocr_text?.trim(),
+      media?.ocr_text?.trim(),
       seg?.text?.trim(),
     ]
       .filter((s): s is string => Boolean(s && s.length > 0))
@@ -1487,9 +1549,9 @@ async function loadSegmentMultimodalContext(segmentId: string): Promise<{
           const mime = media.mime_type?.trim() || 'image/jpeg';
           attachments.push({ kind: 'image', dataUrl: `data:${mime};base64,${b64}` });
         }
-      } else if (segmentType === 'video' && media.thumbnail_uri) {
+      } else if (segmentType === 'video' && media.thumb_uri) {
         const b64 = await readBase64WithinLimit(
-          media.thumbnail_uri,
+          media.thumb_uri,
           MAX_DECISION2_IMAGE_BYTES,
           'video thumbnail'
         );
@@ -1518,27 +1580,42 @@ async function loadSegmentMultimodalContext(segmentId: string): Promise<{
   }
 }
 
-function scoreLocalMatricesToCandidates(
+async function scoreLocalMatricesToCandidates(
   matrices: PackedVectorMatrix[],
   queryVec: Float32Array | null,
   subFacetVecs: Float32Array[],
   highlightedRefs: Set<string>,
   recentBooks: Map<string, number>,
-  options: { maxScripture: number; maxWitness: number; dismissed?: DismissedEchoPenalties }
-): {
+  options: {
+    maxScripture: number;
+    maxWitness: number;
+    dismissed?: DismissedEchoPenalties;
+    signal?: AbortSignal;
+  }
+): Promise<{
   topScripture: EnrichedEchoCandidate[];
   topWitness: EnrichedEchoCandidate[];
-} {
-  if (!queryVec) {
+}> {
+  if (!queryVec || options.signal?.aborted) {
     return { topScripture: [], topWitness: [] };
   }
 
   const scriptureCands: EnrichedEchoCandidate[] = [];
   const witnessCands: EnrichedEchoCandidate[] = [];
+  let scannedCount = 0;
 
   for (const mat of matrices) {
     if (mat.dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
+      if ((++scannedCount & 2047) === 0) {
+        if (options.signal?.aborted) {
+          return { topScripture: [], topWitness: [] };
+        }
+        await yieldToUi();
+        if (options.signal?.aborted) {
+          return { topScripture: [], topWitness: [] };
+        }
+      }
       const m = mat.meta[i];
       if (isCandidateDismissed(options.dismissed, m.passageId, m.source)) continue;
       const offset = i * mat.dim;
@@ -1722,14 +1799,15 @@ export async function findResonance(
         .slice(1)
         .filter((v): v is Float32Array => v !== null && libQueryVec !== null && v.length === libQueryVec.length);
 
-      const { topWitness } = scoreLocalMatricesToCandidates(
+      const { topWitness } = await scoreLocalMatricesToCandidates(
         localMatrices,
         libQueryVec,
         libSubFacetVecs,
         hlBundle.highlightedRefs,
         recentBooks,
-        { maxScripture: 0, maxWitness: 30, dismissed: dismissedPenalties }
+        { maxScripture: 0, maxWitness: 30, dismissed: dismissedPenalties, signal }
       );
+      if (signal?.aborted) return null;
 
       const installedWorkIds = getInstalledCanonicalWorks(localMatrices).map((w) => w.workId);
 
@@ -1742,7 +1820,8 @@ export async function findResonance(
               libQueryVec,
               segmentId,
               libSubFacetVecs,
-              DEFAULT_LOCAL_EMBEDDING_MODEL
+              DEFAULT_LOCAL_EMBEDDING_MODEL,
+              signal
             )
           : Promise.resolve([]),
       ]);
@@ -1847,14 +1926,15 @@ export async function findResonance(
         .slice(1)
         .filter((v): v is Float32Array => v !== null && libQueryVec !== null && v.length === libQueryVec.length);
 
-      const { topScripture, topWitness } = scoreLocalMatricesToCandidates(
+      const { topScripture, topWitness } = await scoreLocalMatricesToCandidates(
         localMatrices,
         libQueryVec,
         libSubFacetVecs,
         hlBundle.highlightedRefs,
         recentBooks,
-        { maxScripture: 15, maxWitness: 15, dismissed: dismissedPenalties }
+        { maxScripture: 15, maxWitness: 15, dismissed: dismissedPenalties, signal }
       );
+      if (signal?.aborted) return null;
 
       const top30Candidates: EnrichedEchoCandidate[] = [...topScripture, ...topWitness].slice(0, 30);
 
@@ -1873,7 +1953,8 @@ export async function findResonance(
                 libQueryVec,
                 segmentId,
                 libSubFacetVecs,
-                DEFAULT_LOCAL_EMBEDDING_MODEL
+                DEFAULT_LOCAL_EMBEDDING_MODEL,
+                signal
               )
             : Promise.resolve([]),
         ]);
@@ -2185,25 +2266,27 @@ export async function findResonance(
       personalQ,
       null,
       personalSubFacets,
-      personalModelId
+      personalModelId,
+      signal
     );
     if (
+      signal?.aborted ||
       primary.length > 0 ||
       isVoyage4SharedSpace(personalModelId) ||
       !isLocalEmbedderAvailable()
     ) {
-      return primary;
+      return signal?.aborted ? [] : primary;
     }
     const localVecs =
       dual.fellBackToLocalLibrary && dual.libraryVectors[0]
         ? dual.libraryVectors
         : await embedQueriesBatchLocalOnly(localFacets);
     const localQ = localVecs[0] ?? null;
-    if (!localQ) return primary;
+    if (!localQ || signal?.aborted) return signal?.aborted ? [] : primary;
     const localSubs = localVecs
       .slice(1)
       .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
-    return findResonantPastEntries(localQ, null, localSubs, DEFAULT_LOCAL_EMBEDDING_MODEL);
+    return findResonantPastEntries(localQ, null, localSubs, DEFAULT_LOCAL_EMBEDDING_MODEL, signal);
   })();
 
   let highlightEchoes = searchHighlightMatrix(personalQ, hlMatrix, null, 2, personalSubFacets);
@@ -2433,13 +2516,15 @@ export async function findPassageEchoes(
           resolveCanonicalWitnessTargets(recallRes.witnessTargets, matrices, libQueryVec, {
             maxCards: 4,
             excludePassageId: options?.excludePassageId ?? null,
+            signal,
           }),
           personalQueryVec
             ? findResonantPastEntries(
                 personalQueryVec,
                 null,
                 personalSubFacetVecs,
-                personalModelId
+                personalModelId,
+                signal
               )
             : Promise.resolve([]),
         ]);
@@ -2467,7 +2552,7 @@ export async function findPassageEchoes(
               ? dualBatch.libraryVectors
               : await embedQueriesBatchLocalOnly(facets);
           const localQ = localVecs[0] ?? null;
-          if (localQ) {
+          if (localQ && !signal?.aborted) {
             const localSubs = localVecs
               .slice(1)
               .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
@@ -2476,7 +2561,8 @@ export async function findPassageEchoes(
                 localQ,
                 null,
                 localSubs,
-                DEFAULT_LOCAL_EMBEDDING_MODEL
+                DEFAULT_LOCAL_EMBEDDING_MODEL,
+                signal
               );
             }
             if (highlights.length === 0) {
@@ -2525,11 +2611,18 @@ export async function findPassageEchoes(
 
   const scriptureHits: RawHit[] = [];
   const voiceHits: RawHit[] = [];
+  let scannedCount = 0;
 
   for (const mat of matrices) {
+    if (signal?.aborted) return null;
     const dim = mat.dim;
     if (dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
+      if ((++scannedCount & 2047) === 0) {
+        if (signal?.aborted) return null;
+        await yieldToUi();
+        if (signal?.aborted) return null;
+      }
       const m = mat.meta[i];
       // Exclude the exact passage we're querying from
       if (options?.excludePassageId != null && m.passageId === options.excludePassageId) {
@@ -2578,25 +2671,27 @@ export async function findPassageEchoes(
       personalQ,
       null,
       personalSubFacets,
-      personalModelId
+      personalModelId,
+      signal
     );
     if (
+      signal?.aborted ||
       primary.length > 0 ||
       isVoyage4SharedSpace(personalModelId) ||
       !isLocalEmbedderAvailable()
     ) {
-      return primary;
+      return signal?.aborted ? [] : primary;
     }
     const localVecs =
       dual.fellBackToLocalLibrary && dual.libraryVectors[0]
         ? dual.libraryVectors
         : await embedQueriesBatchLocalOnly(facets);
     const localQ = localVecs[0] ?? null;
-    if (!localQ) return primary;
+    if (!localQ || signal?.aborted) return signal?.aborted ? [] : primary;
     const localSubs = localVecs
       .slice(1)
       .filter((v): v is Float32Array => v !== null && v.length === localQ.length);
-    return findResonantPastEntries(localQ, null, localSubs, DEFAULT_LOCAL_EMBEDDING_MODEL);
+    return findResonantPastEntries(localQ, null, localSubs, DEFAULT_LOCAL_EMBEDDING_MODEL, signal);
   })();
 
   let highlights = searchHighlightMatrix(personalQ, hlMatrix, null, 3, personalSubFacets);
@@ -2805,12 +2900,18 @@ export async function searchInBookSemantic(
   const matrices = libRes.matrices;
   const targetNorm = bookId.toLowerCase();
   const hits: SemanticPassageMatch[] = [];
+  let scannedCount = 0;
 
   for (const mat of matrices) {
     if (signal?.aborted) return [];
     const dim = mat.dim;
     if (dim !== queryVec.length) continue;
     for (let i = 0; i < mat.count; i++) {
+      if ((++scannedCount & 2047) === 0) {
+        if (signal?.aborted) return [];
+        await yieldToUi();
+        if (signal?.aborted) return [];
+      }
       const m = mat.meta[i];
       const mBookNorm = m.bookId.toLowerCase();
       const matchesBook =
@@ -2884,6 +2985,11 @@ export async function searchLibrarySemantic(
     }
     if (hlQueryVec && hlMatrix.dim === hlQueryVec.length) {
       for (let i = 0; i < hlMatrix.count; i++) {
+        if ((i & 511) === 511) {
+          if (signal?.aborted) return [];
+          await yieldToUi();
+          if (signal?.aborted) return [];
+        }
         const sim = dotProductFloat32Int8(
           hlQueryVec,
           hlMatrix.vectors,
@@ -2916,6 +3022,7 @@ export async function searchLibrarySemantic(
       ? await getLocalVec()
       : embedRes.vector;
     if (libQueryVec && !signal?.aborted) {
+      let scannedLib = 0;
       for (const mat of libRes.matrices) {
         if (signal?.aborted) return [];
         if (scope === 'scripture' && mat.library !== 'scripture') continue;
@@ -2923,6 +3030,11 @@ export async function searchLibrarySemantic(
         const dim = mat.dim;
         if (dim !== libQueryVec.length) continue;
         for (let i = 0; i < mat.count; i++) {
+          if ((++scannedLib & 2047) === 0) {
+            if (signal?.aborted) return [];
+            await yieldToUi();
+            if (signal?.aborted) return [];
+          }
           const sim = dotProductFloat32Int8(
             libQueryVec,
             mat.vectors,
@@ -2984,8 +3096,10 @@ async function findResonantPastEntries(
   queryVec: Float32Array,
   excludeSegmentId?: string | null,
   extraQueryVecs: Float32Array[] = [],
-  overrideModelId?: string
+  overrideModelId?: string,
+  signal?: AbortSignal
 ): Promise<ResonanceCard[]> {
+  if (signal?.aborted) return [];
   const db = getDatabase();
   if (!db) return [];
 
@@ -3015,15 +3129,23 @@ async function findResonantPastEntries(
        FROM journal_segment_vectors jsv
        JOIN journal_segments js ON js.id = jsv.segment_id
        LEFT JOIN diary_media dm ON dm.segment_id = js.id
-       WHERE js.segment_type IN ('text', 'voice', 'photo', 'video')
+       WHERE js.deleted_at IS NULL
+         AND js.segment_type IN ('text', 'voice', 'photo', 'video')
          AND jsv.model_id IN (${placeholders})
        ORDER BY js.created_at DESC
        LIMIT 600;`,
       compatIds
     );
+    if (signal?.aborted) return [];
 
     const bestBySeg = new Map<string, ResonanceCard>();
+    let rowIdx = 0;
     for (const row of rows) {
+      if ((++rowIdx & 255) === 0) {
+        if (signal?.aborted) return [];
+        await yieldToUi();
+        if (signal?.aborted) return [];
+      }
       if (excludeSegmentId && row.segment_id === excludeSegmentId) continue;
       const fullSim = computeSegmentVectorSim(queryVec, row);
       if (fullSim == null) continue;
@@ -3140,7 +3262,13 @@ export async function searchDiarySemantic(
     if (signal?.aborted) return { rowCount: rows.length, hits: [] };
 
     const best = new Map<string, number>();
+    let rowIdx = 0;
     for (const row of rows) {
+      if ((++rowIdx & 255) === 0) {
+        if (signal?.aborted) return { rowCount: rows.length, hits: [] };
+        await yieldToUi();
+        if (signal?.aborted) return { rowCount: rows.length, hits: [] };
+      }
       const sim = computeSegmentVectorSim(qVec, row);
       if (sim == null || sim < 0.22) continue;
       const prev = best.get(row.segment_id);
