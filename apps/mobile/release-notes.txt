@@ -1,5 +1,5 @@
-UX Audit Remediation (Reliability, Editor, Scrolling & Speed):
-- Reliable autosave & voice recording: voice notes keep recording smoothly across tab/journal switches with double-stop protection; autosave only advances "Saved" after confirmed writes and restores your last active journal on launch.
-- Precision tap, caret & keyboard: tapping anywhere in an entry places the cursor accurately (including end-of-line), the keyboard toolbar tracks Android edge-to-edge/emoji panels cleanly, and focus/typing races on new pages are fixed.
-- Smoother scrolling & Word Reader: isolated scroll chrome, memoized rows, viewport windowing, improved date scrubber, single-animation bottom sheets, faster chapter caching with pinch preview, and focus-scoped Android Back handling.
-- Faster Search, Patterns, Startup & Media: debounced search, SQLite hot-path indexes (v12), accurate backdated/deleted filtering in Patterns, non-blocking startup Scripture seeding, 480px photo thumbnails, single-instance voice playback, and flattened Quiet Binder lists.
+Performance & Responsiveness Overhaul (PRs #189–#192):
+- Faster Journal typing & editing: isolated Journal header, date scrubber, scroll chrome, day rows, and modals into memoized subtrees with O(1) store edits and atomic Zustand selectors so keystrokes no longer re-render sibling UI.
+- Instant sheets & lighter media: lazy-mounted closed modals/sheets (Journal Switcher, Memories & People, Bible & Book Pickers, Export, Gallery, Settings, and DiaryMediaCard fullscreen/video/transcript modals) so closed overlays do zero background work.
+- Faster SQLite & smoother background engine: added SQLite v13 hot-path indexes, cooperative JS-thread yields across resonance scoring, personal library scanning, and backup serialization, bounded LRU vector caches, and AbortSignal cancellation when typing or switching context.
+- Reliability & cleanup: fixed multimodal Echoes OCR/video thumbnail coverage, excluded soft-deleted entries from Past Memories/restore backfill, removed 1,400+ lines of dead v1 UI, memoized Patterns/Word lenses, and added Flow 05 responsiveness QC + CI guardrails.
