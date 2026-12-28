@@ -413,8 +413,9 @@ function ActivityItemRow<T extends { id: string; connections: PatternConnection[
   const [expanded, setExpanded] = useState(item.connections.length > 0);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 
-  const visibleConnections = item.connections.filter(
-    (c) => !dismissed.has(`${c.kind}-${c.id}`),
+  const visibleConnections = useMemo(
+    () => item.connections.filter((c) => !dismissed.has(`${c.kind}-${c.id}`)),
+    [item.connections, dismissed],
   );
 
   const handleJumpConnection = (conn: PatternConnection) => {

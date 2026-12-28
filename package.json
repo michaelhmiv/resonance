@@ -29,6 +29,7 @@
     "verify:ux-roadmap": "node scripts/verify-ux-roadmap.mjs",
     "verify:ux-audit": "node scripts/verify-ux-audit.mjs",
     "verify:journal-editor": "node scripts/verify-journal-editor-behavior.mjs",
+    "verify:responsiveness-guardrails": "node scripts/verify-responsiveness-guardrails.mjs",
     "simulate:adaptive-resonance": "node scripts/simulate-adaptive-resonance-live.mjs"
   },
   "version": "2.0.0",
