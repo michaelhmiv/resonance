@@ -92,7 +92,10 @@ export function ThreadsLens({
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [activeTheme, setActiveTheme] = useState<PatternTheme | null>(null);
 
-  const findingYou = (summary?.findingYou ?? []).filter((f) => !dismissedIds.has(f.id));
+  const findingYou = useMemo(
+    () => (summary?.findingYou ?? []).filter((f) => !dismissedIds.has(f.id)),
+    [summary?.findingYou, dismissedIds],
+  );
   const trails = summary?.trails ?? [];
   const themes = summary?.themes ?? [];
 

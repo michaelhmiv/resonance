@@ -1,0 +1,56 @@
+appId: app.resonance.journal
+---
+- launchApp
+- runFlow:
+    when:
+      visible: "Not now.*"
+    commands:
+      - tapOn: "Not now.*"
+- runFlow:
+    when:
+      visible:
+        id: "journal-keyboard-done"
+    commands:
+      - tapOn:
+          id: "journal-keyboard-done"
+- assertVisible: ".*Resonance.*"
+# Open and close Journal Switcher sheet
+- tapOn: ".*Resonance.*"
+- extendedWaitUntil:
+    visible: "New journal"
+    timeout: 10000
+- tapOn: "Close journals"
+- extendedWaitUntil:
+    notVisible: "New journal"
+    timeout: 5000
+# Open and close Memories & People sheet
+- tapOn: "Memories and People"
+- extendedWaitUntil:
+    visible: "Close Memories and People"
+    timeout: 10000
+- tapOn: "Close Memories and People"
+- extendedWaitUntil:
+    notVisible: "Close Memories and People"
+    timeout: 5000
+# Open Settings and return via Back
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Search settings.*"
+    timeout: 10000
+- pressKey: Back
+- extendedWaitUntil:
+    visible: ".*Resonance.*"
+    timeout: 10000
+# Rapid tab switch cycle: Journal -> Word -> Patterns -> Journal
+- tapOn: "Word"
+- extendedWaitUntil:
+    visible: "Scripture"
+    timeout: 10000
+- tapOn: "Patterns"
+- extendedWaitUntil:
+    visible: "Explore"
+    timeout: 10000
+- tapOn: "Journal"
+- extendedWaitUntil:
+    visible: ".*Resonance.*"
+    timeout: 10000

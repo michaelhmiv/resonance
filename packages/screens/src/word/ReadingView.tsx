@@ -261,6 +261,10 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
   const fontFamily = resolveFontFamily(prefs.fontFamily);
   const lineHeight = Math.round(prefs.fontSize * prefs.lineHeightMultiplier);
   const textAlign = prefs.align === 'justify' ? 'justify' : 'left';
+  const annotatedHighlights = useMemo(
+    () => highlights.filter((h) => h.note_text && h.note_text.trim().length > 0),
+    [highlights]
+  );
 
   // Ornamental divider
   if (block.kind === 'divider') {
@@ -296,10 +300,6 @@ const ReadingBlockRow = memo(function ReadingBlockRow({
       </View>
     );
   }
-
-  const annotatedHighlights = highlights.filter(
-    (h) => h.note_text && h.note_text.trim().length > 0
-  );
 
   const isSelectedBlock = activeSelectionRange !== null;
 
