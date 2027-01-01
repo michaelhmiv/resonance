@@ -247,10 +247,16 @@ try {
   assert.ok(mig8.sql.includes("ADD COLUMN journal_id TEXT NOT NULL DEFAULT 'main'"), 'Migration v8 adds journal_id column');
 
   // ── 6. JournalScreen ground-up text entry & caret-tracking wiring ─────────
-  const journalScreenSrc = fs.readFileSync(
-    'apps/mobile/src/screens/JournalScreen.tsx',
-    'utf8'
-  );
+  const journalDir = 'apps/mobile/src/screens/journal';
+  const journalScreenSrc = [
+    fs.readFileSync('apps/mobile/src/screens/JournalScreen.tsx', 'utf8'),
+    ...(fs.existsSync(journalDir)
+      ? fs
+          .readdirSync(journalDir)
+          .filter((f) => /\.(ts|tsx)$/.test(f))
+          .map((f) => fs.readFileSync(`${journalDir}/${f}`, 'utf8'))
+      : []),
+  ].join('\n');
   const textBlockSrc = fs.readFileSync(
     'apps/mobile/src/components/JournalTextBlock.tsx',
     'utf8'

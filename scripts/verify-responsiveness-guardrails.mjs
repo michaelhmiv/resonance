@@ -67,8 +67,23 @@ assert.equal(
 );
 console.log('✓ 1. Store selector precision (0 unselectorized use*Store() hooks)');
 
+function readDirCombined(relDir, filterFn = () => true) {
+  const absDir = path.join(ROOT, relDir);
+  if (!fs.existsSync(absDir)) return '';
+  return fs
+    .readdirSync(absDir)
+    .filter((f) => filterFn(f) && /\.(ts|tsx)$/.test(f))
+    .sort()
+    .map((f) => fs.readFileSync(path.join(absDir, f), 'utf8'))
+    .join('\n');
+}
+
 // ── 2. Closed-modal lazy-mount lock ──────────────────────────────────────────
 const journalSrc = read('apps/mobile/src/screens/JournalScreen.tsx');
+const modalsHostPath = fs.existsSync(path.join(ROOT, 'apps/mobile/src/screens/journal/JournalModalsHost.tsx'))
+  ? 'apps/mobile/src/screens/journal/JournalModalsHost.tsx'
+  : 'apps/mobile/src/screens/JournalScreen.tsx';
+const modalsHostSrc = read(modalsHostPath);
 const gatedJournalModals = [
   'PhotoGalleryLightbox',
   'MoveToJournalSheet',
@@ -83,19 +98,20 @@ const gatedJournalModals = [
   'JournalEchoesModal',
 ];
 const journalLines = journalSrc.split('\n');
+const modalsHostLines = modalsHostSrc.split('\n');
 for (const name of gatedJournalModals) {
-  const idx = journalLines.findIndex((l) => l.includes(`<${name}`));
-  assert.ok(idx >= 0, `JournalScreen.tsx must render <${name} conditionally`);
-  const context = journalLines.slice(Math.max(0, idx - 3), idx).join('\n');
+  const idx = modalsHostLines.findIndex((l) => l.includes(`<${name}`));
+  assert.ok(idx >= 0, `${modalsHostPath} must render <${name} conditionally`);
+  const context = modalsHostLines.slice(Math.max(0, idx - 3), idx).join('\n');
   assert.ok(
     context.includes('?'),
-    `JournalScreen.tsx must gate <${name} behind a conditional ternary (line ${idx + 1})`
+    `${modalsHostPath} must gate <${name} behind a conditional ternary (line ${idx + 1})`
   );
 }
 assert.equal(
-  /<Modal\b/.test(journalSrc),
+  /<Modal\b/.test(journalSrc) || /<Modal\b/.test(modalsHostSrc),
   false,
-  'JournalScreen.tsx must not render unconditional <Modal> trees directly'
+  'JournalScreen / JournalModalsHost must not render unconditional <Modal> trees directly'
 );
 
 const cardSrc = read('apps/mobile/src/components/DiaryMediaCard.tsx');
@@ -129,13 +145,13 @@ for (const line of tableMatch[1].split('\n')) {
   if (m && m[1] !== 'FOREIGN' && m[1] !== 'PRIMARY') validCols.add(m[1]);
 }
 
-const resonanceSrc = read('apps/mobile/src/embedding/resonanceService.ts');
-assert.equal(resonanceSrc.includes('thumbnail_uri'), false, 'resonanceService.ts must not reference thumbnail_uri');
-assert.equal(resonanceSrc.includes('ai_ocr_text'), false, 'resonanceService.ts must not reference ai_ocr_text');
+const resonanceSrc = readDirCombined('apps/mobile/src/embedding', (f) => f.startsWith('resonance'));
+assert.equal(resonanceSrc.includes('thumbnail_uri'), false, 'resonance modules must not reference thumbnail_uri');
+assert.equal(resonanceSrc.includes('ai_ocr_text'), false, 'resonance modules must not reference ai_ocr_text');
 const dmSelectMatch = resonanceSrc.match(/`SELECT\s+([^;`]+?)\s+FROM diary_media\s+WHERE segment_id = \?/);
-assert.ok(dmSelectMatch, 'diary_media SELECT query must exist in resonanceService.ts');
+assert.ok(dmSelectMatch, 'diary_media SELECT query must exist in resonance modules');
 for (const col of dmSelectMatch[1].split(',').map((c) => c.trim()).filter(Boolean)) {
-  assert.ok(validCols.has(col), `Invalid diary_media column '${col}' in resonanceService.ts`);
+  assert.ok(validCols.has(col), `Invalid diary_media column '${col}' in resonance modules`);
 }
 
 const pastEntriesSlice = resonanceSrc.slice(
@@ -169,7 +185,7 @@ for (const idxName of requiredV13Indexes) {
 console.log('✓ 3. SQLite schema, soft-delete, and Migration v13 index integrity');
 
 // ── 4. Bounded caches, api.setState slice sync, and cooperative yields ───────
-assert.ok(resonanceSrc.includes('MAX_CACHED_VECTOR_SPACES'), 'resonanceService.ts must bound vector caches');
+assert.ok(resonanceSrc.includes('MAX_CACHED_VECTOR_SPACES'), 'resonance modules must bound vector caches');
 assert.ok(
   resonanceSrc.includes('setBoundedVectorSpaceCache(loadedMatricesBySpace, spaceId, matrices)'),
   'loadedMatricesBySpace must use setBoundedVectorSpaceCache'

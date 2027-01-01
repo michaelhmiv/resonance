@@ -416,20 +416,26 @@ function main() {
 
     // 8. Issue #181 contract checks (JournalScreen memoized extraData & rollover decoupling,
     //    Settings WeakMap caching & granular selectors, Resonance media size guard, backup yields)
-    const journalScreenSrc = fs.readFileSync(
-      path.join(ROOT, 'apps/mobile/src/screens/JournalScreen.tsx'),
-      'utf8'
-    );
+    const journalDir = path.join(ROOT, 'apps/mobile/src/screens/journal');
+    const journalScreenSrc = [
+      fs.readFileSync(path.join(ROOT, 'apps/mobile/src/screens/JournalScreen.tsx'), 'utf8'),
+      ...(fs.existsSync(journalDir)
+        ? fs
+            .readdirSync(journalDir)
+            .filter((f) => /\.(ts|tsx)$/.test(f))
+            .map((f) => fs.readFileSync(path.join(journalDir, f), 'utf8'))
+        : []),
+    ].join('\n');
     assert.ok(
       journalScreenSrc.includes('new WeakMap<ThemeColors') &&
         journalScreenSrc.includes('<JournalTextBlock') &&
         journalScreenSrc.includes('useKeyboardHeight'),
-      'JournalScreen.tsx must cache styles with WeakMap and use JournalTextBlock + useKeyboardHeight'
+      'JournalScreen module group must cache styles with WeakMap and use JournalTextBlock + useKeyboardHeight'
     );
     assert.ok(
       !journalScreenSrc.includes('} = useJournalStore();') &&
         !journalScreenSrc.includes('} = useFocusStore();'),
-      'JournalScreen.tsx must use granular Zustand selectors instead of broad destructuring'
+      'JournalScreen module group must use granular Zustand selectors instead of broad destructuring'
     );
     assert.ok(
       journalScreenSrc.includes('useJournalStore.getState().segments'),
@@ -458,15 +464,17 @@ function main() {
       'BackupSettingsSection.tsx must use WeakMap style cache and granular store selectors'
     );
 
-    const resonanceSrc = fs.readFileSync(
-      path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
-      'utf8'
-    );
+    const embDir = path.join(ROOT, 'apps/mobile/src/embedding');
+    const resonanceSrc = fs
+      .readdirSync(embDir)
+      .filter((f) => f.startsWith('resonance') && f.endsWith('.ts'))
+      .map((f) => fs.readFileSync(path.join(embDir, f), 'utf8'))
+      .join('\n');
     assert.ok(
       resonanceSrc.includes('MAX_DECISION2_IMAGE_BYTES') &&
         resonanceSrc.includes('MAX_DECISION2_AUDIO_BYTES') &&
         resonanceSrc.includes('readBase64WithinLimit'),
-      'resonanceService.ts must enforce a byte-size guard before Base64-encoding Decision 2 media'
+      'resonance modules must enforce a byte-size guard before Base64-encoding Decision 2 media'
     );
 
     const backupSerializerSrc = fs.readFileSync(
