@@ -177,30 +177,31 @@ try {
     'apps/mobile/src/components/JournalTextBlock.tsx',
   ].map((p) => path.join(ROOT, p));
 
-  execFileSync(
-    'npx',
-    [
-      'tsc',
-      ...filesToCompile,
-      '--outDir',
-      tmpDir,
-      '--rootDir',
-      ROOT,
-      '--jsx',
-      'react-jsx',
-      '--module',
-      'commonjs',
-      '--target',
-      'ES2022',
-      '--moduleResolution',
-      'node',
-      '--ignoreDeprecations',
-      '6.0',
-      '--esModuleInterop',
-      '--skipLibCheck',
-    ],
-    { cwd: ROOT, stdio: 'pipe' }
+  const tempTsconfigPath = path.join(tmpDir, 'tsconfig.json');
+  fs.writeFileSync(
+    tempTsconfigPath,
+    JSON.stringify({
+      compilerOptions: {
+        outDir: tmpDir,
+        rootDir: ROOT,
+        jsx: 'react-jsx',
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        ignoreDeprecations: '6.0',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        paths: {
+          '@resonance/core': [path.join(ROOT, 'packages/core/src/index.ts')],
+          '@resonance/core/*': [path.join(ROOT, 'packages/core/src/*')],
+        },
+      },
+      files: filesToCompile,
+    }),
+    'utf8'
   );
+
+  execFileSync('npx', ['tsc', '-p', tempTsconfigPath], { cwd: ROOT, stdio: 'pipe' });
 
   const editorHelpers = require(path.join(tmpDir, 'packages/core/src/editor-helpers.js'));
   const { computeLocalCaretY, computeScrollTargetForCaret } = editorHelpers;
@@ -353,7 +354,7 @@ try {
     if (request === 'react') return harness.reactMock;
     if (request === 'react/jsx-runtime') return harness.jsxRuntimeMock;
     if (request === 'react-native') return mockRN;
-    if (request === '@resonance/core') return editorHelpers;
+    if (request === '@resonance/core' || request === '@resonance/core/editor-helpers') return editorHelpers;
     if (request === '@resonance/theme') return mockTheme;
     if (request === '../utils/editorMetricsBridge') return mockBridge;
     return origLoad.apply(this, arguments);

@@ -890,21 +890,42 @@ try {
     }
   };
 
-  assertTokens('apps/mobile/src/components/DiaryCaptureBar.tsx', [
-    'useKeepScreenAwake',
-    'isMeteringEnabled',
-    'recorderRef.current.pause',
-    'downsampleWaveformPeaks',
-    'autoStartVoiceNonce',
-  ]);
-  assertTokens('apps/mobile/src/components/DiaryMediaCard.tsx', [
-    'setPlaybackRate',
-    'waveformPeaks',
-    'Copy OCR',
-    'Insert transcript as text',
-    'timeUpdateEventInterval',
-    'player.muted',
-  ]);
+  const assertCombinedTokens = (relPaths, tokens) => {
+    const src = relPaths
+      .map((p) => fs.readFileSync(path.join(ROOT, p), 'utf8'))
+      .join('\n');
+    for (const tok of tokens) {
+      assert.ok(src.includes(tok), `${relPaths.join(' + ')} must include ${tok}`);
+    }
+  };
+
+  assertCombinedTokens(
+    [
+      'apps/mobile/src/components/DiaryCaptureBar.tsx',
+      'apps/mobile/src/components/DiaryVoiceRecorderStrip.tsx',
+    ],
+    [
+      'useKeepScreenAwake',
+      'isMeteringEnabled',
+      'recorderRef.current.pause',
+      'downsampleWaveformPeaks',
+      'autoStartVoiceNonce',
+    ]
+  );
+  assertCombinedTokens(
+    [
+      'apps/mobile/src/components/DiaryMediaCard.tsx',
+      'apps/mobile/src/components/DiaryMediaPlayers.tsx',
+    ],
+    [
+      'setPlaybackRate',
+      'waveformPeaks',
+      'Copy OCR',
+      'Insert transcript as text',
+      'timeUpdateEventInterval',
+      'player.muted',
+    ]
+  );
   assertTokens('apps/mobile/src/components/PhotoGalleryLightbox.tsx', [
     'GestureHandlerRootView',
     'Gesture.Pinch',

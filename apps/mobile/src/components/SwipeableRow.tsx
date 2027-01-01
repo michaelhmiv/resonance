@@ -15,7 +15,7 @@ import {
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
-import { hapticSelection } from '@resonance/ui';
+import { hapticSelection } from '@resonance/ui/haptics';
 
 export interface SwipeAction {
   label: string;

@@ -27,11 +27,10 @@ import {
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
-import { hapticSelection } from '@resonance/ui';
+import { hapticSelection } from '@resonance/ui/haptics';
 import { useJournalStore } from '../journal/journalStore';
-import { JournalCalendarModal } from './JournalCalendarModal';
 import { JournalDateScrubber } from './JournalDateScrubber';
-import type { JournalSegment } from '@resonance/core';
+import type { JournalSegment } from '@resonance/core/types';
 
 export interface JournalChromeState {
   pinnedDate: string | null;
@@ -419,6 +418,7 @@ function ConnectedJournalCalendarModalInner({
   onJumpToDate: (isoDate: string) => void;
 }): ReactNode {
   const pinnedDate = useJournalChromeStore((s) => s.pinnedDate);
+  const JournalCalendarModal = require('./JournalCalendarModal').JournalCalendarModal;
   return (
     <JournalCalendarModal
       visible={visible}

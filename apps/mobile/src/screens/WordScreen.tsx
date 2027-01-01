@@ -2,21 +2,23 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
-import type { LibraryBook, PersonalWorkMetadata } from '@resonance/core';
+import type { ComponentProps } from 'react';
+import type { LibraryBook, PersonalWorkMetadata } from '@resonance/core/types';
 import { DataLayerProvider } from '@resonance/core/data-layer-context';
-import { WordScreen as SharedWordScreen, type WordBackgroundStatus } from '@resonance/screens';
-import type { TabParamList } from '../navigation/RootNavigator';
+import { WordScreen as SharedWordScreen, type WordBackgroundStatus } from '@resonance/screens/word/WordScreen';
+import type { TabParamList } from '../navigation/types';
 import { MobileDataLayer } from '../data/mobileDataLayer';
 import { getPersonalWork } from '../db/queries/libraryQueries';
 import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
-import { PersonalLibraryImportModal } from '../components/PersonalLibraryImportModal';
-import { LibraryCatalogModal } from '../components/LibraryCatalogModal';
 import {
   HeaderEngineDownloadPill,
   HeaderSettingsButton,
   headerChromeStyles,
 } from '../components/HeaderChrome';
+
+let CachedCatalogModal: React.ComponentType<ComponentProps<typeof import('../components/LibraryCatalogModal').LibraryCatalogModal>> | null = null;
+let CachedImportModal: React.ComponentType<ComponentProps<typeof import('../components/PersonalLibraryImportModal').PersonalLibraryImportModal>> | null = null;
 
 export function WordScreen(): ReactNode {
   const navigation = useNavigation();
@@ -182,17 +184,37 @@ export function WordScreen(): ReactNode {
         bottomInset={insets.bottom}
         isTabFocused={isFocused}
       />
-      <LibraryCatalogModal
-        visible={catalogVisible}
-        onClose={() => setCatalogVisible(false)}
-        onOpenBook={handleOpenBookDirect}
-      />
-      <PersonalLibraryImportModal
-        visible={importModalVisible}
-        editingWork={editingWork}
-        onClose={handleCloseModal}
-        onImportedBook={handleOpenBookDirect}
-      />
+      {catalogVisible
+        ? (() => {
+            if (!CachedCatalogModal) {
+              CachedCatalogModal = require('../components/LibraryCatalogModal').LibraryCatalogModal;
+            }
+            const Comp = CachedCatalogModal!;
+            return (
+              <Comp
+                visible={catalogVisible}
+                onClose={() => setCatalogVisible(false)}
+                onOpenBook={handleOpenBookDirect}
+              />
+            );
+          })()
+        : null}
+      {importModalVisible
+        ? (() => {
+            if (!CachedImportModal) {
+              CachedImportModal = require('../components/PersonalLibraryImportModal').PersonalLibraryImportModal;
+            }
+            const Comp = CachedImportModal!;
+            return (
+              <Comp
+                visible={importModalVisible}
+                editingWork={editingWork}
+                onClose={handleCloseModal}
+                onImportedBook={handleOpenBookDirect}
+              />
+            );
+          })()
+        : null}
     </DataLayerProvider>
   );
 }

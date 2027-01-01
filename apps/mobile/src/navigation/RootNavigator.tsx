@@ -10,7 +10,6 @@ import {
   DefaultTheme,
   NavigationContainer,
   useNavigationContainerRef,
-  type NavigatorScreenParams,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -19,46 +18,71 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Linking, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MAIN_JOURNAL_ID, createSegment, getSegmentJournalId, toParentDate } from '@resonance/core';
+import { MAIN_JOURNAL_ID } from '@resonance/core/types';
+import { createSegment, getSegmentJournalId, toParentDate } from '@resonance/core/segmentModel';
 import { FONT_SCALE_CAPS, fontFamilies, useTheme } from '@resonance/theme';
-import { ToastHost, showToast } from '@resonance/ui';
+import { ToastHost } from '@resonance/ui/ToastHost';
+import { showToast } from '@resonance/ui/toastStore';
 import { useDbStore } from '../db/dbStore';
-import { getLastReadingProgress } from '../db/queries/readingQueries';
 import { useJournalStore } from '../journal/journalStore';
-import { useDiaryMediaStore } from '../diary/diaryMediaService';
 import {
   consumeInitialShare,
   subscribeIncomingShares,
   type IncomingSharePayload,
 } from '../native/shareTargetBridge';
 import { JournalScreen } from '../screens/JournalScreen';
-import { WordScreen } from '../screens/WordScreen';
-import { PatternsScreen } from '../screens/PatternsScreen';
-import { SettingsScreen } from '../screens/SettingsScreen';
-import { OfflineEngineSheet } from '../components/OfflineEngineSheet';
-import { BackgroundActivityBar } from '../components/BackgroundActivityBar';
 import { OfflineBanner } from '../components/OfflineBanner';
+import type { RootStackParamList, TabParamList } from './types';
 
-export type TabParamList = {
-  Journal:
-    | {
-        filterPersonId?: string;
-        focusSegmentId?: string;
-        shortcutAction?: 'write_today' | 'record_voice' | 'search';
-        shortcutNonce?: number;
-      }
-    | undefined;
-  Word: { bookId?: string; chapter?: number; verse?: number; passageId?: number } | undefined;
-  Patterns: undefined;
-};
-
-export type RootStackParamList = {
-  Tabs: NavigatorScreenParams<TabParamList> | undefined;
-  Settings: undefined;
-};
+export type { RootStackParamList, TabParamList };
 
 const Tab = createBottomTabNavigator<TabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
+
+const getWordScreen = () => require('../screens/WordScreen').WordScreen;
+const getPatternsScreen = () => require('../screens/PatternsScreen').PatternsScreen;
+const getSettingsScreen = () => require('../screens/SettingsScreen').SettingsScreen;
+
+let CachedOfflineEngineSheet: (() => ReactNode) | null = null;
+function LazyOfflineEngineSheet(): ReactNode {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+    void import('../packages/offlineEngineManager').then(({ useOfflineEngineStore }) => {
+      if (cancelled) return;
+      if (useOfflineEngineStore.getState().sheetVisible) setMounted(true);
+      unsub = useOfflineEngineStore.subscribe((s, prev) => {
+        if (s.sheetVisible && !prev.sheetVisible) setMounted(true);
+      });
+    });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, []);
+  if (!mounted) return null;
+  if (!CachedOfflineEngineSheet) {
+    CachedOfflineEngineSheet = require('../components/OfflineEngineSheet').OfflineEngineSheet;
+  }
+  const Comp = CachedOfflineEngineSheet!;
+  return <Comp />;
+}
+
+let CachedBackgroundActivityBar: ((props: { bottomOffset: number; onOpenBook: (bookId: string) => void }) => ReactNode) | null = null;
+function DeferredBackgroundActivityBar(props: { bottomOffset: number; onOpenBook: (bookId: string) => void }): ReactNode {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 250);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!ready) return null;
+  if (!CachedBackgroundActivityBar) {
+    CachedBackgroundActivityBar = require('../components/BackgroundActivityBar').BackgroundActivityBar;
+  }
+  const Comp = CachedBackgroundActivityBar!;
+  return <Comp {...props} />;
+}
 
 function TabIcon({ name, color }: { name: string; color: string }) {
   return <Feather name={name as never} size={22} color={color} />;
@@ -68,6 +92,7 @@ function Tabs(): ReactNode {
   const { colors } = useTheme();
   const tabScreenOptions = useMemo(
     () => ({
+      lazy: true,
       freezeOnBlur: true,
       headerShown: true,
       headerTitle: 'Resonance',
@@ -157,8 +182,8 @@ function Tabs(): ReactNode {
   return (
     <Tab.Navigator screenOptions={tabScreenOptions}>
       <Tab.Screen name="Journal" component={JournalScreen} options={journalOptions} />
-      <Tab.Screen name="Word" component={WordScreen} options={wordOptions} />
-      <Tab.Screen name="Patterns" component={PatternsScreen} options={patternsOptions} />
+      <Tab.Screen name="Word" getComponent={getWordScreen} options={wordOptions} />
+      <Tab.Screen name="Patterns" getComponent={getPatternsScreen} options={patternsOptions} />
     </Tab.Navigator>
   );
 }
@@ -210,6 +235,7 @@ export function RootNavigator(): ReactNode {
       }
       const lower = rawUrl.trim().toLowerCase();
       if (lower.startsWith('resonance://continue-reading')) {
+        const { getLastReadingProgress } = await import('../db/queries/readingQueries');
         const last = await getLastReadingProgress();
         if (last) {
           navigationRef.navigate('Tabs', {
@@ -289,6 +315,7 @@ export function RootNavigator(): ReactNode {
         }
         if (payload.imageUris && payload.imageUris.length > 0) {
           useJournalStore.getState().setActiveJournal(MAIN_JOURNAL_ID);
+          const { useDiaryMediaStore } = await import('../diary/diaryMediaService');
           const created = await useDiaryMediaStore.getState().addPhotos({
             assets: payload.imageUris.map((uri) => ({ uri, mimeType: 'image/jpeg' })),
             parentDate: today,
@@ -403,13 +430,13 @@ export function RootNavigator(): ReactNode {
           />
           <Stack.Screen
             name="Settings"
-            component={SettingsScreen}
+            getComponent={getSettingsScreen}
             options={{ title: 'Settings' }}
           />
         </Stack.Navigator>
-        <OfflineEngineSheet />
+        <LazyOfflineEngineSheet />
       </NavigationContainer>
-      <BackgroundActivityBar
+      <DeferredBackgroundActivityBar
         bottomOffset={barBottomOffset}
         onOpenBook={handleOpenBook}
       />

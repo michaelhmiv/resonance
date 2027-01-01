@@ -109,11 +109,8 @@ export function serializeReaderPreferences(prefs: ReaderPreferences): string {
 
 // ── Word Count & Reading Time ───────────────────────────────────────────────
 
-export function countReadingWords(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
-}
+import { countReadingWords } from './text-utils';
+export { countReadingWords };
 
 export function estimateReadingMinutes(wordCount: number, wpm = 210): number {
   if (wordCount <= 0) return 0;

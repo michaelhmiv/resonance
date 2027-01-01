@@ -8,7 +8,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
 import { DataLayerProvider } from '@resonance/core/data-layer-context';
-import { PatternsScreen as SharedPatternsScreen } from '@resonance/screens';
+import { PatternsScreen as SharedPatternsScreen } from '@resonance/screens/patterns/PatternsScreen';
 import {
   FONT_SCALE_CAPS,
   fontFamilies,

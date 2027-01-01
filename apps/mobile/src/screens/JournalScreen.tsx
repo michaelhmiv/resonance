@@ -56,8 +56,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 
 import {
-  MAIN_JOURNAL_ID,
-  computeScrollTargetForCaret,
   createSegment,
   formatDateLong,
   getJournalLayoutMode,
@@ -66,18 +64,24 @@ import {
   isCountableEntrySegment,
   isMediaSegment,
   isTextSegment,
-  parseVerseRefParts,
   resolveStreamTodayState,
   sortJournalsForSwitcher,
   toParentDate,
+} from '@resonance/core/segmentModel';
+import {
+  computeScrollTargetForCaret,
   toggleCheckboxAtLine,
   type AutocompleteToken,
+} from '@resonance/core/editor-helpers';
+import { parseVerseRefParts } from '@resonance/core/text-utils';
+import {
+  MAIN_JOURNAL_ID,
   type DiaryMediaItem,
   type DiaryPerson,
   type JournalPage,
   type JournalSegment,
   type ResonanceCard,
-} from '@resonance/core';
+} from '@resonance/core/types';
 import {
   FONT_SCALE_CAPS,
   spacing,
@@ -85,16 +89,11 @@ import {
   useTheme,
   type ThemeColors,
 } from '@resonance/theme';
-import {
-  EmptyState,
-  JournalSkeleton,
-  copyTextToClipboard,
-  hapticLight,
-  hapticSelection,
-  hapticWarning,
-  shareTextNative,
-  showToast,
-} from '@resonance/ui';
+import { EmptyState } from '@resonance/ui/EmptyState';
+import { JournalSkeleton } from '@resonance/ui/PaperSkeleton';
+import { copyTextToClipboard, shareTextNative } from '@resonance/ui/clipboard';
+import { hapticLight, hapticSelection, hapticWarning } from '@resonance/ui/haptics';
+import { showToast } from '@resonance/ui/toastStore';
 import { useDbStore } from '../db/dbStore';
 import {
   loadOnThisDaySegments,
@@ -113,13 +112,13 @@ import {
 } from '../db/queries/uiPrefsQueries';
 import { registerDraftDrainer, useJournalStore } from '../journal/journalStore';
 import { useFocusStore } from '../journal/focusManager';
+import { useJournalEditorChromeStore } from '../journal/editorChromeStore';
 import { useReadingTextStyle, useSettingsStore } from '../settings/settingsStore';
 import {
   buildDiarySearchableText,
   useDiaryMediaStore,
 } from '../diary/diaryMediaService';
 import { useVoiceRecordingStore } from '../diary/voiceRecordingStore';
-import { searchDiarySemantic } from '../embedding/resonanceService';
 import { useKeyboardHeight } from '../utils/useKeyboardHeight';
 import { markUserInteraction } from '../utils/foregroundScheduler';
 import { DiaryCaptureBar, VoiceRecorderHost } from '../components/DiaryCaptureBar';
@@ -127,31 +126,13 @@ import {
   JournalTextBlock,
   type JournalTextBlockHandle,
 } from '../components/JournalTextBlock';
-import {
-  ConnectedJournalKeyboardBar,
-  useJournalEditorChromeStore,
-} from '../components/JournalKeyboardBar';
 import { RichJournalSegmentView } from '../components/RichJournalSegmentView';
-import { DiaryMediaCard } from '../components/DiaryMediaCard';
-import { PhotoGalleryLightbox } from '../components/PhotoGalleryLightbox';
 import {
   HeaderEngineDownloadPill,
   HeaderIconButton,
   HeaderSettingsButton,
   headerChromeStyles,
 } from '../components/HeaderChrome';
-import { BinderIndexView } from '../components/BinderIndexView';
-import { JournalSwitcherSheet } from '../components/JournalSwitcherSheet';
-import { MemoriesAndPeopleSheet } from '../components/MemoriesAndPeopleSheet';
-import { MoveToJournalSheet } from '../components/MoveToJournalSheet';
-import { ScripturePreviewPopover } from '../components/ScripturePreviewPopover';
-import {
-  JournalTemplatesSheet,
-  type JournalTemplate,
-} from '../components/JournalTemplatesSheet';
-import { EntryExportSheet } from '../components/EntryExportSheet';
-import { TrashRecoverySheet } from '../components/TrashRecoverySheet';
-import { SegmentActionSheet } from '../components/SegmentActionSheet';
 import {
   ConnectedJournalCalendarModal,
   ConnectedJournalDateScrubber,
@@ -165,20 +146,31 @@ import {
   closeActiveSwipeableRow,
 } from '../components/SwipeableRow';
 import {
+  BinderIndexView,
+  ConnectedJournalKeyboardBar,
+  DiaryMediaCard,
+  EntryExportSheet,
   JournalEchoesModal,
-  type JournalEchoRequest,
-} from '../components/JournalEchoesModal';
-import {
   JournalSearchBar,
+  JournalSelectionBar,
+  JournalSwitcherSheet,
+  JournalTemplatesSheet,
+  MemoriesAndPeopleSheet,
+  MoveToJournalSheet,
+  PhotoGalleryLightbox,
+  ScripturePreviewPopover,
+  SegmentActionSheet,
+  TrashRecoverySheet,
   type DateRangeFilter,
   type DiaryFilter,
-} from '../components/JournalSearchBar';
-import { JournalSelectionBar } from '../components/JournalSelectionBar';
+  type JournalEchoRequest,
+  type JournalTemplate,
+} from './journal/lazyJournalComponents';
 import {
   createJournalScreenStyles,
   type JournalStyles,
 } from './journal/journalScreenStyles';
-import type { TabParamList } from '../navigation/RootNavigator';
+import type { TabParamList } from '../navigation/types';
 
 // ── Item types for the journal canvas ────────────────────────────────────────
 
@@ -1621,7 +1613,8 @@ export function JournalScreen(): ReactNode {
           ? { excludeJournalIds: Array.from(archivedJournalIds), signal: controller.signal }
           : { signal: controller.signal }
         : { journalId: activeJournalId, signal: controller.signal };
-      void searchDiarySemantic(q, 30, searchOpts)
+      void import('../embedding/resonanceService')
+        .then(({ searchDiarySemantic }) => searchDiarySemantic(q, 30, searchOpts))
         .then((hits) => {
           if (semanticSeqRef.current !== seq || controller.signal.aborted) return;
           setSemanticState({

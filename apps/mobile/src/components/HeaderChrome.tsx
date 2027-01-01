@@ -6,36 +6,90 @@
  * across every tab.
  */
 
-import { type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useShallow } from 'zustand/react/shallow';
-import { BACKUP_ERROR_BADGE_THRESHOLD_MS } from '@resonance/core';
+import { BACKUP_ERROR_BADGE_THRESHOLD_MS } from '@resonance/core/backup-types';
 import { FONT_SCALE_CAPS, fontFamilies, spacing, useThemeColors } from '@resonance/theme';
 import { useBackupStore } from '../backup/backupStore';
-import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 
 export function HeaderEngineDownloadPill(): ReactNode {
-  const showPill = useOfflineEngineStore(
-    (s) => s.phase === 'downloading' || s.phase === 'paused'
+  const [snap, setSnap] = useState<{
+    phase: string;
+    downloadedBytes: number;
+    totalBytes: number;
+    openSheet: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+    const sync = (store: typeof import('../packages/offlineEngineManager').useOfflineEngineStore) => {
+      const s = store.getState();
+      if (s.phase === 'downloading' || s.phase === 'paused') {
+        setSnap({
+          phase: s.phase,
+          downloadedBytes: s.downloadedBytes,
+          totalBytes: s.totalBytes,
+          openSheet: () => store.getState().setSheetVisible(true),
+        });
+      } else {
+        setSnap((prev) => (prev === null ? null : null));
+      }
+    };
+    const timer = setTimeout(() => {
+      void import('../packages/offlineEngineManager').then(({ useOfflineEngineStore }) => {
+        if (cancelled) return;
+        sync(useOfflineEngineStore);
+        unsub = useOfflineEngineStore.subscribe((s, prev) => {
+          if (
+            s.phase !== prev.phase ||
+            s.downloadedBytes !== prev.downloadedBytes ||
+            s.totalBytes !== prev.totalBytes
+          ) {
+            sync(useOfflineEngineStore);
+          }
+        });
+      });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      unsub?.();
+    };
+  }, []);
+
+  if (!snap) return null;
+  return (
+    <HeaderEngineDownloadPillInner
+      enginePhase={snap.phase}
+      downloadedBytes={snap.downloadedBytes}
+      totalBytes={snap.totalBytes}
+      onOpenSheet={snap.openSheet}
+    />
   );
-  if (!showPill) return null;
-  return <HeaderEngineDownloadPillInner />;
 }
 
-function HeaderEngineDownloadPillInner(): ReactNode {
+function HeaderEngineDownloadPillInner({
+  enginePhase,
+  downloadedBytes,
+  totalBytes,
+  onOpenSheet,
+}: {
+  enginePhase: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  onOpenSheet: () => void;
+}): ReactNode {
   const colors = useThemeColors();
-  const enginePhase = useOfflineEngineStore((s) => s.phase);
-  const downloadedBytes = useOfflineEngineStore((s) => s.downloadedBytes);
-  const totalBytes = useOfflineEngineStore((s) => s.totalBytes);
-  const setEngineSheetVisible = useOfflineEngineStore((s) => s.setSheetVisible);
 
   const pct =
     totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
 
   return (
     <Pressable
-      onPress={() => setEngineSheetVisible(true)}
+      onPress={onOpenSheet}
       hitSlop={8}
       style={({ pressed }) => [
         styles.downloadPill,

@@ -75,9 +75,11 @@ try {
   assert.ok(voiceStore.includes('enqueueVoiceRecorderOp'), 'voiceRecordingStore must serialize async ops');
   assert.ok(voiceStore.includes('triggerAutoStart'), 'voiceRecordingStore must own auto-start trigger');
   const captureBar = read('apps/mobile/src/components/DiaryCaptureBar.tsx');
+  const voiceRecorderStrip = read('apps/mobile/src/components/DiaryVoiceRecorderStrip.tsx');
+  const captureCombined = `${captureBar}\n${voiceRecorderStrip}`;
   assert.ok(captureBar.includes('export function VoiceRecorderHost'), 'DiaryCaptureBar must export persistent VoiceRecorderHost');
-  assert.ok(captureBar.includes('stoppedRef'), 'VoiceRecorderStrip must guard against double stop');
-  assert.ok(captureBar.includes('resetAudioModeSafe'), 'VoiceRecorderStrip must reset audio mode safely');
+  assert.ok(captureCombined.includes('stoppedRef'), 'VoiceRecorderStrip must guard against double stop');
+  assert.ok(captureCombined.includes('resetAudioModeSafe'), 'VoiceRecorderStrip must reset audio mode safely');
   const journalScreen = read('apps/mobile/src/screens/JournalScreen.tsx');
   assert.ok(journalScreen.includes('<VoiceRecorderHost'), 'JournalScreen must mount VoiceRecorderHost outside bottom-chrome ternary');
   console.log('✓ 1. Voice recording persistence, serialized queue & double-stop guard');

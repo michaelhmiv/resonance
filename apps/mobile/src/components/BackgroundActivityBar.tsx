@@ -39,7 +39,7 @@ import {
   getActiveEmbeddingModelId,
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
-import { formatShortModelName } from '../openrouter/indexStatusService';
+import { formatShortModelName } from '../openrouter/modelDisplay';
 import { useReembedStore } from '../openrouter/reembedService';
 import { useBackupStore } from '../backup/backupStore';
 import { useDiaryMediaStore } from '../diary/diaryMediaService';

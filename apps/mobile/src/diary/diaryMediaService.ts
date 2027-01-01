@@ -9,35 +9,29 @@
 
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as ImageManipulator from 'expo-image-manipulator';
-import * as VideoThumbnails from 'expo-video-thumbnails';
 import {
-  MAIN_JOURNAL_ID,
-  OPENROUTER_DIRECT_VIDEO_MAX_BYTES,
   createSegment,
   getSegmentJournalId,
-  modelSupportsDirectVideoInput,
   toParentDate,
+} from '@resonance/core/segmentModel';
+import {
+  OPENROUTER_DIRECT_VIDEO_MAX_BYTES,
+  modelSupportsDirectVideoInput,
+} from '@resonance/core/embedding';
+import {
+  MAIN_JOURNAL_ID,
   type DiaryMediaItem,
   type DiaryMediaKind,
   type DiaryPerson,
   type DiaryProcessingStatus,
-} from '@resonance/core';
+} from '@resonance/core/types';
 import { getDatabase } from '../db/database';
 import { recordTombstone } from '../db/queries/tombstoneQueries';
 import { useJournalStore } from '../journal/journalStore';
 import {
-  OpenRouterApiError,
-  analyzePhotoViaOpenRouter,
-  analyzeVideoViaOpenRouter,
-  transcribeAudioViaOpenRouter,
-} from '../openrouter/openrouterClient';
-import {
   isOpenRouterEnabledForFeature,
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
-import { embedMultimodalMemory } from '../embedding/embeddingService';
-import { storeSegmentVector } from '../embedding/resonanceService';
 import { notifyDurableDataChanged } from '../backup/backupDirtyNotifier';
 
 const DIARY_MEDIA_ROOT = `${FileSystem.documentDirectory ?? ''}diary_media`;
@@ -297,6 +291,7 @@ export async function createWorkingPhotoDataUri(
   localUri: string,
   maxWidth = 1280
 ): Promise<string> {
+  const ImageManipulator = await import('expo-image-manipulator');
   const result = await ImageManipulator.manipulateAsync(
     localUri,
     [{ resize: { width: maxWidth } }],
@@ -314,6 +309,7 @@ export async function createWorkingPhotoDataUri(
 
 async function createPhotoThumbnail(localUri: string, mediaId: string): Promise<string> {
   try {
+    const ImageManipulator = await import('expo-image-manipulator');
     const thumbDir = `${DIARY_MEDIA_ROOT}/thumbs`;
     await FileSystem.makeDirectoryAsync(thumbDir, { intermediates: true }).catch(() => {});
     const result = await ImageManipulator.manipulateAsync(
@@ -354,6 +350,7 @@ async function extractVideoKeyframeDataUris(
   localUri: string,
   durationMs: number | null
 ): Promise<string[]> {
+  const VideoThumbnails = await import('expo-video-thumbnails');
   const totalMs = Math.max(3000, durationMs ?? 15000);
   const frameCount = totalMs > 30000 ? 6 : 4;
   const uris: string[] = [];
@@ -809,6 +806,7 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
 
     let thumbUri: string | null = null;
     try {
+      const VideoThumbnails = await import('expo-video-thumbnails');
       const thumb = await VideoThumbnails.getThumbnailAsync(destUri, {
         time: 500,
         quality: 0.75,
@@ -915,7 +913,9 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
     notifyDurableDataChanged('diary_media');
 
     if (searchable.length >= 12) {
-      void storeSegmentVector(current.segmentId, searchable);
+      void import('../embedding/resonanceService').then(({ storeSegmentVector }) =>
+        storeSegmentVector(current.segmentId, searchable)
+      );
     }
     return true;
   },
@@ -967,7 +967,9 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
       const searchable = buildDiarySearchableText(updated);
       useJournalStore.getState().updateSegmentText(updated.segmentId, searchable);
       if (searchable.length >= 12) {
-        void storeSegmentVector(updated.segmentId, searchable);
+        void import('../embedding/resonanceService').then(({ storeSegmentVector }) =>
+          storeSegmentVector(updated.segmentId, searchable)
+        );
       }
     }
     notifyDurableDataChanged('diary_media');
@@ -1101,6 +1103,21 @@ export const useDiaryMediaStore = create<DiaryMediaStoreState>((set, get) => ({
         }
         return Boolean(options?.retryErrors && m.processingStatus === 'error');
       });
+
+      const [
+        {
+          OpenRouterApiError,
+          analyzePhotoViaOpenRouter,
+          analyzeVideoViaOpenRouter,
+          transcribeAudioViaOpenRouter,
+        },
+        { embedMultimodalMemory },
+        { storeSegmentVector },
+      ] = await Promise.all([
+        import('../openrouter/openrouterClient'),
+        import('../embedding/embeddingService'),
+        import('../embedding/resonanceService'),
+      ]);
 
       for (const item of pending) {
         if (mediaQueuePaused) break;

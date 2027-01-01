@@ -43,8 +43,10 @@ import {
   useThemeColors,
   type ThemeColors,
 } from '@resonance/theme';
-import { EmptyState, hapticLight, showToast } from '@resonance/ui';
-import { isVoyage4SharedSpace } from '@resonance/core';
+import { EmptyState } from '@resonance/ui/EmptyState';
+import { hapticLight } from '@resonance/ui/haptics';
+import { showToast } from '@resonance/ui/toastStore';
+import { isVoyage4SharedSpace } from '@resonance/core/embedding';
 import { useSettingsStore } from '../settings/settingsStore';
 import { useOfflineEngineStore } from '../packages/offlineEngineManager';
 import {
@@ -54,13 +56,35 @@ import {
 import { useBackupStore } from '../backup/backupStore';
 import { useMarkdownMirrorStore } from '../export/markdownMirrorService';
 import { clearDiaryCaches } from '../diary/diaryMediaService';
-import { PersonalLibraryImportModal } from '../components/PersonalLibraryImportModal';
-import { LibraryCatalogModal } from '../components/LibraryCatalogModal';
 import { EmbeddingProgressCard } from '../components/EmbeddingProgressCard';
 import { OpenRouterSettingsSection } from '../components/OpenRouterSettingsSection';
-import { BackupSettingsSection } from '../components/BackupSettingsSection';
-import { ResonanceEngineOverviewCard } from '../components/ResonanceEngineOverviewCard';
-import { PasscodeSetupModal } from '../components/AppLockGate';
+
+function createLazySettingsComponent<P extends object>(
+  loader: () => React.ComponentType<P>
+): React.ComponentType<P> {
+  let Cached: React.ComponentType<P> | null = null;
+  return function LazySettingsComp(props: P) {
+    if (!Cached) Cached = loader();
+    const Comp = Cached;
+    return <Comp {...props} />;
+  };
+}
+
+const PersonalLibraryImportModal = createLazySettingsComponent<
+  React.ComponentProps<typeof import('../components/PersonalLibraryImportModal').PersonalLibraryImportModal>
+>(() => require('../components/PersonalLibraryImportModal').PersonalLibraryImportModal);
+const LibraryCatalogModal = createLazySettingsComponent<
+  React.ComponentProps<typeof import('../components/LibraryCatalogModal').LibraryCatalogModal>
+>(() => require('../components/LibraryCatalogModal').LibraryCatalogModal);
+const BackupSettingsSection = createLazySettingsComponent<Record<string, never>>(
+  () => require('../components/BackupSettingsSection').BackupSettingsSection
+);
+const ResonanceEngineOverviewCard = createLazySettingsComponent<
+  React.ComponentProps<typeof import('../components/ResonanceEngineOverviewCard').ResonanceEngineOverviewCard>
+>(() => require('../components/ResonanceEngineOverviewCard').ResonanceEngineOverviewCard);
+const PasscodeSetupModal = createLazySettingsComponent<
+  React.ComponentProps<typeof import('../components/AppLockGate').PasscodeSetupModal>
+>(() => require('../components/AppLockGate').PasscodeSetupModal);
 import {
   authenticateWithBiometrics,
   clearPasscode,
@@ -72,7 +96,7 @@ import {
   getActiveEmbeddingModelId,
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
-import { formatShortModelName } from '../openrouter/indexStatusService';
+import { formatShortModelName } from '../openrouter/modelDisplay';
 import {
   getStorageInfo,
   clearAllJournalData,
@@ -695,10 +719,12 @@ function OfflineEngineSection(): ReactNode {
           </View>
           <Text style={styles.collapsedChevron}>▾</Text>
         </Pressable>
-        <LibraryCatalogModal
-          visible={catalogVisible}
-          onClose={() => setCatalogVisible(false)}
-        />
+        {catalogVisible ? (
+          <LibraryCatalogModal
+            visible={catalogVisible}
+            onClose={() => setCatalogVisible(false)}
+          />
+        ) : null}
       </View>
     );
   }
@@ -863,10 +889,12 @@ function OfflineEngineSection(): ReactNode {
       {rerankerError ? <QuietNote>{rerankerError}</QuietNote> : null}
       {statusNote ? <QuietNote>{statusNote}</QuietNote> : null}
 
-      <LibraryCatalogModal
-        visible={catalogVisible}
-        onClose={() => setCatalogVisible(false)}
-      />
+      {catalogVisible ? (
+        <LibraryCatalogModal
+          visible={catalogVisible}
+          onClose={() => setCatalogVisible(false)}
+        />
+      ) : null}
 
       <ConfirmModal
         visible={confirmRemove}
@@ -1139,10 +1167,12 @@ function PersonalLibrarySection(): ReactNode {
         from Word → Library.
       </QuietNote>
 
-      <PersonalLibraryImportModal
-        visible={importVisible}
-        onClose={() => setImportVisible(false)}
-      />
+      {importVisible ? (
+        <PersonalLibraryImportModal
+          visible={importVisible}
+          onClose={() => setImportVisible(false)}
+        />
+      ) : null}
     </Section>
   );
 }
@@ -1612,14 +1642,16 @@ function PrivacyDataSection(): ReactNode {
         onCancel={() => setConfirmClearOpen(false)}
       />
 
-      <PasscodeSetupModal
-        visible={passcodeModal !== null}
-        mode={passcodeModal?.mode ?? 'create'}
-        title={passcodeModal?.title}
-        subtitle={passcodeModal?.subtitle}
-        onCancel={() => setPasscodeModal(null)}
-        onSuccess={() => void handlePasscodeModalSuccess()}
-      />
+      {passcodeModal !== null ? (
+        <PasscodeSetupModal
+          visible
+          mode={passcodeModal.mode}
+          title={passcodeModal.title}
+          subtitle={passcodeModal.subtitle}
+          onCancel={() => setPasscodeModal(null)}
+          onSuccess={() => void handlePasscodeModalSuccess()}
+        />
+      ) : null}
     </Section>
   );
 }
