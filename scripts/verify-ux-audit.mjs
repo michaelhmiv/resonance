@@ -331,7 +331,13 @@ try {
   for (const q of hotPlanQueries) {
     const planRows = db.prepare(`EXPLAIN QUERY PLAN ${q}`).all();
     const details = planRows.map((r) => String(r.detail ?? '')).join(' | ');
-    assert.ok(!/\bSCAN\b/.test(details), `Hot query must not perform table SCAN: ${q} -> ${details}`);
+    const hasTableScan = details
+      .split(' | ')
+      .some((step) => /\bSCAN\b/.test(step) && !/\bUSING\s+(?:COVERING\s+)?INDEX\b/.test(step));
+    assert.ok(!hasTableScan, `Hot query must not perform table SCAN: ${q} -> ${details}`);
+    if (/\bSCAN\b/.test(details)) {
+      assert.ok(!/\bUSE TEMP B-TREE\b/.test(details), `Indexed SCAN must not sort with TEMP B-TREE: ${q} -> ${details}`);
+    }
   }
 
   // Test live + backdated COALESCE(parent_date, local date of created_at) query behavior

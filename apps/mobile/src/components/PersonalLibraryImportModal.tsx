@@ -621,6 +621,7 @@ function PersonalLibraryImportModalInner({
       const saved = await commitImport(inspected, buildMetaForm(), {
         replaceExistingBookId,
       });
+      setInspected(null);
       onClose();
       onImportedBook?.(saved.bookId);
     } catch (err) {

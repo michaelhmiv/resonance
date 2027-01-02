@@ -29,8 +29,10 @@ import {
   extractDocumentFromBytes,
   extractDocumentFromBytesAsync,
   processPersonalDocument,
+  processPersonalDocumentAsync,
   quantizeVectorInt8,
   sha256Hex,
+  sha256HexAsync,
   type PersonalSourceFormat,
   type PersonalWorkMetadata,
   type PersonalWorkMetadataPatch,
@@ -42,11 +44,10 @@ import {
   deletePersonalWork,
   findPersonalWorkByAnyHash,
   findPersonalWorkByHash,
-  getEmbeddedPassageIdsForBook,
-  getLibraryPassages,
   getPersonalWork,
   getPersonalWorks,
-  savePassageVectorInt8,
+  getUnembeddedPassagesForBook,
+  savePassageVectorsBatchInt8,
   savePersonalWork,
   updatePersonalEmbeddingState,
   updatePersonalWorkMetadata,
@@ -245,6 +246,7 @@ export interface PersonalLibraryState {
       onStage?: (stage: 'reading' | 'downloading' | 'extracting') => void;
       onProgress?: (pct: number) => void;
       isCancelled?: () => boolean;
+      skipExtractionOnDuplicate?: boolean;
     }
   ) => Promise<InspectedDocument>;
   commitImport: (
@@ -1632,7 +1634,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     await yieldToUi(16);
 
     const fileHash = computeContentFingerprint(rawBytes);
-    const contentSha256 = sha256Hex(rawBytes);
+    const contentSha256 = await sha256HexAsync(rawBytes);
     const matchedWork = await findPersonalWorkByAnyHash({ contentSha256, fileHash });
     if (options?.isCancelled?.()) {
       throw new Error('Import cancelled.');
@@ -1661,6 +1663,36 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
           f.uri === file.uri ? { ...f, alreadyImportedBookId: duplicateWork.bookId } : f
         ),
       }));
+      if (options?.skipExtractionOnDuplicate) {
+        options?.onProgress?.(100);
+        return {
+          file: {
+            ...file,
+            sizeBytes: rawBytes.byteLength,
+          },
+          rawBytes,
+          fileHash,
+          contentSha256,
+          processed: {
+            format: file.format,
+            filename: file.filename,
+            suggestedTitle: duplicateWork.title,
+            suggestedAuthor: duplicateWork.author,
+            suggestedEra: duplicateWork.era,
+            suggestedTags: duplicateWork.tags,
+            suggestedNotes: duplicateWork.notes,
+            units: [],
+            chunks: [],
+            divisions: [],
+            wordCount: 0,
+            quarantinedCount: 0,
+            ocrRequired: duplicateWork.ocrRequired,
+            warnings: [],
+          },
+          duplicateWork,
+          hydrateStubWork: null,
+        };
+      }
     }
 
     await yieldToUi(16);
@@ -1671,6 +1703,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
       file.filename,
       file.format,
       {
+        includeRawText: false,
         isCancelled: options?.isCancelled,
         onProgress: (frac) => {
           const pct = Math.min(95, Math.max(8, Math.round(8 + frac * 87)));
@@ -1683,7 +1716,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
     );
     await yieldToUi(16);
 
-    const processed = processPersonalDocument(extraction);
+    const processed = await processPersonalDocumentAsync(extraction, {
+      includeUnits: false,
+    });
     options?.onProgress?.(100);
 
     // If the source provider gave an opaque URI with a generic placeholder name,
@@ -2012,9 +2047,11 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         });
         await yieldToUi();
 
+        let timedOut = false;
         let stageTimer: ReturnType<typeof setTimeout> | null = null;
         const stageTimeoutPromise = new Promise<never>((_, reject) => {
           stageTimer = setTimeout(() => {
+            timedOut = true;
             reject(
               new Error(
                 isCloud
@@ -2028,7 +2065,8 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
         try {
           const result = await Promise.race([
             get().inspectFile(file, {
-              isCancelled: () => isStaleRun(),
+              skipExtractionOnDuplicate: true,
+              isCancelled: () => isStaleRun() || timedOut,
               onStage: (stage) => {
                 if (isStaleRun()) return;
                 batchLoopLastActivityAt = Date.now();
@@ -2566,14 +2604,24 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
           }
 
           set({ embeddingActiveBookId: work.bookId });
-          const [passages, alreadyEmbeddedIds] = await Promise.all([
-            getLibraryPassages(work.bookId),
-            getEmbeddedPassageIdsForBook(work.bookId, activeBookModelId),
-          ]);
+          const {
+            unembedded: remainingPassages,
+            embeddedCount: initialEmbedded,
+            totalCount: totalPassages,
+          } = await getUnembeddedPassagesForBook(work.bookId, activeBookModelId);
 
-          let embedded = alreadyEmbeddedIds.size;
+          let embedded = initialEmbedded;
           let failed = false;
           let interrupted = false;
+          let lastNotifyAt = 0;
+
+          const patchWorkInStore = (patch: Partial<PersonalWorkMetadata>) => {
+            set((s) => ({
+              works: s.works.map((w) =>
+                w.bookId === work.bookId ? { ...w, ...patch, updatedAt: Date.now() } : w
+              ),
+            }));
+          };
 
           set({
             embeddingProgress: {
@@ -2583,35 +2631,49 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               queueIndex: wIdx + 1,
               queueTotal: pending.length,
               embeddedChunks: embedded,
-              totalChunks: passages.length,
+              totalChunks: totalPassages,
               error: null,
             },
           });
           updateBackgroundTask('personal_embed', {
             title: `Embedding "${work.title}"`,
-            text: `${embedded}/${passages.length} passages${
+            text: `${embedded}/${totalPassages} passages${
               pending.length > 1 ? ` · Book ${wIdx + 1}/${pending.length}` : ''
             }`,
             progress: embedded,
-            max: Math.max(1, passages.length),
+            max: Math.max(1, totalPassages),
           });
+          lastNotifyAt = Date.now();
 
           await updatePersonalEmbeddingState(work.bookId, {
             status: 'embedding',
             embeddedChunks: embedded,
-            totalChunks: passages.length,
+            totalChunks: totalPassages,
             modelId: activeBookModelId,
             error: null,
           });
-          const startedWork = await getPersonalWork(work.bookId);
-          if (startedWork) {
-            set((s) => ({
-              works: s.works.map((w) => (w.bookId === work.bookId ? startedWork : w)),
-            }));
-          }
+          patchWorkInStore({
+            embeddingStatus: 'embedding',
+            embeddedChunks: embedded,
+            totalChunks: totalPassages,
+            embeddingModel: activeBookModelId,
+            lastError: null,
+          });
 
-          const remainingPassages = passages.filter((p) => !alreadyEmbeddedIds.has(p.id));
           const batchSize = openRouterBooksEnabled ? 32 : 1;
+          const localVecBuffer: Array<{
+            passageId: number;
+            dim: number;
+            scale: number;
+            quantized: Int8Array;
+          }> = [];
+          let localBufferedModelId = activeBookModelId;
+
+          const flushLocalBuffer = async () => {
+            if (localVecBuffer.length === 0) return;
+            const toWrite = localVecBuffer.splice(0, localVecBuffer.length);
+            await savePassageVectorsBatchInt8(work.bookId, localBufferedModelId, toWrite);
+          };
 
           for (let i = 0; i < remainingPassages.length; i += batchSize) {
             if (isEmbedStale()) break;
@@ -2693,6 +2755,12 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             embeddingLoopLastActivityAt = Date.now();
 
             if (!batchFailed) {
+              const items: Array<{
+                passageId: number;
+                dim: number;
+                scale: number;
+                quantized: Int8Array;
+              }> = [];
               for (let j = 0; j < batch.length; j++) {
                 const vec = vectors[j];
                 if (!vec || vec.length === 0) {
@@ -2700,15 +2768,24 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                   break;
                 }
                 const { quantized, scale } = quantizeVectorInt8(vec, vec.length);
-                await savePassageVectorInt8({
+                items.push({
                   passageId: batch[j].id,
-                  bookId: work.bookId,
-                  modelId: usedModelId,
                   dim: vec.length,
                   scale,
                   quantized,
                 });
-                alreadyEmbeddedIds.add(batch[j].id);
+              }
+              if (!batchFailed && items.length > 0) {
+                if (openRouterBooksEnabled) {
+                  await savePassageVectorsBatchInt8(work.bookId, usedModelId, items);
+                } else {
+                  localBufferedModelId = usedModelId;
+                  for (const item of items) localVecBuffer.push(item);
+                  if (localVecBuffer.length >= 16) {
+                    await flushLocalBuffer();
+                  }
+                }
+                embedded += items.length;
               }
             }
 
@@ -2721,10 +2798,9 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
               break;
             }
 
-            embedded = alreadyEmbeddedIds.size;
             const pct = Math.min(
               100,
-              Math.round((embedded / Math.max(1, passages.length)) * 100)
+              Math.round((embedded / Math.max(1, totalPassages)) * 100)
             );
 
             set({
@@ -2735,46 +2811,64 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                 queueIndex: wIdx + 1,
                 queueTotal: pending.length,
                 embeddedChunks: embedded,
-                totalChunks: passages.length,
+                totalChunks: totalPassages,
                 error: null,
               },
             });
-            updateBackgroundTask('personal_embed', {
-              title: `Embedding "${work.title}"`,
-              text: `${embedded}/${passages.length} passages (${pct}%)${
-                pending.length > 1 ? ` · Book ${wIdx + 1}/${pending.length}` : ''
-              }`,
-              progress: embedded,
-              max: Math.max(1, passages.length),
-            });
+
+            const now = Date.now();
+            if (
+              now - lastNotifyAt >= 250 ||
+              embedded === 1 ||
+              embedded === totalPassages
+            ) {
+              lastNotifyAt = now;
+              updateBackgroundTask('personal_embed', {
+                title: `Embedding "${work.title}"`,
+                text: `${embedded}/${totalPassages} passages (${pct}%)${
+                  pending.length > 1 ? ` · Book ${wIdx + 1}/${pending.length}` : ''
+                }`,
+                progress: embedded,
+                max: Math.max(1, totalPassages),
+              });
+            }
 
             if (
               openRouterBooksEnabled ||
               embedded === 1 ||
-              embedded % 5 === 0 ||
-              embedded === passages.length
+              embedded % 16 === 0 ||
+              embedded === totalPassages
             ) {
+              await flushLocalBuffer();
               await updatePersonalEmbeddingState(work.bookId, {
                 status: 'embedding',
                 embeddedChunks: embedded,
-                totalChunks: passages.length,
+                totalChunks: totalPassages,
                 modelId: usedModelId,
               });
-              const latest = await getPersonalWork(work.bookId);
-              if (latest) {
-                set((s) => ({
-                  works: s.works.map((w) => (w.bookId === work.bookId ? latest : w)),
-                }));
-              }
+              patchWorkInStore({
+                embeddingStatus: 'embedding',
+                embeddedChunks: embedded,
+                totalChunks: totalPassages,
+                embeddingModel: usedModelId,
+              });
             }
           }
+
+          await flushLocalBuffer();
 
           if (isEmbedStale() || interrupted) {
             await updatePersonalEmbeddingState(work.bookId, {
               status: 'pending',
               embeddedChunks: embedded,
-              totalChunks: passages.length,
+              totalChunks: totalPassages,
               modelId: activeBookModelId,
+            });
+            patchWorkInStore({
+              embeddingStatus: 'pending',
+              embeddedChunks: embedded,
+              totalChunks: totalPassages,
+              embeddingModel: activeBookModelId,
             });
             await get().refreshWorks();
             break;
@@ -2788,9 +2882,16 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             await updatePersonalEmbeddingState(work.bookId, {
               status: 'error',
               embeddedChunks: embedded,
-              totalChunks: passages.length,
+              totalChunks: totalPassages,
               modelId: activeBookModelId,
               error: errMsg,
+            });
+            patchWorkInStore({
+              embeddingStatus: 'error',
+              embeddedChunks: embedded,
+              totalChunks: totalPassages,
+              embeddingModel: activeBookModelId,
+              lastError: errMsg,
             });
             set({
               embeddingProgress: {
@@ -2800,7 +2901,7 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
                 queueIndex: wIdx + 1,
                 queueTotal: pending.length,
                 embeddedChunks: embedded,
-                totalChunks: passages.length,
+                totalChunks: totalPassages,
                 error: errMsg,
               },
             });
@@ -2808,10 +2909,17 @@ export const usePersonalLibraryStore = create<PersonalLibraryState>((set, get) =
             sessionRetriedErrorBooks.delete(work.bookId);
             await updatePersonalEmbeddingState(work.bookId, {
               status: 'ready',
-              embeddedChunks: passages.length,
-              totalChunks: passages.length,
+              embeddedChunks: totalPassages,
+              totalChunks: totalPassages,
               modelId: activeBookModelId,
               error: null,
+            });
+            patchWorkInStore({
+              embeddingStatus: 'ready',
+              embeddedChunks: totalPassages,
+              totalChunks: totalPassages,
+              embeddingModel: activeBookModelId,
+              lastError: null,
             });
             clearLibraryVectors();
           }

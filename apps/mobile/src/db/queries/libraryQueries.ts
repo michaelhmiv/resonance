@@ -299,6 +299,7 @@ export async function getPersonalWorks(): Promise<PersonalWorkMetadata[]> {
       `SELECT ${PERSONAL_BOOK_SELECT_COLS}
        FROM personal_books pb
        JOIN books b ON b.id = pb.book_id
+       WHERE pb.updated_at >= 0
        ORDER BY pb.updated_at DESC;`
     );
     return rows.map(rowToPersonalMeta);
@@ -345,38 +346,37 @@ export async function findPersonalWorkByAnyHash(params: {
   if (!sha && !fnv) return null;
 
   try {
+    if (sha && fnv) {
+      const row = await db.getFirstAsync<PersonalBookFullRow>(
+        `SELECT ${PERSONAL_BOOK_SELECT_COLS}
+         FROM personal_books pb
+         JOIN books b ON b.id = pb.book_id
+         WHERE pb.content_sha256 = ? OR pb.file_hash = ? OR pb.file_hash = ?
+         LIMIT 1;`,
+        [sha, sha, fnv]
+      );
+      return row ? rowToPersonalMeta(row) : null;
+    }
     if (sha) {
-      const bySha = await db.getFirstAsync<PersonalBookFullRow>(
+      const row = await db.getFirstAsync<PersonalBookFullRow>(
         `SELECT ${PERSONAL_BOOK_SELECT_COLS}
          FROM personal_books pb
          JOIN books b ON b.id = pb.book_id
-         WHERE pb.content_sha256 = ?
+         WHERE pb.content_sha256 = ? OR pb.file_hash = ?
          LIMIT 1;`,
-        [sha]
+        [sha, sha]
       );
-      if (bySha) return rowToPersonalMeta(bySha);
-      const byLegacyShaInFileHash = await db.getFirstAsync<PersonalBookFullRow>(
-        `SELECT ${PERSONAL_BOOK_SELECT_COLS}
-         FROM personal_books pb
-         JOIN books b ON b.id = pb.book_id
-         WHERE pb.file_hash = ?
-         LIMIT 1;`,
-        [sha]
-      );
-      if (byLegacyShaInFileHash) return rowToPersonalMeta(byLegacyShaInFileHash);
+      return row ? rowToPersonalMeta(row) : null;
     }
-    if (fnv) {
-      const byFnv = await db.getFirstAsync<PersonalBookFullRow>(
-        `SELECT ${PERSONAL_BOOK_SELECT_COLS}
-         FROM personal_books pb
-         JOIN books b ON b.id = pb.book_id
-         WHERE pb.file_hash = ?
-         LIMIT 1;`,
-        [fnv]
-      );
-      if (byFnv) return rowToPersonalMeta(byFnv);
-    }
-    return null;
+    const row = await db.getFirstAsync<PersonalBookFullRow>(
+      `SELECT ${PERSONAL_BOOK_SELECT_COLS}
+       FROM personal_books pb
+       JOIN books b ON b.id = pb.book_id
+       WHERE pb.file_hash = ?
+       LIMIT 1;`,
+      [fnv]
+    );
+    return row ? rowToPersonalMeta(row) : null;
   } catch {
     return null;
   }
@@ -467,7 +467,7 @@ export interface SavePersonalWorkInput {
 }
 
 function sqlLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
+  return `'${value.replace(/\u0000/g, '').replace(/'/g, "''")}'`;
 }
 
 /**
@@ -743,6 +743,43 @@ export async function savePassageVectorInt8(params: {
   );
 }
 
+export interface PassageVectorBatchItem {
+  passageId: number;
+  dim: number;
+  scale: number;
+  quantized: Int8Array;
+}
+
+/**
+ * Persist up to 32 passage vectors in a single SQLite transaction so Stage 2
+ * embedding commits in O(chunks / 32) transactions instead of one per passage.
+ */
+export async function savePassageVectorsBatchInt8(
+  bookId: string,
+  modelId: string,
+  items: PassageVectorBatchItem[]
+): Promise<void> {
+  if (items.length === 0) return;
+  const db = getDatabase();
+  if (!db) return;
+  const now = Date.now();
+  await db.withTransactionAsync(async () => {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const blob = new Uint8Array(
+        item.quantized.buffer,
+        item.quantized.byteOffset,
+        item.quantized.byteLength
+      );
+      await db.runAsync(
+        `INSERT OR REPLACE INTO passage_vectors (passage_id, book_id, model_id, dim, scale, vector_int8, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [item.passageId, bookId, modelId, item.dim, item.scale, blob, now]
+      );
+    }
+  });
+}
+
 export async function clearPersonalWorkVectors(bookId: string): Promise<void> {
   const db = getDatabase();
   if (!db) return;
@@ -772,6 +809,50 @@ export async function getEmbeddedPassageIdsForBook(
     return new Set(rows.map((r) => r.passage_id));
   } catch {
     return new Set();
+  }
+}
+
+/**
+ * Return only passages missing a vector for `bookId` + `modelId` using an indexed
+ * `LEFT JOIN` so resuming a large book never loads already-embedded passage text into RAM.
+ */
+export async function getUnembeddedPassagesForBook(
+  bookId: string,
+  modelId: string
+): Promise<{
+  unembedded: LibraryPassage[];
+  embeddedCount: number;
+  totalCount: number;
+}> {
+  const db = getDatabase();
+  if (!db) return { unembedded: [], embeddedCount: 0, totalCount: 0 };
+  try {
+    const [countRow, embeddedRow, unembedded] = await Promise.all([
+      db.getFirstAsync<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM passages WHERE book_id = ?;`,
+        [bookId]
+      ),
+      db.getFirstAsync<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM passage_vectors WHERE book_id = ? AND model_id = ?;`,
+        [bookId, modelId]
+      ),
+      db.getAllAsync<LibraryPassage>(
+        `SELECT p.id, p.book_id, p.chapter, p.verse_start, p.verse_end, p.text, p.translation, p.chunk_id, p.division
+         FROM passages p
+         LEFT JOIN passage_vectors pv
+           ON pv.book_id = p.book_id AND pv.model_id = ? AND pv.passage_id = p.id
+         WHERE p.book_id = ? AND pv.passage_id IS NULL
+         ORDER BY p.id;`,
+        [modelId, bookId]
+      ),
+    ]);
+    return {
+      unembedded,
+      embeddedCount: embeddedRow?.cnt ?? 0,
+      totalCount: countRow?.cnt ?? unembedded.length,
+    };
+  } catch {
+    return { unembedded: [], embeddedCount: 0, totalCount: 0 };
   }
 }
 

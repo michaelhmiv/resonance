@@ -35,9 +35,20 @@ const GUTENBERG_BOILERPLATE_RE =
   /(?:project gutenberg|this ebook is for the use of anyone|gutenberg license|public domain in the usa|google book search|digitized by google|hosted by google|this is a digital copy of a book|make the world's books discoverable|about google book search|books\.google|internet archive|archive\.org|distributed proofreading|transcriber['’]s note|christian classics ethereal library|ccel\.org|imprimatur|nihil obstat)/i;
 
 function countWords(s: string): number {
-  const trimmed = s.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    const isWs =
+      c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11 || c === 160;
+    if (isWs) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  return words;
 }
 
 /** Normalize punctuation/whitespace and strip soft hyphens / control chars. */
@@ -63,18 +74,26 @@ export function isFurnitureBlock(text: string): boolean {
   if (GUTENBERG_BOILERPLATE_RE.test(t)) return true;
 
   // Multi-line index / Scripture-index / TOC block check
-  const lines = t
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length >= 3) {
-    const indexHits = lines.filter((l) => INDEX_LINE_RE.test(l)).length;
-    if (indexHits / lines.length >= 0.5) return true;
+  if (t.includes('\n')) {
+    const lines = t
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length >= 3) {
+      let indexHits = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (INDEX_LINE_RE.test(lines[i])) indexHits++;
+      }
+      if (indexHits / lines.length >= 0.5) return true;
+    }
   }
-  if (INDEX_LINE_RE.test(t) && countWords(t) < 60 && /\d{2,4}/.test(t)) {
-    const numTokens = (t.match(/\b\d{1,4}\b/g) ?? []).length;
-    if (numTokens >= 5 && numTokens / Math.max(1, countWords(t)) > 0.35) {
-      return true;
+  if (INDEX_LINE_RE.test(t)) {
+    const wc = countWords(t);
+    if (wc < 60 && /\d{2,4}/.test(t)) {
+      const numTokens = (t.match(/\b\d{1,4}\b/g) ?? []).length;
+      if (numTokens >= 5 && numTokens / Math.max(1, wc) > 0.35) {
+        return true;
+      }
     }
   }
   return false;
@@ -98,7 +117,23 @@ export function isQuarantinedGarbage(text: string): boolean {
       c === 10 ||
       c === 9 ||
       (c >= 48 && c <= 57) ||
-      '.,;:!?\'"()-—–…[]/'.includes(t[i]);
+      c === 46 || // .
+      c === 44 || // ,
+      c === 59 || // ;
+      c === 58 || // :
+      c === 33 || // !
+      c === 63 || // ?
+      c === 39 || // '
+      c === 34 || // "
+      c === 40 || // (
+      c === 41 || // )
+      c === 45 || // -
+      c === 0x2014 || // —
+      c === 0x2013 || // –
+      c === 0x2026 || // …
+      c === 91 || // [
+      c === 93 || // ]
+      c === 47; // /
     if (isAsciiLetter || isLatinExt) letters++;
     else if (!isSpaceOrCommon) weird++;
   }
@@ -114,14 +149,18 @@ function splitSentences(text: string, targetWords = 150): string[] {
   const sentences = text.split(/(?<=[.!?;])\s+/);
   const pieces: string[] = [];
   let buf = '';
+  let bufWords = 0;
 
   for (const s of sentences) {
-    if (!s.trim()) continue;
-    if (buf && countWords(buf) + countWords(s) > targetWords) {
+    const sw = countWords(s);
+    if (sw === 0) continue;
+    if (buf && bufWords + sw > targetWords) {
       pieces.push(buf);
       buf = s;
+      bufWords = sw;
     } else {
       buf = buf ? `${buf} ${s}` : s;
+      bufWords += sw;
     }
   }
   if (buf) pieces.push(buf);
@@ -135,7 +174,8 @@ function splitSentences(text: string, targetWords = 150): string[] {
       capped.push(piece.slice(0, cut).trim());
       piece = piece.slice(cut).trim();
     }
-    if (piece.trim()) capped.push(piece.trim());
+    const trimmed = piece.trim();
+    if (trimmed) capped.push(trimmed);
   }
   return capped;
 }
@@ -150,13 +190,22 @@ export function humanizeFilenameTitle(filename: string): string {
   return spaced.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/**
- * Full personal-library document processor:
- *   RawDocumentExtraction -> cleaned units -> v3 chunks + suggested metadata.
- */
-export function processPersonalDocument(
-  extraction: RawDocumentExtraction
+export interface ProcessPersonalDocumentOptions {
+  /** Include canonical intermediate `units` in the result (default true; pass false during import to save RAM). */
+  includeUnits?: boolean;
+}
+
+const NOTE_BACKLINK_HEADING_RE =
+  /(?:\(\s*(?:Back|Return|↩|↑)\s*\)\s*$|^(?:Footnote|Cross-reference|Endnote|Study\s+Note)\s+(?:from|on)\b)/i;
+
+function assembleProcessedDocument(
+  extraction: RawDocumentExtraction,
+  cleanedBlocks: Array<string | null>,
+  shortFreq: Map<string, number>,
+  hasMajorHeadings: boolean,
+  options?: ProcessPersonalDocumentOptions
 ): ProcessedPersonalDocument {
+  const includeUnits = options?.includeUnits !== false;
   const warnings = [...extraction.warnings];
   const units: CanonicalUnit[] = [];
   const divisions: string[] = [];
@@ -164,24 +213,9 @@ export function processPersonalDocument(
   let currentChapter = 1;
   let quarantinedCount = 0;
 
-  // Detect repeated running headers/footers across pages/blocks (appearing >= 4 times verbatim, short)
-  const shortFreq = new Map<string, number>();
-  for (const b of extraction.blocks) {
-    const norm = cleanPassageText(b.text);
-    if (norm.length > 0 && norm.length <= 70 && b.kind !== 'heading') {
-      shortFreq.set(norm, (shortFreq.get(norm) ?? 0) + 1);
-    }
-  }
-
-  const hasMajorHeadings = extraction.blocks.some(
-    (b) => b.kind === 'heading' && (b.isTocHeading || (b.level ?? 2) <= 2)
-  );
-  const NOTE_BACKLINK_HEADING_RE =
-    /(?:\(\s*(?:Back|Return|↩|↑)\s*\)\s*$|^(?:Footnote|Cross-reference|Endnote|Study\s+Note)\s+(?:from|on)\b)/i;
-
-  for (const block of extraction.blocks) {
-    if (block.kind === 'divider') continue;
-    const cleaned = cleanPassageText(block.text);
+  for (let i = 0; i < extraction.blocks.length; i++) {
+    const block = extraction.blocks[i];
+    const cleaned = cleanedBlocks[i];
     if (!cleaned) continue;
 
     if (block.kind === 'heading') {
@@ -236,6 +270,7 @@ export function processPersonalDocument(
   // ── Assemble v3 chunks (chunking-spec §5 / chunk_v3.py) ─────────────────
   const rawChunks: Array<{
     text: string;
+    words: number;
     unitSeqs: number[];
     division: string | null;
     chapter: number;
@@ -244,23 +279,27 @@ export function processPersonalDocument(
 
   let curTexts: string[] = [];
   let curSeqs: number[] = [];
+  let curWords = 0;
   let curDivision: string | null = null;
   let curChapter = 1;
 
   const flush = () => {
     if (curTexts.length === 0) return;
     rawChunks.push({
-      text: curTexts.join('\n\n'),
-      unitSeqs: [...curSeqs],
+      text: curTexts.length === 1 ? curTexts[0] : curTexts.join('\n\n'),
+      words: curWords,
+      unitSeqs: curSeqs.slice(),
       division: curDivision,
       chapter: curChapter,
       kind: 'prose',
     });
     curTexts = [];
     curSeqs = [];
+    curWords = 0;
   };
 
-  for (const u of units) {
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
     // Keep divisions separated cleanly so headings map to ReadingView sections
     if (curTexts.length > 0 && u.division !== curDivision) {
       flush();
@@ -270,6 +309,7 @@ export function processPersonalDocument(
       flush();
       rawChunks.push({
         text: u.text,
+        words: u.words,
         unitSeqs: [u.seq],
         division: u.division,
         chapter: u.chapter,
@@ -283,6 +323,7 @@ export function processPersonalDocument(
       for (const piece of splitSentences(u.text, 150)) {
         rawChunks.push({
           text: piece,
+          words: countWords(piece),
           unitSeqs: [u.seq],
           division: u.division,
           chapter: u.chapter,
@@ -292,7 +333,6 @@ export function processPersonalDocument(
       continue;
     }
 
-    const curWords = curTexts.reduce((acc, t) => acc + countWords(t), 0);
     if (
       curTexts.length > 0 &&
       ((curWords + u.words > MAX_HARD_WORDS && curWords >= 110) ||
@@ -307,9 +347,9 @@ export function processPersonalDocument(
     }
     curTexts.push(u.text);
     curSeqs.push(u.seq);
+    curWords += u.words;
 
-    const nextWords = curTexts.reduce((acc, t) => acc + countWords(t), 0);
-    if (nextWords >= MIN_CHUNK_WORDS) {
+    if (curWords >= MIN_CHUNK_WORDS) {
       flush();
     }
   }
@@ -320,21 +360,24 @@ export function processPersonalDocument(
     const last = rawChunks[rawChunks.length - 1];
     const prev = rawChunks[rawChunks.length - 2];
     if (
-      countWords(last.text) < SHORT_TAIL_WORDS &&
+      last.words < SHORT_TAIL_WORDS &&
       last.division === prev.division &&
       last.kind === 'prose' &&
       prev.kind === 'prose'
     ) {
       prev.text = `${prev.text}\n\n${last.text}`;
-      prev.unitSeqs = [...prev.unitSeqs, ...last.unitSeqs];
+      prev.words += last.words;
+      prev.unitSeqs = prev.unitSeqs.concat(last.unitSeqs);
       rawChunks.pop();
     }
   }
 
   // Final safety cap & debris drop (<10 words, unless it's the only chunk)
   const chunks: ChunkedPassage[] = [];
-  for (const rc of rawChunks) {
-    if (rc.kind === 'prose' && countWords(rc.text) > 260) {
+  let wordCount = 0;
+  for (let i = 0; i < rawChunks.length; i++) {
+    const rc = rawChunks[i];
+    if (rc.kind === 'prose' && rc.words > 260) {
       for (const piece of splitSentences(rc.text, 170)) {
         const w = countWords(piece);
         if (w >= MIN_FINAL_WORDS || rawChunks.length === 1) {
@@ -347,25 +390,23 @@ export function processPersonalDocument(
             words: w,
             unitSeqs: rc.unitSeqs,
           });
+          wordCount += w;
         }
       }
-    } else {
-      const w = countWords(rc.text);
-      if (w >= MIN_FINAL_WORDS || rawChunks.length === 1) {
-        chunks.push({
-          chunkIndex: chunks.length,
-          division: rc.division,
-          chapter: rc.chapter,
-          kind: rc.kind,
-          text: rc.text,
-          words: w,
-          unitSeqs: rc.unitSeqs,
-        });
-      }
+    } else if (rc.words >= MIN_FINAL_WORDS || rawChunks.length === 1) {
+      chunks.push({
+        chunkIndex: chunks.length,
+        division: rc.division,
+        chapter: rc.chapter,
+        kind: rc.kind,
+        text: rc.text,
+        words: rc.words,
+        unitSeqs: rc.unitSeqs,
+      });
+      wordCount += rc.words;
     }
   }
 
-  const wordCount = chunks.reduce((acc, c) => acc + c.words, 0);
   const meta = extraction.detectedMetadata;
 
   return {
@@ -376,7 +417,7 @@ export function processPersonalDocument(
     suggestedEra: meta.era?.trim() || 'Personal',
     suggestedTags: meta.tags ?? [],
     suggestedNotes: meta.description?.trim() || '',
-    units,
+    units: includeUnits ? units : [],
     chunks,
     divisions,
     wordCount,
@@ -385,4 +426,96 @@ export function processPersonalDocument(
     warnings,
     ...(extraction.coverImage ? { coverImage: extraction.coverImage } : {}),
   };
+}
+
+/**
+ * Full personal-library document processor:
+ *   RawDocumentExtraction -> cleaned units -> v3 chunks + suggested metadata.
+ */
+export function processPersonalDocument(
+  extraction: RawDocumentExtraction,
+  options?: ProcessPersonalDocumentOptions
+): ProcessedPersonalDocument {
+  const blocks = extraction.blocks;
+  const cleanedBlocks = new Array<string | null>(blocks.length);
+  const shortFreq = new Map<string, number>();
+  let hasMajorHeadings = false;
+
+  // Single cleanPassageText pass per block (reused for running header/footer detection and chunking)
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.kind === 'divider') {
+      cleanedBlocks[i] = null;
+      continue;
+    }
+    const norm = cleanPassageText(b.text);
+    if (!norm) {
+      cleanedBlocks[i] = null;
+      continue;
+    }
+    cleanedBlocks[i] = norm;
+    if (b.kind === 'heading') {
+      if (!hasMajorHeadings && (b.isTocHeading || (b.level ?? 2) <= 2)) {
+        hasMajorHeadings = true;
+      }
+    } else if (norm.length <= 70) {
+      shortFreq.set(norm, (shortFreq.get(norm) ?? 0) + 1);
+    }
+  }
+
+  return assembleProcessedDocument(
+    extraction,
+    cleanedBlocks,
+    shortFreq,
+    hasMajorHeadings,
+    options
+  );
+}
+
+/**
+ * Cooperative async wrapper around `processPersonalDocument` that yields
+ * between large blocks so UI gestures stay smooth during multi-thousand-block imports.
+ */
+export async function processPersonalDocumentAsync(
+  extraction: RawDocumentExtraction,
+  options?: ProcessPersonalDocumentOptions
+): Promise<ProcessedPersonalDocument> {
+  const blocks = extraction.blocks;
+  const cleanedBlocks = new Array<string | null>(blocks.length);
+  const shortFreq = new Map<string, number>();
+  let hasMajorHeadings = false;
+  let lastYield = Date.now();
+
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.kind === 'divider') {
+      cleanedBlocks[i] = null;
+    } else {
+      const norm = cleanPassageText(b.text);
+      if (!norm) {
+        cleanedBlocks[i] = null;
+      } else {
+        cleanedBlocks[i] = norm;
+        if (b.kind === 'heading') {
+          if (!hasMajorHeadings && (b.isTocHeading || (b.level ?? 2) <= 2)) {
+            hasMajorHeadings = true;
+          }
+        } else if (norm.length <= 70) {
+          shortFreq.set(norm, (shortFreq.get(norm) ?? 0) + 1);
+        }
+      }
+    }
+    if ((i & 255) === 255 && Date.now() - lastYield >= 16) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYield = Date.now();
+    }
+  }
+
+  return assembleProcessedDocument(
+    extraction,
+    cleanedBlocks,
+    shortFreq,
+    hasMajorHeadings,
+    options
+  );
 }

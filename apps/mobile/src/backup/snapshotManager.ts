@@ -7,7 +7,7 @@
  */
 
 import * as FileSystem from 'expo-file-system/legacy';
-import { MAX_PRE_RESTORE_SNAPSHOTS } from '@resonance/core';
+import { MAX_PRE_RESTORE_SNAPSHOTS, type BackupDurableState } from '@resonance/core';
 import {
   BACKUPS_ROOT_DIR,
   ensureBackupsDir,
@@ -53,21 +53,27 @@ export async function listPreRestoreSnapshots(): Promise<LocalSafetySnapshot[]> 
   }
 }
 
-/** Create a state-only pre-restore snapshot and prune older ones beyond 2 (Q12). */
-export async function createPreRestoreSnapshot(): Promise<LocalSafetySnapshot> {
+/** Create a state-only pre-restore snapshot and also return the collected state for merge reuse. */
+export async function createPreRestoreSnapshotWithState(
+  preCollectedState?: BackupDurableState
+): Promise<{ snapshot: LocalSafetySnapshot; localState: BackupDurableState }> {
   await ensureBackupsDir();
   const ts = Date.now();
   const filename = `${SNAPSHOT_PREFIX}${ts}${SNAPSHOT_SUFFIX}`;
   const destPath = `${BACKUPS_ROOT_DIR}${filename}`;
 
-  const collected = await collectLocalDurableState({
-    includePersonalFiles: false,
-    includeDiaryMedia: false,
-  });
+  const localState =
+    preCollectedState ??
+    (
+      await collectLocalDurableState({
+        includePersonalFiles: false,
+        includeDiaryMedia: false,
+      })
+    ).state;
 
   await writeBackupArchiveFile({
     destPath,
-    state: collected.state,
+    state: localState,
     blobs: [],
     encryption: null,
   });
@@ -78,7 +84,16 @@ export async function createPreRestoreSnapshot(): Promise<LocalSafetySnapshot> {
     await FileSystem.deleteAsync(stale.path, { idempotent: true }).catch(() => {});
   }
 
-  return { filename, path: destPath, createdAt: ts };
+  return {
+    snapshot: { filename, path: destPath, createdAt: ts },
+    localState,
+  };
+}
+
+/** Create a state-only pre-restore snapshot and prune older ones beyond 2 (Q12). */
+export async function createPreRestoreSnapshot(): Promise<LocalSafetySnapshot> {
+  const { snapshot } = await createPreRestoreSnapshotWithState();
+  return snapshot;
 }
 
 /** Roll back SQLite durable state to the most recent pre-restore safety snapshot (Q12). */

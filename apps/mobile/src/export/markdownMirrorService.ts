@@ -23,20 +23,33 @@ import { Directory as ExpoDirectory } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Network from 'expo-network';
 import {
-  buildMarkdownVaultFiles,
+  BACKUP_FORMAT_VERSION,
+  MAIN_JOURNAL_ID,
+  buildMarkdownVaultFilesIncrementalAsync,
   bytesToBase64,
+  type BackupAnnotation,
+  type BackupBookmark,
+  type BackupDiaryMedia,
+  type BackupDiaryMediaPerson,
+  type BackupDiaryPerson,
+  type BackupDurableState,
+  type BackupHighlight,
+  type BackupJournal,
+  type BackupJournalPage,
+  type BackupJournalSection,
+  type BackupJournalSegment,
+  type BackupJournalSegmentPerson,
+  type BackupPersonalBook,
   type MarkdownVaultFile,
 } from '@resonance/core';
 import { getDatabase } from '../db/database';
-import {
-  collectLocalDurableState,
-  loadBookTitleLookup,
-} from '../backup/backupSerializer';
+import { loadBookTitleLookup } from '../backup/backupSerializer';
 import {
   getGoogleDriveAccessToken,
   requestGoogleDriveFileMirrorScope,
 } from '../backup/providers/googleDriveAuth';
 import {
+  deleteFilesFromSafTreeNative,
   getSafTreeDisplayNameNative,
   writeTextFilesToSafTreeNative,
 } from '../personal/safScanner';
@@ -45,6 +58,9 @@ const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3/files';
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const DRIVE_ROOT_FOLDER_NAME = 'Resonance';
+const DRIVE_UPLOAD_CONCURRENCY = 3;
+const SAF_MAX_FILES_PER_CHUNK = 32;
+const SAF_MAX_BYTES_PER_CHUNK = 512 * 1024;
 
 const KEYS = {
   localFolderUri: 'md_mirror_local_folder_uri',
@@ -55,6 +71,8 @@ const KEYS = {
   driveFilesJson: 'md_mirror_drive_files_v1',
   lastSyncedAt: 'md_mirror_last_synced_at',
   dirty: 'md_mirror_dirty',
+  watermark: 'md_mirror_watermark_v1',
+  unitWatermarksJson: 'md_mirror_unit_watermarks_v1',
 } as const;
 
 const MIRROR_DEBOUNCE_MS = 10_000;
@@ -63,7 +81,7 @@ const STARTUP_MIRROR_DELAY_MS = 3_000;
 
 const utf8Encoder = new TextEncoder();
 
-function yieldToUi(ms = 16): Promise<void> {
+function yieldToUi(ms = 0): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -90,8 +108,44 @@ export interface MarkdownMirrorState {
   syncNow: () => Promise<{ writtenLocal: number; writtenDrive: number }>;
 }
 
+type DbHandle = NonNullable<ReturnType<typeof getDatabase>>;
+
+interface MirrorWatermark {
+  segMax: number;
+  otherKey: string;
+  key: string;
+}
+
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let throttleRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let mirrorInFlight = false;
+
+// Warm in-memory mirror cache (reset whenever DB instance changes)
+let cachedDbRef: DbHandle | null = null;
+let cachedMirrorState: BackupDurableState | null = null;
+let cachedBookLookup: Record<string, { title: string; author?: string | null }> = {};
+let cachedWatermark: MirrorWatermark | null = null;
+let cachedSyncedWatermarkKey: string | null = null;
+let cachedSyncedDestSig: string | null = null;
+let cachedUnitWatermarks: Record<string, string> = {};
+let cachedLocalHashes: Record<string, string> | null = null;
+let cachedLocalHashesFolderUri: string | null = null;
+const verifiedLocalDirs = new Set<string>();
+
+function ensureMirrorCacheForDb(db: DbHandle | null): void {
+  if (cachedDbRef !== db) {
+    cachedDbRef = db;
+    cachedMirrorState = null;
+    cachedBookLookup = {};
+    cachedWatermark = null;
+    cachedSyncedWatermarkKey = null;
+    cachedSyncedDestSig = null;
+    cachedUnitWatermarks = {};
+    cachedLocalHashes = null;
+    cachedLocalHashesFolderUri = null;
+    verifiedLocalDirs.clear();
+  }
+}
 
 function persistKey(key: string, value: string | null): void {
   const db = getDatabase();
@@ -104,6 +158,30 @@ function persistKey(key: string, value: string | null): void {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
       [key, value]
     ).catch(() => {});
+  }
+}
+
+async function persistMirrorMetadataBatch(
+  entries: Array<[string, string | null]>
+): Promise<void> {
+  const db = getDatabase();
+  if (!db || entries.length === 0) return;
+  try {
+    await db.withTransactionAsync(async () => {
+      for (const [key, value] of entries) {
+        if (value === null) {
+          await db.runAsync(`DELETE FROM app_settings WHERE key = ?;`, [key]);
+        } else {
+          await db.runAsync(
+            `INSERT INTO app_settings (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+            [key, value]
+          );
+        }
+      }
+    });
+  } catch {
+    // Non-fatal metadata persistence
   }
 }
 
@@ -146,64 +224,371 @@ function fallbackFolderLabel(uri: string): string {
   return 'Selected folder';
 }
 
+function toDiaryRelativePath(uri: string): string {
+  const idx = uri.indexOf('diary_media/');
+  if (idx >= 0) return uri.slice(idx + 'diary_media/'.length);
+  const parts = uri.split('/');
+  return parts[parts.length - 1] || 'media.bin';
+}
+
+/**
+ * Lightweight SQLite watermark check using strictly standalone indexed `SELECT MAX(...)`
+ * queries (all execute as `SEARCH ... USING COVERING INDEX`, zero `SCAN`s).
+ */
+async function computeMirrorWatermark(db: DbHandle): Promise<MirrorWatermark> {
+  const readMax = async (sql: string): Promise<number> => {
+    try {
+      const r = await db.getFirstAsync<{ m: number | null }>(sql);
+      return Number(r?.m ?? 0) || 0;
+    } catch {
+      return 0;
+    }
+  };
+  const [
+    segMax,
+    journalMax,
+    secMax,
+    pageMax,
+    hlMax,
+    annMax,
+    bmMax,
+    pplMax,
+    mediaMax,
+    pbMax,
+    tombMax,
+  ] = await Promise.all([
+    readMax(`SELECT MAX(updated_at) AS m FROM journal_segments;`),
+    readMax(`SELECT MAX(updated_at) AS m FROM journals;`),
+    readMax(`SELECT MAX(updated_at) AS m FROM journal_sections;`),
+    readMax(`SELECT MAX(updated_at) AS m FROM journal_pages;`),
+    readMax(`SELECT MAX(COALESCE(note_updated_at, updated_at, created_at)) AS m FROM highlights;`),
+    readMax(`SELECT MAX(created_at) AS m FROM annotations;`),
+    readMax(`SELECT MAX(created_at) AS m FROM bookmarks;`),
+    readMax(`SELECT MAX(created_at) AS m FROM diary_people;`),
+    readMax(`SELECT MAX(updated_at) AS m FROM diary_media;`),
+    readMax(`SELECT MAX(updated_at) AS m FROM personal_books;`),
+    readMax(`SELECT MAX(deleted_at) AS m FROM sync_tombstones;`),
+  ]);
+  const otherKey = `${journalMax}:${secMax}:${pageMax}:${hlMax}:${annMax}:${bmMax}:${pplMax}:${mediaMax}:${pbMax}:${tombMax}`;
+  return {
+    segMax,
+    otherKey,
+    key: `v1:${segMax}:${otherKey}`,
+  };
+}
+
+/**
+ * Lightweight Markdown-only state collector: reads ONLY the 11 tables rendered
+ * into Markdown (skips `app_settings` / `cross_references`, `reading_progress`,
+ * `reading_events`, `resonance_events`, `pinned_echoes`, OCR passages, and disk hashing).
+ */
+async function collectMarkdownMirrorState(db: DbHandle): Promise<BackupDurableState> {
+  const [
+    journals,
+    journalSections,
+    journalPages,
+    journalSegments,
+    highlights,
+    annotations,
+    bookmarks,
+    diaryPeople,
+    diaryMediaRows,
+    diaryMediaPeople,
+    journalSegmentPeople,
+    personalBookRows,
+  ] = await Promise.all([
+    db.getAllAsync<BackupJournal>(
+      `SELECT id, name, is_main, layout_mode, archived_at, sort_order, accent_color, icon, created_at, updated_at
+       FROM journals ORDER BY is_main DESC, sort_order ASC, created_at ASC;`
+    ),
+    db.getAllAsync<BackupJournalSection>(
+      `SELECT id, journal_id, name, sort_order, parent_section_id, deleted_at, created_at, updated_at
+       FROM journal_sections ORDER BY journal_id ASC, sort_order ASC, created_at ASC;`
+    ),
+    db.getAllAsync<BackupJournalPage>(
+      `SELECT id, journal_id, section_id, title, sort_order, pinned, deleted_at, created_at, updated_at
+       FROM journal_pages ORDER BY journal_id ASC, sort_order ASC, updated_at DESC;`
+    ),
+    db.getAllAsync<BackupJournalSegment>(
+      `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date, starred, deleted_at
+       FROM journal_segments ORDER BY journal_id ASC, position_index ASC;`
+    ),
+    db.getAllAsync<BackupHighlight>(
+      `SELECT id, verse_ref, color, created_at, start_offset, end_offset,
+              selected_text, note_text, note_updated_at, updated_at,
+              book_id, chapter_id, quote_prefix, quote_suffix, tags_json, style
+       FROM highlights;`
+    ),
+    db.getAllAsync<BackupAnnotation>(
+      `SELECT id, verse_ref, translation, text, created_at FROM annotations;`
+    ),
+    db.getAllAsync<BackupBookmark>(
+      `SELECT id, verse_ref, created_at, label, book_id, chapter_id FROM bookmarks;`
+    ),
+    db.getAllAsync<BackupDiaryPerson>(
+      `SELECT id, name, relationship, created_at FROM diary_people;`
+    ),
+    db.getAllAsync<{
+      id: string;
+      segment_id: string;
+      kind: 'voice' | 'photo' | 'video';
+      local_uri: string;
+      thumb_uri: string | null;
+      mime_type: string;
+      byte_size: number;
+      duration_ms: number | null;
+      width: number | null;
+      height: number | null;
+      caption: string | null;
+      transcript: string | null;
+      ai_summary: string | null;
+      ocr_text: string | null;
+      moment_type: string | null;
+      location_label: string | null;
+      captured_at: number;
+      processing_status: 'queued' | 'processing' | 'ready' | 'error';
+      ai_model_used: string | null;
+      waveform_json?: string | null;
+      created_at: number;
+      updated_at: number;
+    }>(
+      `SELECT id, segment_id, kind, local_uri, thumb_uri, mime_type, byte_size,
+              duration_ms, width, height, caption, transcript, ai_summary, ocr_text,
+              moment_type, location_label, captured_at, processing_status,
+              ai_model_used, waveform_json, created_at, updated_at
+       FROM diary_media;`
+    ),
+    db.getAllAsync<BackupDiaryMediaPerson>(
+      `SELECT media_id, person_id FROM diary_media_people;`
+    ),
+    db.getAllAsync<BackupJournalSegmentPerson>(
+      `SELECT segment_id, person_id FROM journal_segment_people;`
+    ),
+    db.getAllAsync<{
+      book_id: string;
+      title: string | null;
+      author: string | null;
+      era: string | null;
+      package_id: string | null;
+      source_format: string;
+      source_filename: string;
+      file_size_bytes: number;
+      file_hash: string;
+      content_sha256?: string | null;
+      source_origin?: string | null;
+      collection: string;
+      tags_json: string;
+      notes: string;
+      include_in_resonance: number;
+      ocr_required: number;
+      warnings_json: string;
+      imported_at: number;
+      updated_at: number;
+    }>(
+      `SELECT pb.book_id, b.title, b.author, b.era, b.package_id,
+              pb.source_format, pb.source_filename, pb.file_size_bytes,
+              pb.file_hash, pb.content_sha256, pb.source_origin,
+              pb.collection, pb.tags_json, pb.notes, pb.include_in_resonance,
+              pb.ocr_required, pb.warnings_json, pb.imported_at, pb.updated_at
+       FROM personal_books pb
+       CROSS JOIN books b ON b.id = pb.book_id;`
+    ),
+  ]);
+
+  const diaryMedia: BackupDiaryMedia[] = diaryMediaRows.map((m) => ({
+    id: m.id,
+    segment_id: m.segment_id,
+    kind: m.kind,
+    relative_path: toDiaryRelativePath(m.local_uri),
+    thumb_relative_path: m.thumb_uri ? toDiaryRelativePath(m.thumb_uri) : null,
+    file_sha256: null,
+    thumb_sha256: null,
+    mime_type: m.mime_type,
+    byte_size: m.byte_size,
+    duration_ms: m.duration_ms,
+    width: m.width,
+    height: m.height,
+    caption: m.caption,
+    transcript: m.transcript,
+    ai_summary: m.ai_summary,
+    ocr_text: m.ocr_text,
+    moment_type: m.moment_type,
+    location_label: m.location_label,
+    captured_at: m.captured_at,
+    processing_status: m.processing_status,
+    ai_model_used: m.ai_model_used,
+    waveform_json: m.waveform_json ?? null,
+    created_at: m.created_at,
+    updated_at: m.updated_at,
+  }));
+
+  const personalBooks: BackupPersonalBook[] = personalBookRows.map((pb) => ({
+    book_id: pb.book_id,
+    title: pb.title ?? pb.source_filename,
+    author: pb.author,
+    era: pb.era,
+    package_id: pb.package_id,
+    source_format: pb.source_format,
+    source_filename: pb.source_filename,
+    file_size_bytes: pb.file_size_bytes,
+    file_hash: pb.file_hash,
+    content_sha256: pb.content_sha256 ?? null,
+    source_origin: pb.source_origin ?? 'local',
+    collection: pb.collection,
+    tags_json: pb.tags_json,
+    notes: pb.notes,
+    include_in_resonance: pb.include_in_resonance,
+    ocr_required: pb.ocr_required,
+    warnings_json: pb.warnings_json,
+    imported_at: pb.imported_at,
+    updated_at: pb.updated_at,
+  }));
+
+  return {
+    formatVersion: BACKUP_FORMAT_VERSION,
+    schemaVersion: 14,
+    exportedAt: 0,
+    deviceId: 'mirror',
+    journals,
+    journalSections,
+    journalPages,
+    journalSegments,
+    highlights,
+    annotations,
+    bookmarks,
+    readingProgress: [],
+    readingEvents: [],
+    resonanceEvents: [],
+    diaryPeople,
+    diaryMedia,
+    diaryMediaPeople,
+    journalSegmentPeople,
+    personalBooks,
+    pinnedEchoes: [],
+    portableSettings: {},
+    tombstones: [],
+  };
+}
+
 // ── Local / SAF Folder Incremental Mirror ───────────────────────────────────
 
-async function syncChangedFilesToLocalFolder(
-  folderUri: string,
-  allFiles: MarkdownVaultFile[]
-): Promise<{ written: number; permissionLost: boolean }> {
-  const prevHashes = safeParseJson<Record<string, string>>(
+async function loadLocalHashesCached(folderUri: string): Promise<Record<string, string>> {
+  if (cachedLocalHashes && cachedLocalHashesFolderUri === folderUri) {
+    return cachedLocalHashes;
+  }
+  const parsed = safeParseJson<Record<string, string>>(
     await readKey(KEYS.localHashesJson),
     {}
   );
-  const changed = allFiles.filter((f) => prevHashes[f.relativePath] !== f.sha256);
-  if (changed.length === 0) {
+  cachedLocalHashes = parsed;
+  cachedLocalHashesFolderUri = folderUri;
+  return parsed;
+}
+
+async function syncChangedFilesToLocalFolder(
+  folderUri: string,
+  changedCandidates: MarkdownVaultFile[],
+  allExpectedPaths: string[],
+  metaOut: Array<[string, string | null]>
+): Promise<{ written: number; permissionLost: boolean }> {
+  const prevHashes = await loadLocalHashesCached(folderUri);
+  const expectedSet = new Set(allExpectedPaths);
+  const stalePaths = Object.keys(prevHashes).filter((p) => !expectedSet.has(p));
+  const changed = changedCandidates.filter((f) => prevHashes[f.relativePath] !== f.sha256);
+
+  if (changed.length === 0 && stalePaths.length === 0) {
     return { written: 0, permissionLost: false };
   }
 
-  // Android SAF `content://` tree URI -> native in-place overwrite (zero `file (1).md` dupes!)
+  // Android SAF `content://` tree URI -> chunked native in-place overwrite
   if (folderUri.startsWith('content://')) {
-    const nativeRes = await writeTextFilesToSafTreeNative(
-      folderUri,
-      changed.map((f) => ({
-        relativePath: f.relativePath,
-        content: f.content,
-        mimeType: 'text/markdown',
-      }))
-    );
-    if (!nativeRes) {
-      throw new Error('Native folder mirror is unavailable in this build.');
+    let totalWritten = 0;
+    const nextHashes = { ...prevHashes };
+    let anyFailed = false;
+    let lastError: string | undefined;
+
+    for (let i = 0; i < changed.length; ) {
+      const chunk: Array<{ relativePath: string; content: string; mimeType: string; sha256: string }> = [];
+      let chunkBytes = 0;
+      while (
+        i < changed.length &&
+        chunk.length < SAF_MAX_FILES_PER_CHUNK &&
+        (chunk.length === 0 || chunkBytes + changed[i].content.length <= SAF_MAX_BYTES_PER_CHUNK)
+      ) {
+        const f = changed[i++];
+        chunk.push({
+          relativePath: f.relativePath,
+          content: f.content,
+          mimeType: 'text/markdown',
+          sha256: f.sha256,
+        });
+        chunkBytes += f.content.length;
+      }
+
+      const nativeRes = await writeTextFilesToSafTreeNative(
+        folderUri,
+        chunk.map((c) => ({
+          relativePath: c.relativePath,
+          content: c.content,
+          mimeType: c.mimeType,
+        }))
+      );
+      if (!nativeRes) {
+        throw new Error('Native folder mirror is unavailable in this build.');
+      }
+      if (nativeRes.permissionLost) {
+        return { written: totalWritten + nativeRes.written, permissionLost: true };
+      }
+      totalWritten += nativeRes.written;
+      if (nativeRes.failed > 0) {
+        anyFailed = true;
+        lastError = nativeRes.error;
+      }
+      const succeededSet = nativeRes.writtenPaths
+        ? new Set(nativeRes.writtenPaths)
+        : nativeRes.failed === 0
+          ? new Set(chunk.map((c) => c.relativePath))
+          : new Set<string>();
+      for (const c of chunk) {
+        if (succeededSet.has(c.relativePath)) {
+          nextHashes[c.relativePath] = c.sha256;
+        }
+      }
+      if (i < changed.length) await yieldToUi();
     }
-    if (nativeRes.permissionLost) {
-      return { written: nativeRes.written, permissionLost: true };
+
+    if (anyFailed && totalWritten === 0) {
+      throw new Error(lastError || 'Could not write Markdown files to folder.');
     }
-    if (nativeRes.failed > 0 && nativeRes.written === 0) {
-      throw new Error(nativeRes.error || 'Could not write Markdown files to folder.');
+
+    if (stalePaths.length > 0 && !anyFailed) {
+      await deleteFilesFromSafTreeNative(folderUri, stalePaths).catch(() => null);
+      for (const sp of stalePaths) delete nextHashes[sp];
     }
-    if (nativeRes.failed === 0) {
-      const nextHashes = { ...prevHashes };
-      for (const f of changed) nextHashes[f.relativePath] = f.sha256;
-      persistKey(KEYS.localHashesJson, JSON.stringify(nextHashes));
-    }
-    return { written: nativeRes.written, permissionLost: false };
+
+    cachedLocalHashes = nextHashes;
+    cachedLocalHashesFolderUri = folderUri;
+    metaOut.push([KEYS.localHashesJson, JSON.stringify(nextHashes)]);
+    return { written: totalWritten, permissionLost: false };
   }
 
-  // iOS / standard `file://` directory path
+  // iOS / standard `file://` directory path (with verifiedDirs cache)
   const base = folderUri.endsWith('/') ? folderUri : `${folderUri}/`;
   let written = 0;
   const nextHashes = { ...prevHashes };
   for (let i = 0; i < changed.length; i++) {
     if (i > 0 && i % 4 === 0) {
-      await yieldToUi(16);
+      await yieldToUi();
     }
     const f = changed[i];
     const dest = `${base}${f.relativePath}`;
     const parentDir = dest.slice(0, dest.lastIndexOf('/') + 1);
-    if (parentDir) {
+    if (parentDir && !verifiedLocalDirs.has(parentDir)) {
       const info = await FileSystem.getInfoAsync(parentDir);
       if (!info.exists) {
         await FileSystem.makeDirectoryAsync(parentDir, { intermediates: true });
       }
+      verifiedLocalDirs.add(parentDir);
     }
     await FileSystem.writeAsStringAsync(dest, f.content, {
       encoding: FileSystem.EncodingType.UTF8,
@@ -211,7 +596,15 @@ async function syncChangedFilesToLocalFolder(
     nextHashes[f.relativePath] = f.sha256;
     written += 1;
   }
-  persistKey(KEYS.localHashesJson, JSON.stringify(nextHashes));
+
+  for (const sp of stalePaths) {
+    await FileSystem.deleteAsync(`${base}${sp}`, { idempotent: true }).catch(() => {});
+    delete nextHashes[sp];
+  }
+
+  cachedLocalHashes = nextHashes;
+  cachedLocalHashesFolderUri = folderUri;
+  metaOut.push([KEYS.localHashesJson, JSON.stringify(nextHashes)]);
   return { written, permissionLost: false };
 }
 
@@ -312,7 +705,8 @@ async function upsertDriveMarkdownFile(params: {
 }
 
 async function syncChangedFilesToGoogleDrive(
-  allFiles: MarkdownVaultFile[]
+  changedCandidates: MarkdownVaultFile[],
+  metaOut: Array<[string, string | null]>
 ): Promise<{ written: number; skippedOffline: boolean }> {
   const net = await Network.getNetworkStateAsync().catch(() => null);
   if (net && net.isConnected === false) {
@@ -328,86 +722,114 @@ async function syncChangedFilesToGoogleDrive(
     {}
   );
 
-  const changed = allFiles.filter(
+  const changed = changedCandidates.filter(
     (f) => !fileCache[f.relativePath] || fileCache[f.relativePath].sha256 !== f.sha256
   );
   if (changed.length === 0) {
     return { written: 0, skippedOffline: false };
   }
 
-  const ensureDriveFolderPath = async (relDir: string): Promise<string> => {
-    if (!folderCache['']) {
-      folderCache[''] = await findOrCreateDriveFolder(DRIVE_ROOT_FOLDER_NAME, null);
-    }
-    if (!relDir) return folderCache[''];
-    if (folderCache[relDir]) return folderCache[relDir];
+  const inflightFolders = new Map<string, Promise<string>>();
+  const ensureDriveFolderPath = (relDir: string): Promise<string> => {
+    if (folderCache[relDir]) return Promise.resolve(folderCache[relDir]);
+    const pending = inflightFolders.get(relDir);
+    if (pending) return pending;
 
-    const parts = relDir.split('/').filter(Boolean);
-    let curPath = '';
-    let parentId = folderCache[''];
-    for (const part of parts) {
-      curPath = curPath ? `${curPath}/${part}` : part;
-      if (!folderCache[curPath]) {
-        folderCache[curPath] = await findOrCreateDriveFolder(part, parentId);
+    const p = (async () => {
+      if (!folderCache['']) {
+        folderCache[''] = await findOrCreateDriveFolder(DRIVE_ROOT_FOLDER_NAME, null);
       }
-      parentId = folderCache[curPath];
-    }
-    return parentId;
+      if (!relDir) return folderCache[''];
+      if (folderCache[relDir]) return folderCache[relDir];
+
+      const parts = relDir.split('/').filter(Boolean);
+      let curPath = '';
+      let parentId = folderCache[''];
+      for (const part of parts) {
+        curPath = curPath ? `${curPath}/${part}` : part;
+        if (!folderCache[curPath]) {
+          folderCache[curPath] = await findOrCreateDriveFolder(part, parentId);
+        }
+        parentId = folderCache[curPath];
+      }
+      return parentId;
+    })();
+    inflightFolders.set(relDir, p);
+    p.finally(() => inflightFolders.delete(relDir));
+    return p;
   };
 
   let written = 0;
-  try {
-    for (const f of changed) {
-      const slashIdx = f.relativePath.lastIndexOf('/');
-      const parentRel = slashIdx >= 0 ? f.relativePath.slice(0, slashIdx) : '';
-      const fileName = slashIdx >= 0 ? f.relativePath.slice(slashIdx + 1) : f.relativePath;
-      let parentFolderId = await ensureDriveFolderPath(parentRel);
+  let nextIdx = 0;
+  let firstError: unknown = null;
 
-      const existingId = fileCache[f.relativePath]?.fileId ?? null;
-      let fileId: string;
-      try {
-        fileId = await upsertDriveMarkdownFile({
-          name: fileName,
-          parentFolderId,
-          content: f.content,
-          existingFileId: existingId,
-        });
-      } catch (err) {
-        if ((err as { status?: number })?.status === 404) {
-          // Cached file or parent folder was deleted by user in Drive — recreate cleanly!
-          try {
+  const uploadOne = async (f: MarkdownVaultFile): Promise<void> => {
+    const slashIdx = f.relativePath.lastIndexOf('/');
+    const parentRel = slashIdx >= 0 ? f.relativePath.slice(0, slashIdx) : '';
+    const fileName = slashIdx >= 0 ? f.relativePath.slice(slashIdx + 1) : f.relativePath;
+    let parentFolderId = await ensureDriveFolderPath(parentRel);
+
+    const existingId = fileCache[f.relativePath]?.fileId ?? null;
+    let fileId: string;
+    try {
+      fileId = await upsertDriveMarkdownFile({
+        name: fileName,
+        parentFolderId,
+        content: f.content,
+        existingFileId: existingId,
+      });
+    } catch (err) {
+      if ((err as { status?: number })?.status === 404) {
+        try {
+          fileId = await upsertDriveMarkdownFile({
+            name: fileName,
+            parentFolderId,
+            content: f.content,
+            existingFileId: null,
+          });
+        } catch (parentErr) {
+          if ((parentErr as { status?: number })?.status === 404) {
+            for (const k of Object.keys(folderCache)) delete folderCache[k];
+            parentFolderId = await ensureDriveFolderPath(parentRel);
             fileId = await upsertDriveMarkdownFile({
               name: fileName,
               parentFolderId,
               content: f.content,
               existingFileId: null,
             });
-          } catch (parentErr) {
-            if ((parentErr as { status?: number })?.status === 404) {
-              for (const k of Object.keys(folderCache)) delete folderCache[k];
-              parentFolderId = await ensureDriveFolderPath(parentRel);
-              fileId = await upsertDriveMarkdownFile({
-                name: fileName,
-                parentFolderId,
-                content: f.content,
-                existingFileId: null,
-              });
-            } else {
-              throw parentErr;
-            }
+          } else {
+            throw parentErr;
           }
-        } else {
-          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
+
+    fileCache[f.relativePath] = { fileId, sha256: f.sha256 };
+    written += 1;
+  };
+
+  try {
+    const workers = Array.from(
+      { length: Math.min(DRIVE_UPLOAD_CONCURRENCY, changed.length) },
+      async () => {
+        while (nextIdx < changed.length && !firstError) {
+          const item = changed[nextIdx++];
+          try {
+            await uploadOne(item);
+          } catch (err) {
+            firstError = err;
+          }
         }
       }
-
-      fileCache[f.relativePath] = { fileId, sha256: f.sha256 };
-      written += 1;
-    }
+    );
+    await Promise.all(workers);
+    if (firstError) throw firstError;
   } finally {
     if (written > 0 || Object.keys(folderCache).length > 0) {
-      persistKey(KEYS.driveFoldersJson, JSON.stringify(folderCache));
-      persistKey(KEYS.driveFilesJson, JSON.stringify(fileCache));
+      metaOut.push([KEYS.driveFoldersJson, JSON.stringify(folderCache)]);
+      metaOut.push([KEYS.driveFilesJson, JSON.stringify(fileCache)]);
     }
   }
   return { written, skippedOffline: false };
@@ -428,18 +850,23 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
   dirty: false,
 
   async load() {
+    ensureMirrorCacheForDb(getDatabase());
     const [
       localFolderUri,
       savedLabel,
       rawDriveEnabled,
       rawLastSynced,
       rawDirty,
+      rawWatermark,
+      rawUnitWms,
     ] = await Promise.all([
       readKey(KEYS.localFolderUri),
       readKey(KEYS.localFolderLabel),
       readKey(KEYS.driveEnabled),
       readKey(KEYS.lastSyncedAt),
       readKey(KEYS.dirty),
+      readKey(KEYS.watermark),
+      readKey(KEYS.unitWatermarksJson),
     ]);
 
     let localFolderLabel = savedLabel;
@@ -453,6 +880,11 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
     const parsedLast = rawLastSynced ? Number(rawLastSynced) : null;
     const lastSyncedAt = parsedLast !== null && Number.isFinite(parsedLast) ? parsedLast : null;
     const dirty = rawDirty === 'true';
+    cachedSyncedWatermarkKey = rawWatermark;
+    cachedUnitWatermarks = safeParseJson<Record<string, string>>(rawUnitWms, {});
+    if (rawWatermark) {
+      cachedSyncedDestSig = `${localFolderUri ?? ''}|${driveMirrorEnabled ? '1' : '0'}`;
+    }
 
     set({
       loaded: true,
@@ -480,10 +912,20 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
       if (!dir?.uri) return false;
       const nativeName = await getSafTreeDisplayNameNative(dir.uri).catch(() => null);
       const label = nativeName || fallbackFolderLabel(dir.uri);
-      persistKey(KEYS.localFolderUri, dir.uri);
-      persistKey(KEYS.localFolderLabel, label);
-      persistKey(KEYS.localHashesJson, null); // Fresh folder -> write full vault once
-      persistKey(KEYS.dirty, 'true');
+      cachedLocalHashes = {};
+      cachedLocalHashesFolderUri = dir.uri;
+      cachedSyncedWatermarkKey = null;
+      cachedSyncedDestSig = null;
+      cachedUnitWatermarks = {};
+      verifiedLocalDirs.clear();
+      await persistMirrorMetadataBatch([
+        [KEYS.localFolderUri, dir.uri],
+        [KEYS.localFolderLabel, label],
+        [KEYS.localHashesJson, null],
+        [KEYS.watermark, null],
+        [KEYS.unitWatermarksJson, null],
+        [KEYS.dirty, 'true'],
+      ]);
       set({
         localFolderUri: dir.uri,
         localFolderLabel: label,
@@ -502,9 +944,17 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
   },
 
   async disconnectLocalFolder() {
-    persistKey(KEYS.localFolderUri, null);
-    persistKey(KEYS.localFolderLabel, null);
-    persistKey(KEYS.localHashesJson, null);
+    cachedLocalHashes = null;
+    cachedLocalHashesFolderUri = null;
+    cachedSyncedWatermarkKey = null;
+    cachedSyncedDestSig = null;
+    verifiedLocalDirs.clear();
+    await persistMirrorMetadataBatch([
+      [KEYS.localFolderUri, null],
+      [KEYS.localFolderLabel, null],
+      [KEYS.localHashesJson, null],
+      [KEYS.watermark, null],
+    ]);
     set({
       localFolderUri: null,
       localFolderLabel: null,
@@ -517,8 +967,13 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
     set({ lastError: null });
     if (enabled) {
       await requestGoogleDriveFileMirrorScope();
-      persistKey(KEYS.driveEnabled, 'true');
-      persistKey(KEYS.dirty, 'true');
+      cachedSyncedWatermarkKey = null;
+      cachedSyncedDestSig = null;
+      await persistMirrorMetadataBatch([
+        [KEYS.driveEnabled, 'true'],
+        [KEYS.watermark, null],
+        [KEYS.dirty, 'true'],
+      ]);
       set({ driveMirrorEnabled: true, dirty: true });
       await get().syncNow();
     } else {
@@ -550,12 +1005,17 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
     const state = get();
     if (!state.localFolderUri && !state.driveMirrorEnabled) return;
     if (!options.force && !state.dirty) return;
-    if (
-      !options.force &&
-      state.lastSyncedAt &&
-      Date.now() - state.lastSyncedAt < MIRROR_THROTTLE_MS
-    ) {
-      return;
+    if (!options.force && state.lastSyncedAt) {
+      const elapsed = Date.now() - state.lastSyncedAt;
+      if (elapsed < MIRROR_THROTTLE_MS) {
+        if (!throttleRetryTimer) {
+          throttleRetryTimer = setTimeout(() => {
+            throttleRetryTimer = null;
+            void get().runAutoMirrorIfDue();
+          }, Math.max(1000, MIRROR_THROTTLE_MS - elapsed));
+        }
+        return;
+      }
     }
     await get().syncNow().catch(() => {});
   },
@@ -566,28 +1026,91 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
     if (!state.localFolderUri && !state.driveMirrorEnabled) {
       return { writtenLocal: 0, writtenDrive: 0 };
     }
+    const db = getDatabase();
+    if (!db) return { writtenLocal: 0, writtenDrive: 0 };
+    ensureMirrorCacheForDb(db);
 
     mirrorInFlight = true;
-    set({ status: 'syncing', lastError: null });
+    const destSig = `${state.localFolderUri ?? ''}|${state.driveMirrorEnabled ? '1' : '0'}`;
     try {
-      const [collected, bookLookup] = await Promise.all([
-        collectLocalDurableState({
-          includePersonalFiles: false,
-          includeDiaryMedia: false,
-          excludeGoogleDriveSyncedBooks: true,
-        }),
-        loadBookTitleLookup(),
-      ]);
+      // 1. Ultra-fast indexed watermark pre-check (0 SCANs, <1ms!)
+      const watermark = await computeMirrorWatermark(db);
+      const localHashesReady =
+        !state.localFolderUri ||
+        (cachedLocalHashes !== null &&
+          cachedLocalHashesFolderUri === state.localFolderUri &&
+          Object.keys(cachedLocalHashes).length > 0);
+      if (
+        cachedSyncedWatermarkKey === watermark.key &&
+        cachedSyncedDestSig === destSig &&
+        localHashesReady &&
+        !state.dirty
+      ) {
+        return { writtenLocal: 0, writtenDrive: 0 };
+      }
 
-      await yieldToUi(16);
+      set({ status: 'syncing', lastError: null });
 
-      const vault = buildMarkdownVaultFiles(collected.state, {
+      // 2. Warm delta path when ONLY journal_segments.updated_at advanced
+      let mirrorState: BackupDurableState;
+      let bookLookup: Record<string, { title: string; author?: string | null }>;
+      if (
+        cachedMirrorState &&
+        cachedWatermark &&
+        cachedWatermark.otherKey === watermark.otherKey &&
+        watermark.segMax > cachedWatermark.segMax
+      ) {
+        const deltaSegs = await db.getAllAsync<BackupJournalSegment>(
+          `SELECT id, journal_id, page_id, created_at, updated_at, segment_type, text, position_index, parent_date, starred, deleted_at
+           FROM journal_segments
+           WHERE updated_at > ?
+           ORDER BY updated_at ASC;`,
+          [cachedWatermark.segMax]
+        );
+        if (deltaSegs.length > 0) {
+          const idxById = new Map<string, number>();
+          for (let i = 0; i < cachedMirrorState.journalSegments.length; i++) {
+            idxById.set(cachedMirrorState.journalSegments[i].id, i);
+          }
+          for (const seg of deltaSegs) {
+            const existingIdx = idxById.get(seg.id);
+            if (existingIdx !== undefined) {
+              cachedMirrorState.journalSegments[existingIdx] = seg;
+            } else {
+              idxById.set(seg.id, cachedMirrorState.journalSegments.length);
+              cachedMirrorState.journalSegments.push(seg);
+            }
+          }
+        }
+        mirrorState = cachedMirrorState;
+        bookLookup = cachedBookLookup;
+      } else if (
+        cachedMirrorState &&
+        cachedWatermark &&
+        cachedWatermark.key === watermark.key
+      ) {
+        mirrorState = cachedMirrorState;
+        bookLookup = cachedBookLookup;
+      } else {
+        const [collectedState, lookup] = await Promise.all([
+          collectMarkdownMirrorState(db),
+          loadBookTitleLookup(),
+        ]);
+        mirrorState = collectedState;
+        bookLookup = lookup;
+        cachedMirrorState = mirrorState;
+        cachedBookLookup = bookLookup;
+        await yieldToUi();
+      }
+
+      const prevWms = cachedSyncedDestSig === destSig ? cachedUnitWatermarks : undefined;
+      const incremental = await buildMarkdownVaultFilesIncrementalAsync(mirrorState, {
         includeMediaLinks: false,
         bookLookup,
+        prevUnitWatermarks: prevWms,
       });
 
-      await yieldToUi(16);
-
+      const metaUpdates: Array<[string, string | null]> = [];
       let writtenLocal = 0;
       let writtenDrive = 0;
       let skippedDriveOffline = false;
@@ -598,7 +1121,9 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
         try {
           const res = await syncChangedFilesToLocalFolder(
             state.localFolderUri,
-            vault.files
+            incremental.changedFiles,
+            incremental.allExpectedPaths,
+            metaUpdates
           );
           writtenLocal = res.written;
           localPermissionLost = res.permissionLost;
@@ -614,7 +1139,10 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
 
       if (state.driveMirrorEnabled) {
         try {
-          const res = await syncChangedFilesToGoogleDrive(vault.files);
+          const res = await syncChangedFilesToGoogleDrive(
+            incremental.changedFiles,
+            metaUpdates
+          );
           writtenDrive = res.written;
           skippedDriveOffline = res.skippedOffline;
         } catch (err) {
@@ -626,9 +1154,20 @@ export const useMarkdownMirrorStore = create<MarkdownMirrorState>((set, get) => 
 
       const fullySynced = errors.length === 0 && !skippedDriveOffline;
       const now = Date.now();
+      cachedWatermark = watermark;
       if (fullySynced) {
-        persistKey(KEYS.lastSyncedAt, String(now));
-        persistKey(KEYS.dirty, 'false');
+        cachedSyncedWatermarkKey = watermark.key;
+        cachedSyncedDestSig = destSig;
+        cachedUnitWatermarks = incremental.nextUnitWatermarks;
+        metaUpdates.push([KEYS.watermark, watermark.key]);
+        if (incremental.changedFiles.length > 0 || !prevWms) {
+          metaUpdates.push([KEYS.unitWatermarksJson, JSON.stringify(incremental.nextUnitWatermarks)]);
+        }
+        metaUpdates.push([KEYS.lastSyncedAt, String(now)]);
+        metaUpdates.push([KEYS.dirty, 'false']);
+      }
+      if (metaUpdates.length > 0) {
+        await persistMirrorMetadataBatch(metaUpdates);
       }
 
       set({

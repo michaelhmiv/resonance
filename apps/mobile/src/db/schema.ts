@@ -787,6 +787,74 @@ export const MIGRATIONS: Migration[] = [
         ON pinned_echoes (source_id, target_id);
     `,
   },
+  {
+    version: 14,
+    description: 'Wave 2 scale efficiency indexes: patterns, mirror watermarks, library sorting, partial deleted_at & backup hash cache',
+    sql: `
+      DROP INDEX IF EXISTS idx_segments_deleted;
+      CREATE INDEX IF NOT EXISTS idx_segments_deleted
+        ON journal_segments (deleted_at)
+        WHERE deleted_at IS NOT NULL;
+
+      CREATE INDEX IF NOT EXISTS idx_segments_live_type_parent_created
+        ON journal_segments (segment_type, parent_date DESC, created_at DESC)
+        WHERE deleted_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_segments_updated
+        ON journal_segments (updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_journals_updated
+        ON journals (updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_sections_updated
+        ON journal_sections (updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_pages_updated
+        ON journal_pages (updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_highlights_created
+        ON highlights (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_highlights_note_updated
+        ON highlights (note_updated_at DESC)
+        WHERE note_updated_at IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_highlights_updated
+        ON highlights (updated_at DESC)
+        WHERE updated_at IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_highlights_effective_updated
+        ON highlights (COALESCE(note_updated_at, updated_at, created_at) DESC);
+      CREATE INDEX IF NOT EXISTS idx_annotations_created
+        ON annotations (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_bookmarks_created
+        ON bookmarks (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_diary_people_created
+        ON diary_people (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_diary_media_updated
+        ON diary_media (updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_sync_tombstones_deleted
+        ON sync_tombstones (deleted_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_resonance_events_created
+        ON resonance_events (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_resonance_nodes_active_updated
+        ON resonance_nodes (status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_resonance_edges_state_seen
+        ON resonance_edges (state, last_seen_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_theme_snapshots_status_created
+        ON theme_snapshots (status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_jsv_model_updated
+        ON journal_segment_vectors (model_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_books_type
+        ON books (type, id);
+      CREATE INDEX IF NOT EXISTS idx_personal_books_updated
+        ON personal_books (updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_passage_vectors_book_model_pid
+        ON passage_vectors (book_id, model_id, passage_id);
+      CREATE INDEX IF NOT EXISTS idx_passages_book_chunk
+        ON passages (book_id, chunk_id);
+
+      CREATE TABLE IF NOT EXISTS backup_file_hash_cache (
+        local_path TEXT PRIMARY KEY,
+        byte_size INTEGER NOT NULL,
+        mtime_ms INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 /** The current target schema version (max across migrations). */

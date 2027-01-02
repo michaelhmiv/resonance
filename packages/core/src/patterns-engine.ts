@@ -291,12 +291,24 @@ function cleanExcerpt(text: unknown, max = 160): string {
   return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
 }
 
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+] as const;
+
 function formatShortDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
+  if (dateStr.length >= 10 && dateStr[4] === '-' && dateStr[7] === '-') {
+    const m = Number(dateStr.slice(5, 7));
+    const d = Number(dateStr.slice(8, 10));
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${SHORT_MONTHS[m - 1]} ${d}`;
+    }
+  }
   try {
     const d = new Date(`${dateStr.slice(0, 10)}T00:00:00Z`);
     if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
   } catch {
     return dateStr;
   }
@@ -528,6 +540,45 @@ export function summarizeCalendarDays(
   return Array.from(days.values());
 }
 
+export function buildPatternDaySummary(
+  raw: ConcordanceRawInput,
+  date: string,
+): PatternDaySummary {
+  const day: PatternDaySummary = { date, counts: emptyActivityCounts(), dotTypes: [] };
+  const addDot = (type: PatternActivityType) => {
+    day.counts[type] += 1;
+    if (!day.dotTypes.includes(type)) day.dotTypes.push(type);
+  };
+  for (const row of raw.journal) {
+    if (normalizePatternDate(row.created_at) === date) addDot('journal');
+  }
+  for (const row of raw.reading) {
+    if (normalizePatternDate(row.created_at) === date) addDot('reading');
+  }
+  for (const row of raw.highlights) {
+    if (normalizePatternDate(row.created_at) === date) addDot('highlight');
+    if (row.note_text && normalizePatternDate(row.note_updated_at ?? row.updated_at) === date) {
+      addDot('note');
+    }
+  }
+  for (const row of raw.bookmarks) {
+    if (normalizePatternDate(row.created_at) === date) addDot('bookmark');
+  }
+  for (const row of raw.events) {
+    if (
+      String(row.event_type ?? '').startsWith('resonance.') &&
+      normalizePatternDate(row.occurred_at ?? row.created_at) === date
+    ) {
+      addDot('echo');
+    }
+  }
+  for (const row of raw.edges) {
+    if (row.state === 'dismissed' || row.state === 'dormant') continue;
+    if (normalizePatternDate(row.last_seen_at ?? row.created_at) === date) addDot('echo');
+  }
+  return day;
+}
+
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'has', 'had', 'was', 'were',
   'are', 'but', 'not', 'you', 'your', 'his', 'her', 'their', 'our', 'into', 'about', 'feel',
@@ -538,12 +589,18 @@ const STOP_WORDS = new Set([
   'going', 'trying', 'after', 'before', 'every', 'other', 'around', 'myself', 'without',
 ]);
 
+const TOKEN_RE = /[a-z0-9]{4,}/g;
+
 function extractTokens(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 3 && !STOP_WORDS.has(w));
+  const lower = text.toLowerCase();
+  const out: string[] = [];
+  TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOKEN_RE.exec(lower)) !== null) {
+    const w = m[0];
+    if (!STOP_WORDS.has(w)) out.push(w);
+  }
+  return out;
 }
 
 function buildThemes(
@@ -558,7 +615,7 @@ function buildThemes(
       : Array.isArray(meta?.evidence)
         ? (meta.evidence as unknown[])
         : parseJsonSafe<unknown[]>(row.evidence, []);
-    const evidence: PatternEvidence[] = evidenceRaw.slice(0, 8).map((item: any) => ({
+    const evidence: PatternEvidence[] = evidenceRaw.slice(0, 6).map((item: any) => ({
       type: evidenceTypeFromRaw(item?.source_type),
       id: normalizeSourceItemId(item?.source_id ?? item?.source_node_id) ?? undefined,
       date: normalizePatternDate(item?.seen_at ?? item?.created_at) ?? undefined,
@@ -586,13 +643,24 @@ function buildThemes(
   }
 
   // Multi-source fallback across journal entries + highlight notes
-  const buckets = new Map<string, PatternEvidence[]>();
+  const buckets = new Map<string, { count: number; evidence: PatternEvidence[] }>();
   const addText = (text: string, ev: PatternEvidence) => {
-    const words = extractTokens(text).filter((w) => w.length > 4);
-    for (const word of new Set(words.slice(0, 60))) {
-      const list = buckets.get(word) ?? [];
-      list.push(ev);
-      buckets.set(word, list);
+    const words = extractTokens(text);
+    const seen = new Set<string>();
+    let kept = 0;
+    for (let i = 0; i < words.length && kept < 60; i++) {
+      const word = words[i];
+      if (word.length <= 4) continue;
+      kept += 1;
+      if (seen.has(word)) continue;
+      seen.add(word);
+      const entry = buckets.get(word);
+      if (entry) {
+        entry.count += 1;
+        if (entry.evidence.length < 6) entry.evidence.push(ev);
+      } else {
+        buckets.set(word, { count: 1, evidence: [ev] });
+      }
     }
   };
 
@@ -619,17 +687,17 @@ function buildThemes(
   }
 
   return Array.from(buckets.entries())
-    .filter(([, evidence]) => evidence.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .filter(([, b]) => b.count >= 2)
+    .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .slice(0, 4)
-    .map(([label, evidence], index) => ({
+    .map(([label, b], index) => ({
       id: `fallback-theme-${index}-${label}`,
       label,
       summary: `Several traces touched on ${label}.`,
-      confidence: Math.min(0.85, 0.3 + evidence.length * 0.12),
-      evidenceCount: evidence.length,
+      confidence: Math.min(0.85, 0.3 + b.count * 0.12),
+      evidenceCount: b.count,
       dateRange: { start, end },
-      evidence: evidence.slice(0, 6),
+      evidence: b.evidence,
     }));
 }
 
@@ -1169,7 +1237,9 @@ function buildBookshelf(
     primaryBookId: string;
     bookIds: Set<string>;
     author: string;
+    authorLower: string;
     spineLabel: string;
+    spineLabelLower: string;
     primaryWork: string;
     groupId: string;
     worksCount: number;
@@ -1198,7 +1268,9 @@ function buildBookshelf(
         primaryBookId: v.id,
         bookIds: new Set([v.id]),
         author: authorName,
+        authorLower: authorName.toLowerCase(),
         spineLabel,
+        spineLabelLower: authorKey,
         primaryWork: (v.title ?? authorName).trim(),
         groupId: classifyLiteratureGroup(v.packageId, v.era, v.source),
         worksCount: 1,
@@ -1213,21 +1285,28 @@ function buildBookshelf(
     }
   }
 
+  const voiceGroupsList = Array.from(voiceGroupsByAuthor.values());
+  const voiceRefMemo = new Map<string, VoiceGroupEntry | null>();
+
   const findVoiceGroup = (bookId?: string | null, ref?: string | null) => {
     if (bookId) {
       const direct = voiceGroupByBookId.get(bookId);
       if (direct) return direct;
     }
     if (ref) {
+      const cached = voiceRefMemo.get(ref);
+      if (cached !== undefined) return cached;
       const lower = ref.toLowerCase();
-      for (const g of voiceGroupsByAuthor.values()) {
-        if (
-          lower.includes(g.spineLabel.toLowerCase()) ||
-          lower.includes(g.author.toLowerCase())
-        ) {
-          return g;
+      let matched: VoiceGroupEntry | null = null;
+      for (let i = 0; i < voiceGroupsList.length; i++) {
+        const g = voiceGroupsList[i];
+        if (lower.includes(g.spineLabelLower) || lower.includes(g.authorLower)) {
+          matched = g;
+          break;
         }
       }
+      if (voiceRefMemo.size < 512) voiceRefMemo.set(ref, matched);
+      return matched;
     }
     return null;
   };
@@ -1479,11 +1558,14 @@ export function buildConcordanceSummary(input: {
   timeframeRaw: ConcordanceRawInput;
   calendarWindow: { start: string; end: string };
   timeframe: PatternTimeframe;
+  cachedCalendarDays?: PatternDaySummary[];
 }): PatternsSummary {
-  const { calendarRaw, timeframeRaw, calendarWindow, timeframe } = input;
+  const { calendarRaw, timeframeRaw, calendarWindow, timeframe, cachedCalendarDays } = input;
   const tfWindow = resolveTimeframeWindow(timeframe);
 
-  const days = summarizeCalendarDays(calendarRaw, calendarWindow.start, calendarWindow.end);
+  const days =
+    cachedCalendarDays ??
+    summarizeCalendarDays(calendarRaw, calendarWindow.start, calendarWindow.end);
   const resolvedEdges = resolveEdges(timeframeRaw);
   const { bookshelf, visitedBibleBooks, visitedVoiceIds } = buildBookshelf(
     timeframeRaw,
@@ -1495,7 +1577,10 @@ export function buildConcordanceSummary(input: {
   const returned = buildReturnedTo(timeframeRaw);
   const themes = buildThemes(timeframeRaw, tfWindow.start, tfWindow.end);
   const trails = buildTrails(findingYou, themes, returned, timeframeRaw);
-  const noteCount = timeframeRaw.highlights.filter((h) => h.note_text).length;
+  let noteCount = 0;
+  for (let i = 0; i < timeframeRaw.highlights.length; i++) {
+    if (timeframeRaw.highlights[i].note_text) noteCount += 1;
+  }
 
   return {
     window: calendarWindow,
@@ -1549,11 +1634,7 @@ export function buildConcordanceDayDetail(input: {
     (r) => normalizePatternDate(r.created_at) === date,
   );
 
-  const daySummary = summarizeCalendarDays(contextRaw, date, date)[0] ?? {
-    date,
-    counts: emptyActivityCounts(),
-    dotTypes: [],
-  };
+  const daySummary = buildPatternDaySummary(contextRaw, date);
 
   const journal: JournalDayItem[] = dayJournalRows.map((row) => ({
     id: String(row.id),
@@ -1719,22 +1800,30 @@ export function buildBookBridgesFromData(input: {
   const resolvedEdges = resolveEdges(raw);
   const items: BookBridgeItem[] = [];
 
+  const targetBibleName = kind === 'bible' ? (parseBibleBookName(id) ?? id) : null;
+  const lowerTitle = title.toLowerCase();
+  const lowerSpineTitle = shortAuthorSpineLabel(title).toLowerCase();
+  const lowerId = id.toLowerCase();
+  const lowerBookId = bookId.toLowerCase();
+
   const matchesBook = (ref?: string | null, rowBookId?: string | null): boolean => {
     if (kind === 'bible') {
-      const targetName = parseBibleBookName(id) ?? id;
       return (
-        parseBibleBookName(ref) === targetName ||
-        parseBibleBookName(rowBookId) === targetName
+        parseBibleBookName(ref) === targetBibleName ||
+        parseBibleBookName(rowBookId) === targetBibleName
       );
     }
-    const lowerTitle = title.toLowerCase();
-    const lowerId = id.toLowerCase();
-    const lowerBookId = bookId.toLowerCase();
-    if (rowBookId && (rowBookId.toLowerCase() === lowerBookId || rowBookId.toLowerCase() === lowerId)) {
-      return true;
+    if (rowBookId) {
+      const lowerRowBookId = rowBookId.toLowerCase();
+      if (lowerRowBookId === lowerBookId || lowerRowBookId === lowerId) {
+        return true;
+      }
     }
-    if (ref && (ref.toLowerCase().includes(lowerTitle) || ref.toLowerCase().includes(shortAuthorSpineLabel(title).toLowerCase()))) {
-      return true;
+    if (ref) {
+      const lowerRef = ref.toLowerCase();
+      if (lowerRef.includes(lowerTitle) || lowerRef.includes(lowerSpineTitle)) {
+        return true;
+      }
     }
     return false;
   };
@@ -1883,29 +1972,56 @@ export function buildBookBridgesFromData(input: {
       }> = [];
 
       const existingRefs = new Set(items.map((it) => it.ref.toLowerCase()));
+      const tokenToDocs = new Map<string, number[]>();
+      const docTokenSizes = new Uint16Array(userDocs.length);
+      for (let dIdx = 0; dIdx < userDocs.length; dIdx++) {
+        const toks = userDocs[dIdx].tokens;
+        docTokenSizes[dIdx] = toks.size;
+        for (const t of toks) {
+          const list = tokenToDocs.get(t);
+          if (list) list.push(dIdx);
+          else tokenToDocs.set(t, [dIdx]);
+        }
+      }
+
+      const overlapCounts = new Uint16Array(userDocs.length);
+      const touchedDocs: number[] = [];
 
       for (const p of bookPassages) {
         if (existingRefs.has(p.ref.toLowerCase())) continue;
-        const pTokens = new Set(extractTokens(p.text));
-        if (pTokens.size === 0) continue;
+        const rawToks = extractTokens(p.text);
+        if (rawToks.length === 0) continue;
+        const pTokens = new Set(rawToks);
+        const pSize = pTokens.size;
+        if (pSize === 0) continue;
+
+        touchedDocs.length = 0;
+        for (const t of pTokens) {
+          const docsForTok = tokenToDocs.get(t);
+          if (!docsForTok) continue;
+          for (let k = 0; k < docsForTok.length; k++) {
+            const dIdx = docsForTok[k];
+            if (overlapCounts[dIdx] === 0) touchedDocs.push(dIdx);
+            overlapCounts[dIdx] += 1;
+          }
+        }
+        if (touchedDocs.length === 0) continue;
 
         let bestScore = 0;
-        let bestDoc = userDocs[0];
-        for (const doc of userDocs) {
-          let overlap = 0;
-          for (const t of doc.tokens) {
-            if (pTokens.has(t)) overlap += 1;
-          }
-          if (overlap === 0) continue;
-          const score = overlap / Math.sqrt(doc.tokens.size * pTokens.size);
-          if (score > bestScore) {
+        let bestDocIdx = 0;
+        for (let k = 0; k < touchedDocs.length; k++) {
+          const dIdx = touchedDocs[k];
+          const overlap = overlapCounts[dIdx];
+          overlapCounts[dIdx] = 0;
+          const score = overlap / Math.sqrt(docTokenSizes[dIdx] * pSize);
+          if (score > bestScore || (score === bestScore && dIdx < bestDocIdx)) {
             bestScore = score;
-            bestDoc = doc;
+            bestDocIdx = dIdx;
           }
         }
 
         if (bestScore > 0.04) {
-          scored.push({ passage: p, score: bestScore, bestDoc });
+          scored.push({ passage: p, score: bestScore, bestDoc: userDocs[bestDocIdx] });
         }
       }
 

@@ -80,6 +80,7 @@ function safeFromCodePoint(cp: number): string {
 
 /** Single-pass, code-point-safe HTML/XML entity decoder (never double-unescapes). */
 export function decodeHtmlEntities(input: string): string {
+  if (!input.includes('&')) return input;
   return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (_m, ent: string) => {
     if (ent.startsWith('#x') || ent.startsWith('#X')) {
       const cp = parseInt(ent.slice(2), 16);
@@ -206,8 +207,28 @@ export function formatAuxiliarySummary(
   return `Separated ${total} auxiliary apparatus file${total === 1 ? '' : 's'} (${parts.join(', ')}) from main reading chapters.`;
 }
 
+function containsAsciiCI(haystack: string, needleLower: string): boolean {
+  const nLen = needleLower.length;
+  const limit = haystack.length - nLen;
+  if (limit < 0) return false;
+  const first = needleLower.charCodeAt(0);
+  outer: for (let i = 0; i <= limit; i++) {
+    let c = haystack.charCodeAt(i);
+    if (c >= 65 && c <= 90) c += 32;
+    if (c !== first) continue;
+    for (let j = 1; j < nLen; j++) {
+      let cj = haystack.charCodeAt(i + j);
+      if (cj >= 65 && cj <= 90) cj += 32;
+      if (cj !== needleLower.charCodeAt(j)) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
 /** Strip EPUB 3 pop-up `<aside epub:type="footnote|endnote|rearnote|note">` blocks from HTML body. */
 export function stripEpubAsideNotes(bodyHtml: string): string {
+  if (!containsAsciiCI(bodyHtml, '<aside')) return bodyHtml;
   return bodyHtml.replace(
     /<aside\b[^>]*epub:type\s*=\s*["'][^"']*\b(?:footnote|endnote|rearnote|note)\b[^"']*["'][^>]*>[\s\S]*?<\/aside>/gi,
     ' '
@@ -219,6 +240,7 @@ export function stripEpubAsideNotes(bodyHtml: string): string {
  * nested `<span>` elements cleanly so non-greedy regexes cannot leave dangling tags.
  */
 function stripBalancedSpanByClass(html: string, classRe: RegExp): string {
+  if (!containsAsciiCI(html, '<span')) return html;
   const openRe = /<span\b([^>]*)>/gi;
   let result = '';
   let cursor = 0;
@@ -279,31 +301,45 @@ export function extractInlineTextAndSpans(rawInnerHtml: string): {
   text: string;
   spans: InlineSpan[];
 } {
-  const withoutCrossrefs = stripBalancedSpanByClass(rawInnerHtml, /crossref/i);
+  if (!rawInnerHtml.includes('<')) {
+    const decoded = rawInnerHtml.includes('&')
+      ? decodeHtmlEntities(rawInnerHtml)
+      : rawInnerHtml;
+    return { text: collapseWs(decoded), spans: [] };
+  }
 
-  const cleaned = withoutCrossrefs
-    .replace(
-      /<a\b[^>]*epub:type\s*=\s*["'][^"']*\bnoteref\b[^"']*["'][^>]*>[\s\S]*?<\/a>/gi,
-      ''
-    )
-    .replace(
-      /<a\b[^>]*href\s*=\s*["'][^"']*(?:footnotes?|crossrefs?|studynotes?|endnotes?)[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
-      (full, inner: string) => {
-        // Strip short apparatus markers (`[†]`, `[^]`, `a`, `1`, `*`, `Note 1`)
-        // while preserving genuine multi-word prose links.
-        const visible = collapseWs(decodeHtmlEntities(inner.replace(/<[^>]+>/g, '')));
-        if (!visible) return '';
-        if (visible.length <= 10 && !(/\s/.test(visible) && visible.length > 6)) {
-          return '';
+  const withoutCrossrefs = containsAsciiCI(rawInnerHtml, 'crossref')
+    ? stripBalancedSpanByClass(rawInnerHtml, /crossref/i)
+    : rawInnerHtml;
+
+  let cleaned = withoutCrossrefs;
+  if (containsAsciiCI(cleaned, '<a')) {
+    cleaned = cleaned
+      .replace(
+        /<a\b[^>]*epub:type\s*=\s*["'][^"']*\bnoteref\b[^"']*["'][^>]*>[\s\S]*?<\/a>/gi,
+        ''
+      )
+      .replace(
+        /<a\b[^>]*href\s*=\s*["'][^"']*(?:footnotes?|crossrefs?|studynotes?|endnotes?)[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
+        (full, inner: string) => {
+          // Strip short apparatus markers (`[†]`, `[^]`, `a`, `1`, `*`, `Note 1`)
+          // while preserving genuine multi-word prose links.
+          const visible = collapseWs(decodeHtmlEntities(inner.replace(/<[^>]+>/g, '')));
+          if (!visible) return '';
+          if (visible.length <= 10 && !(/\s/.test(visible) && visible.length > 6)) {
+            return '';
+          }
+          return full;
         }
-        return full;
-      }
-    )
-    .replace(
-      /<a\b[^>]*href\s*=\s*["'][^"']*#hs\d+[^"']*["'][^>]*>\s*\[\^\]\s*<\/a>/gi,
-      ''
-    )
-    .replace(/<br\s*\/?>/gi, '\n');
+      )
+      .replace(
+        /<a\b[^>]*href\s*=\s*["'][^"']*#hs\d+[^"']*["'][^>]*>\s*\[\^\]\s*<\/a>/gi,
+        ''
+      );
+  }
+  if (containsAsciiCI(cleaned, '<br')) {
+    cleaned = cleaned.replace(/<br\s*\/?>/gi, '\n');
+  }
 
   const tokenRe = /<(\/?)(em|i|strong|b|sup|span)\b([^>]*)>|<[^>]+>/gi;
   let out = '';
@@ -767,38 +803,44 @@ export function extractPdfOutlines(
   bytes: Uint8Array,
   inflateFn?: (src: Uint8Array, maxBytes?: number) => Uint8Array
 ): TocEntry[] {
+  const hasOutlines = findAsciiSequence(bytes, '/Outlines') >= 0;
+  const hasObjStm = inflateFn ? findAsciiSequence(bytes, '/ObjStm') >= 0 : false;
+  if (!hasOutlines && !hasObjStm) return [];
+
   const nodes = new Map<string, PdfOutlineNode>();
   let rootObjId: string | null = null;
 
   const maxScan = 4 * 1024 * 1024;
-  if (bytes.length <= maxScan) {
-    rootObjId = collectOutlineNodesFromText(decodeLatin1Window(bytes), nodes);
-  } else {
-    const headRoot = collectOutlineNodesFromText(
-      decodeLatin1Window(bytes.subarray(0, 1024 * 1024)),
-      nodes
-    );
-    const tailRoot = collectOutlineNodesFromText(
-      decodeLatin1Window(bytes.subarray(bytes.length - 2 * 1024 * 1024)),
-      nodes
-    );
-    rootObjId = tailRoot ?? headRoot;
+  if (hasOutlines) {
+    if (bytes.length <= maxScan) {
+      rootObjId = collectOutlineNodesFromText(decodeLatin1Window(bytes), nodes);
+    } else {
+      const headRoot = collectOutlineNodesFromText(
+        decodeLatin1Window(bytes.subarray(0, 1024 * 1024)),
+        nodes
+      );
+      const tailRoot = collectOutlineNodesFromText(
+        decodeLatin1Window(bytes.subarray(bytes.length - 2 * 1024 * 1024)),
+        nodes
+      );
+      rootObjId = tailRoot ?? headRoot;
 
-    // If `/Outlines` lives in the middle of a large (>4 MB) PDF, decode a targeted window around it
-    if (!rootObjId) {
-      const midIdx = findAsciiSequence(bytes, '/Outlines', 1024 * 1024);
-      if (midIdx > 0 && midIdx < bytes.length - 2 * 1024 * 1024) {
-        const winStart = Math.max(0, midIdx - 512 * 1024);
-        const winEnd = Math.min(bytes.length, midIdx + 1024 * 1024);
-        rootObjId = collectOutlineNodesFromText(
-          decodeLatin1Window(bytes.subarray(winStart, winEnd)),
-          nodes
-        );
+      // If `/Outlines` lives in the middle of a large (>4 MB) PDF, decode a targeted window around it
+      if (!rootObjId) {
+        const midIdx = findAsciiSequence(bytes, '/Outlines', 1024 * 1024);
+        if (midIdx > 0 && midIdx < bytes.length - 2 * 1024 * 1024) {
+          const winStart = Math.max(0, midIdx - 512 * 1024);
+          const winEnd = Math.min(bytes.length, midIdx + 1024 * 1024);
+          rootObjId = collectOutlineNodesFromText(
+            decodeLatin1Window(bytes.subarray(winStart, winEnd)),
+            nodes
+          );
+        }
       }
     }
   }
 
-  if ((!rootObjId || nodes.size <= 1) && inflateFn) {
+  if ((!rootObjId || nodes.size <= 1) && inflateFn && hasObjStm) {
     const stmRoot = collectOutlineNodesFromObjStms(bytes, inflateFn, nodes);
     if (stmRoot) rootObjId = stmRoot;
   }
