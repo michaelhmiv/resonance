@@ -67,7 +67,7 @@ import {
   type DiaryStorageStats,
 } from '../diary/diaryMediaService';
 import { clearHighlightVectors, clearLibraryVectors } from '../embedding/resonanceService';
-import { formatShortModelName } from '../openrouter/indexStatusService';
+import { formatShortModelName } from '../openrouter/modelDisplay';
 import type { PurchaseRedemptionResult } from '../openrouter/creditsService';
 import { CreditPacksModal } from './CreditPacksModal';
 import { RecoveryPassModal } from './RecoveryPassModal';

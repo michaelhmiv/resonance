@@ -35,9 +35,105 @@ import {
 import { getDatabase } from '../db/database';
 import { getCrossReferencesBatch } from '../db/queries/readingQueries';
 import { getActiveEmbeddingModelId } from '../openrouter/openrouterStore';
+import { registerOnDurableDataChanged } from '../backup/backupDirtyNotifier';
 
 function inWindow(date: string | null, start: string, end: string): boolean {
   return Boolean(date && date >= start && date <= end);
+}
+
+type DbHandle = NonNullable<ReturnType<typeof getDatabase>>;
+
+interface CachedJournalEntry {
+  row: ConcordanceRawInput['journal'][number];
+  effectiveDate: string;
+  rawCreatedAt: number;
+}
+
+interface PatternsConcordanceCacheState {
+  dbRef: DbHandle | null;
+  voices: InstalledVoiceBookInfo[] | null;
+  unionStart: string | null;
+  unionEnd: string | null;
+  snapshotRaw: ConcordanceRawInput | null;
+  journalMeta: CachedJournalEntry[] | null;
+  calendarCacheKey: string | null;
+  calendarDays: ReturnType<typeof buildConcordanceSummary>['days'] | null;
+  pendingDirtyDays: Set<string>;
+  fullInvalidated: boolean;
+}
+
+const cacheState: PatternsConcordanceCacheState = {
+  dbRef: null,
+  voices: null,
+  unionStart: null,
+  unionEnd: null,
+  snapshotRaw: null,
+  journalMeta: null,
+  calendarCacheKey: null,
+  calendarDays: null,
+  pendingDirtyDays: new Set(),
+  fullInvalidated: true,
+};
+
+let durableListenerRegistered = false;
+
+function ensureDurableListener(): void {
+  if (durableListenerRegistered) return;
+  durableListenerRegistered = true;
+  registerOnDurableDataChanged((reason) => {
+    if (reason === 'personal_library') {
+      invalidatePatternsCache('all');
+    } else if (reason === 'journal' || reason === 'highlight' || reason === 'bookmark') {
+      invalidatePatternsCache('all');
+    }
+  });
+}
+
+function ensureCacheForDb(db: DbHandle | null): void {
+  if (cacheState.dbRef !== db) {
+    cacheState.dbRef = db;
+    cacheState.voices = null;
+    cacheState.unionStart = null;
+    cacheState.unionEnd = null;
+    cacheState.snapshotRaw = null;
+    cacheState.journalMeta = null;
+    cacheState.calendarCacheKey = null;
+    cacheState.calendarDays = null;
+    cacheState.pendingDirtyDays.clear();
+    cacheState.fullInvalidated = true;
+  }
+}
+
+export function invalidatePatternsCache(scope: 'all' | 'voices' = 'all'): void {
+  if (scope === 'voices') {
+    cacheState.voices = null;
+    return;
+  }
+  cacheState.voices = null;
+  cacheState.unionStart = null;
+  cacheState.unionEnd = null;
+  cacheState.snapshotRaw = null;
+  cacheState.journalMeta = null;
+  cacheState.calendarCacheKey = null;
+  cacheState.calendarDays = null;
+  cacheState.pendingDirtyDays.clear();
+  cacheState.fullInvalidated = true;
+}
+
+export function invalidatePatternsDay(
+  date: string,
+  scope: 'journal' | 'reading' | 'highlights' | 'bookmarks' | 'all' = 'journal',
+): void {
+  if (!date || scope !== 'journal') {
+    invalidatePatternsCache('all');
+    return;
+  }
+  if (!cacheState.snapshotRaw || !cacheState.journalMeta) {
+    return;
+  }
+  cacheState.pendingDirtyDays.add(date);
+  cacheState.calendarCacheKey = null;
+  cacheState.calendarDays = null;
 }
 
 async function safeAll<T>(sql: string, params: Array<string | number | null> = []): Promise<T[]> {
@@ -50,7 +146,21 @@ async function safeAll<T>(sql: string, params: Array<string | number | null> = [
   }
 }
 
+function dayBoundsMs(start: string, end: string): { safeStartMs: number; safeEndMs: number } {
+  const startMs = new Date(`${start}T00:00:00`).getTime();
+  const endMs = new Date(`${end}T23:59:59.999`).getTime();
+  return {
+    safeStartMs: Number.isFinite(startMs) ? startMs - 24 * 60 * 60 * 1000 : 0,
+    safeEndMs: Number.isFinite(endMs) ? endMs + 24 * 60 * 60 * 1000 : Date.now() + 86_400_000,
+  };
+}
+
 async function loadInstalledVoices(): Promise<InstalledVoiceBookInfo[]> {
+  ensureDurableListener();
+  const db = getDatabase();
+  ensureCacheForDb(db);
+  if (cacheState.voices) return cacheState.voices;
+
   // Migration v3 adds personal_books(include_in_resonance); fall back cleanly on older DBs.
   let rows = await safeAll<{
     id: string;
@@ -85,7 +195,7 @@ async function loadInstalledVoices(): Promise<InstalledVoiceBookInfo[]> {
     rows = legacyRows.map((r) => ({ ...r, include_in_resonance: null }));
   }
 
-  return rows
+  const loaded = rows
     .filter((r) => r.include_in_resonance !== 0)
     .map((r) => ({
       id: r.id,
@@ -95,31 +205,68 @@ async function loadInstalledVoices(): Promise<InstalledVoiceBookInfo[]> {
       packageId: r.package_id,
       source: r.source,
     }));
+  if (db) cacheState.voices = loaded;
+  return loaded;
 }
 
-async function loadLocalRaw(
+async function loadJournalDayEntries(date: string): Promise<CachedJournalEntry[]> {
+  const { safeStartMs, safeEndMs } = dayBoundsMs(date, date);
+  const rows = await safeAll<{
+    id: string;
+    text: string | null;
+    created_at: number;
+    updated_at: number;
+    parent_date: string | null;
+  }>(
+    `SELECT id, text, created_at, updated_at, parent_date
+     FROM journal_segments
+     WHERE deleted_at IS NULL
+       AND segment_type = 'text'
+       AND text IS NOT NULL
+       AND length(trim(text)) > 0
+       AND ((parent_date = ?) OR (parent_date IS NULL AND created_at BETWEEN ? AND ?))
+     ORDER BY created_at DESC;`,
+    [date, safeStartMs, safeEndMs],
+  );
+  const out: CachedJournalEntry[] = [];
+  for (const r of rows) {
+    const effectiveDate = r.parent_date ?? normalizePatternDate(r.created_at);
+    if (effectiveDate !== date) continue;
+    out.push({
+      effectiveDate,
+      rawCreatedAt: r.created_at,
+      row: {
+        id: r.id,
+        text: r.text ?? '',
+        created_at: r.parent_date ? new Date(`${r.parent_date}T12:00:00`).getTime() : r.created_at,
+        updated_at: r.updated_at,
+      },
+    });
+  }
+  return out;
+}
+
+async function loadLocalRawWithMeta(
   start: string,
   end: string,
   installedVoices: InstalledVoiceBookInfo[],
-): Promise<ConcordanceRawInput> {
-  const startMs = new Date(`${start}T00:00:00`).getTime();
-  const endMs = new Date(`${end}T23:59:59.999`).getTime();
-  const safeStartMs = Number.isFinite(startMs) ? startMs - 24 * 60 * 60 * 1000 : 0;
-  const safeEndMs = Number.isFinite(endMs) ? endMs + 24 * 60 * 60 * 1000 : Date.now() + 86_400_000;
+): Promise<{ raw: ConcordanceRawInput; journalMeta: CachedJournalEntry[] }> {
+  const { safeStartMs, safeEndMs } = dayBoundsMs(start, end);
 
   const [journalRows, readingRows, highlightRows, bookmarkRows, eventRows, nodeRows, edgeRows, snapshotRows] =
     await Promise.all([
       safeAll<{ id: string; text: string | null; created_at: number; updated_at: number; parent_date: string | null }>(
-        `SELECT id, text, created_at, updated_at, parent_date
+        `SELECT id, text, created_at, updated_at, parent_date,
+                COALESCE(parent_date, date(created_at / 1000, 'unixepoch', 'localtime')) AS effective_date
          FROM journal_segments
          WHERE deleted_at IS NULL
            AND segment_type = 'text'
            AND text IS NOT NULL
            AND length(trim(text)) > 0
-           AND COALESCE(parent_date, date(created_at / 1000, 'unixepoch', 'localtime')) BETWEEN ? AND ?
-         ORDER BY COALESCE(parent_date, date(created_at / 1000, 'unixepoch', 'localtime')) DESC, created_at DESC
+           AND ((parent_date BETWEEN ? AND ?) OR (parent_date IS NULL AND created_at BETWEEN ? AND ?))
+         ORDER BY effective_date DESC, created_at DESC
          LIMIT 500;`,
-        [start, end],
+        [start, end, safeStartMs, safeEndMs],
       ),
       safeAll<{ id: string; book_id: string; chapter: number; verse_ref: string; created_at: number }>(
         `SELECT id, book_id, chapter, verse_ref, created_at
@@ -217,18 +364,24 @@ async function loadLocalRaw(
       ),
     ]);
 
-  return {
-    journal: journalRows
-      .filter((r) => {
-        const entryDate = r.parent_date ?? normalizePatternDate(r.created_at);
-        return inWindow(entryDate, start, end);
-      })
-      .map((r) => ({
+  const journalMeta: CachedJournalEntry[] = [];
+  for (const r of journalRows) {
+    const entryDate = r.parent_date ?? normalizePatternDate(r.created_at);
+    if (!inWindow(entryDate, start, end)) continue;
+    journalMeta.push({
+      effectiveDate: entryDate!,
+      rawCreatedAt: r.created_at,
+      row: {
         id: r.id,
         text: r.text ?? '',
         created_at: r.parent_date ? new Date(`${r.parent_date}T12:00:00`).getTime() : r.created_at,
         updated_at: r.updated_at,
-      })),
+      },
+    });
+  }
+
+  const raw: ConcordanceRawInput = {
+    journal: journalMeta.map((e) => e.row),
     reading: readingRows.filter((r) => inWindow(normalizePatternDate(r.created_at), start, end)),
     highlights: highlightRows.filter(
       (h) =>
@@ -244,6 +397,15 @@ async function loadLocalRaw(
     snapshots: snapshotRows,
     installedVoices,
   };
+  return { raw, journalMeta };
+}
+
+async function loadLocalRaw(
+  start: string,
+  end: string,
+  installedVoices: InstalledVoiceBookInfo[],
+): Promise<ConcordanceRawInput> {
+  return (await loadLocalRawWithMeta(start, end, installedVoices)).raw;
 }
 
 /**
@@ -293,7 +455,7 @@ async function computeBookVectorBridges(
       text: string | null;
       created_at: number;
     }>(
-      `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob,
+        `SELECT jsv.segment_id, jsv.dim, jsv.scale, jsv.vector_int8, jsv.vector_blob,
               js.text, js.created_at, js.parent_date
        FROM journal_segment_vectors jsv
        JOIN journal_segments js ON js.id = jsv.segment_id
@@ -301,10 +463,10 @@ async function computeBookVectorBridges(
          AND js.segment_type IN ('text', 'voice', 'photo', 'video')
          AND jsv.model_id IN (${modelPlaceholders})
          AND (jsv.vector_int8 IS NOT NULL OR jsv.vector_blob IS NOT NULL)
-         AND COALESCE(js.parent_date, date(js.created_at / 1000, 'unixepoch', 'localtime')) BETWEEN ? AND ?
+         AND ((js.parent_date BETWEEN ? AND ?) OR (js.parent_date IS NULL AND js.created_at BETWEEN ? AND ?))
        ORDER BY js.created_at DESC
        LIMIT 30;`,
-      [...modelIds, start, end],
+        [...modelIds, start, end, ...(() => { const b = dayBoundsMs(start, end); return [b.safeStartMs, b.safeEndMs]; })()],
     );
 
     const decodedQueries = journalVecRows
@@ -434,16 +596,81 @@ export async function getOfflinePatternsSummary(
   const tfWindow = resolveTimeframeWindow(timeframe);
   const unionStart = start < tfWindow.start ? start : tfWindow.start;
   const unionEnd = end > tfWindow.end ? end : tfWindow.end;
-  const snapshotRaw = await loadLocalRaw(unionStart, unionEnd, installedVoices);
+  const db = getDatabase();
+
+  let snapshotRaw: ConcordanceRawInput;
+  const coversWindow =
+    !cacheState.fullInvalidated &&
+    cacheState.dbRef === db &&
+    cacheState.snapshotRaw !== null &&
+    cacheState.journalMeta !== null &&
+    cacheState.unionStart === unionStart &&
+    cacheState.unionEnd === unionEnd;
+
+  if (coversWindow && cacheState.pendingDirtyDays.size === 0) {
+    snapshotRaw = cacheState.snapshotRaw!;
+  } else if (coversWindow && cacheState.pendingDirtyDays.size > 0) {
+    const dirtyDays = Array.from(cacheState.pendingDirtyDays);
+    cacheState.pendingDirtyDays.clear();
+    const dirtySet = new Set(dirtyDays);
+    const refreshedBatches = await Promise.all(
+      dirtyDays.map((d) => (inWindow(d, unionStart, unionEnd) ? loadJournalDayEntries(d) : Promise.resolve([]))),
+    );
+    const nextMeta = cacheState.journalMeta!.filter((entry) => !dirtySet.has(entry.effectiveDate));
+    for (const batch of refreshedBatches) {
+      for (const entry of batch) nextMeta.push(entry);
+    }
+    nextMeta.sort((a, b) => {
+      if (a.effectiveDate !== b.effectiveDate) {
+        return a.effectiveDate > b.effectiveDate ? -1 : 1;
+      }
+      return b.rawCreatedAt - a.rawCreatedAt;
+    });
+    const cappedMeta = nextMeta.length > 500 ? nextMeta.slice(0, 500) : nextMeta;
+    cacheState.journalMeta = cappedMeta;
+    snapshotRaw = {
+      ...cacheState.snapshotRaw!,
+      journal: cappedMeta.map((e) => e.row),
+      installedVoices,
+    };
+    cacheState.snapshotRaw = snapshotRaw;
+  } else {
+    const loaded = await loadLocalRawWithMeta(unionStart, unionEnd, installedVoices);
+    snapshotRaw = loaded.raw;
+    if (db) {
+      cacheState.dbRef = db;
+      cacheState.unionStart = unionStart;
+      cacheState.unionEnd = unionEnd;
+      cacheState.snapshotRaw = snapshotRaw;
+      cacheState.journalMeta = loaded.journalMeta;
+      cacheState.calendarCacheKey = null;
+      cacheState.calendarDays = null;
+      cacheState.pendingDirtyDays.clear();
+      cacheState.fullInvalidated = false;
+    }
+  }
+
   const calendarRaw = sliceRawByWindow(snapshotRaw, start, end);
   const timeframeRaw = sliceRawByWindow(snapshotRaw, tfWindow.start, tfWindow.end);
+  const calKey = `${start}:${end}`;
+  const cachedCalendarDays =
+    cacheState.calendarCacheKey === calKey && cacheState.calendarDays
+      ? cacheState.calendarDays
+      : undefined;
 
-  return buildConcordanceSummary({
+  const summary = buildConcordanceSummary({
     calendarRaw,
     timeframeRaw,
     calendarWindow: { start, end },
     timeframe,
+    cachedCalendarDays,
   });
+
+  if (db) {
+    cacheState.calendarCacheKey = calKey;
+    cacheState.calendarDays = summary.days;
+  }
+  return summary;
 }
 
 export async function getOfflinePatternDayDetail(date: string): Promise<PatternDayDetail> {
@@ -470,7 +697,18 @@ export async function getOfflineBookBridges(
 ): Promise<BookBridgeResult> {
   const installedVoices = await loadInstalledVoices();
   const tfWindow = resolveTimeframeWindow(timeframe);
-  const raw = await loadLocalRaw(tfWindow.start, tfWindow.end, installedVoices);
+  const db = getDatabase();
+  const raw =
+    !cacheState.fullInvalidated &&
+    cacheState.dbRef === db &&
+    cacheState.snapshotRaw &&
+    cacheState.pendingDirtyDays.size === 0 &&
+    cacheState.unionStart !== null &&
+    cacheState.unionEnd !== null &&
+    cacheState.unionStart <= tfWindow.start &&
+    cacheState.unionEnd >= tfWindow.end
+      ? sliceRawByWindow(cacheState.snapshotRaw, tfWindow.start, tfWindow.end)
+      : await loadLocalRaw(tfWindow.start, tfWindow.end, installedVoices);
 
   if (kind === 'bible') {
     const bookName = parseBibleBookName(id) ?? id;
@@ -479,6 +717,7 @@ export async function getOfflineBookBridges(
     const candidateBookIds = Array.from(
       new Set([resolvedBookId, `WEB_${slug}`, `web_${slug}`]),
     );
+    const idPlaceholders = candidateBookIds.map(() => '?').join(', ');
     const passageRows = await safeAll<{
       id: number;
       book_id: string;
@@ -488,11 +727,11 @@ export async function getOfflineBookBridges(
     }>(
       `SELECT id, book_id, chapter, verse_start, text
        FROM passages
-       WHERE (book_id = ? OR book_id = ? OR lower(book_id) = ?)
+       WHERE book_id IN (${idPlaceholders})
          AND text IS NOT NULL
        ORDER BY chapter, verse_start
        LIMIT 600;`,
-      [resolvedBookId, `WEB_${slug}`, `web_${slug.toLowerCase()}`],
+      candidateBookIds,
     );
 
     const bookPassages: CandidateBookPassage[] = passageRows.map((p) => ({
@@ -542,12 +781,23 @@ export async function getOfflineBookBridges(
       if (crossRefPairs.length >= 3) break;
     }
 
-    const vectorBridgeHits = await computeBookVectorBridges(
-      candidateBookIds,
-      bookPassages,
-      tfWindow.start,
-      tfWindow.end,
-    );
+    // Skip expensive vector dot-products when traces + cross-refs already fill >= 4 bridges
+    let prefilledBridges = crossRefPairs.length;
+    for (const hl of raw.highlights) {
+      if (parseBibleBookName(hl.verse_ref) === bookName) {
+        prefilledBridges += 1;
+        if (prefilledBridges >= 4) break;
+      }
+    }
+    const vectorBridgeHits =
+      prefilledBridges >= 4
+        ? []
+        : await computeBookVectorBridges(
+            candidateBookIds,
+            bookPassages,
+            tfWindow.start,
+            tfWindow.end,
+          );
 
     return buildBookBridgesFromData({
       kind: 'bible',

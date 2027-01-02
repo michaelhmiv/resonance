@@ -182,12 +182,14 @@ test('librarian card-builder cap: 2 per Bible book, no total Scripture ceiling (
 });
 
 test('buildCardsFromLibrarianSelection is wired to diversityWorkKey (Addendum A extension)', () => {
-  const src = fs.readFileSync(
-    path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
-    'utf8'
-  );
+  const embDir = path.join(ROOT, 'apps/mobile/src/embedding');
+  const src = fs
+    .readdirSync(embDir)
+    .filter((f) => f.startsWith('resonance') && f.endsWith('.ts'))
+    .map((f) => fs.readFileSync(path.join(embDir, f), 'utf8'))
+    .join('\n');
   const start = src.indexOf('function buildCardsFromLibrarianSelection');
-  assert.ok(start >= 0, 'buildCardsFromLibrarianSelection not found in resonanceService.ts');
+  assert.ok(start >= 0, 'buildCardsFromLibrarianSelection not found in resonance modules');
   const body = src.slice(start, src.indexOf('\n}\n', start));
   assert.ok(
     body.includes('diversityWorkKey'),
@@ -419,12 +421,14 @@ test('Dual-space offline redundancy, Patterns/Bookshelf isolation & multimodal p
     'reembedService must re-embed existing diary photos multimodally'
   );
 
-  const resSrc = fs.readFileSync(
-    path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts'),
-    'utf8'
-  );
-  assert.ok(resSrc.includes('loadedMatricesBySpace'), 'resonanceService must cache matrices per vector space');
-  assert.ok(resSrc.includes('mirrorSegmentVectorLocally'), 'resonanceService must mirror cloud segments to local Voyage-4-Nano');
+  const embDir = path.join(ROOT, 'apps/mobile/src/embedding');
+  const resSrc = fs
+    .readdirSync(embDir)
+    .filter((f) => f.startsWith('resonance') && f.endsWith('.ts'))
+    .map((f) => fs.readFileSync(path.join(embDir, f), 'utf8'))
+    .join('\n');
+  assert.ok(resSrc.includes('loadedMatricesBySpace'), 'resonance modules must cache matrices per vector space');
+  assert.ok(resSrc.includes('mirrorSegmentVectorLocally'), 'resonance modules must mirror cloud segments to local Voyage-4-Nano');
 
   const hlSrc = fs.readFileSync(
     path.join(ROOT, 'apps/mobile/src/embedding/highlightEmbeddingService.ts'),

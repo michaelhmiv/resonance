@@ -149,6 +149,48 @@ async function multipartUploadBytes(params: {
   return { fileId: json.id };
 }
 
+const RESUMABLE_STATE_THRESHOLD_BYTES = 256 * 1024;
+
+async function resumableUploadBytes(params: {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  existingFileId?: string | null;
+}): Promise<{ fileId: string }> {
+  const metadata = params.existingFileId
+    ? { name: params.name, mimeType: params.mimeType }
+    : { name: params.name, mimeType: params.mimeType, parents: ['appDataFolder'] };
+  const initUrl = params.existingFileId
+    ? `${DRIVE_UPLOAD_BASE}/${encodeURIComponent(params.existingFileId)}?uploadType=resumable&fields=id`
+    : `${DRIVE_UPLOAD_BASE}?uploadType=resumable&fields=id`;
+
+  const initRes = await driveFetch(initUrl, {
+    method: params.existingFileId ? 'PATCH' : 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': params.mimeType,
+      'X-Upload-Content-Length': String(params.bytes.byteLength),
+    },
+    body: JSON.stringify(metadata),
+  });
+  const uploadUrl = initRes.headers.get('location');
+  if (!uploadUrl) {
+    throw new DriveProviderError(
+      'API_ERROR',
+      'Google Drive did not return a resumable upload location.'
+    );
+  }
+  const putRes = await driveFetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': params.mimeType,
+    },
+    body: params.bytes as unknown as BodyInit,
+  });
+  const json = (await putRes.json()) as { id: string };
+  return { fileId: json.id };
+}
+
 export class GoogleDriveBackupProvider implements BackupProvider {
   readonly id = 'google_drive' as const;
   readonly label = 'Google Drive';
@@ -187,6 +229,14 @@ export class GoogleDriveBackupProvider implements BackupProvider {
   ): Promise<{ fileId: string }> {
     const targetId =
       existingFileId ?? (await findAppDataFileByName(DRIVE_STATE_FILENAME));
+    if (bytes.byteLength > RESUMABLE_STATE_THRESHOLD_BYTES) {
+      return resumableUploadBytes({
+        name: DRIVE_STATE_FILENAME,
+        mimeType: 'application/octet-stream',
+        bytes,
+        existingFileId: targetId,
+      });
+    }
     return multipartUploadBytes({
       name: DRIVE_STATE_FILENAME,
       mimeType: 'application/octet-stream',

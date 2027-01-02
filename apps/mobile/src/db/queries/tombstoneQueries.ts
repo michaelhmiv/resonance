@@ -9,7 +9,7 @@ import {
   TOMBSTONE_TTL_MS,
   type BackupTombstone,
   type TombstoneEntityType,
-} from '@resonance/core';
+} from '@resonance/core/backup-types';
 import { getDatabase, type DatabaseConnection } from '../database';
 
 export async function recordTombstone(

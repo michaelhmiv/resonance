@@ -414,6 +414,7 @@ class ResonanceSafBridgeModule(
   fun writeTextFilesToTree(treeUriString: String, filesJson: String, promise: Promise) {
     writeExecutor.execute {
       val result = JSONObject()
+      val writtenPaths = JSONArray()
       try {
         val cr = reactContext.contentResolver
         val treeUri = normalizeTreeUri(treeUriString)
@@ -422,6 +423,49 @@ class ResonanceSafBridgeModule(
 
         val dirCache = HashMap<String, String>()
         dirCache[""] = rootDocId
+        // Cache child lookup maps per parentDocId so N files in one folder cost 1 IPC query
+        val childDirsCache = HashMap<String, HashMap<String, String>>()
+        val childFilesCache = HashMap<String, HashMap<String, String>>()
+
+        fun loadChildrenMap(parentDocId: String) {
+          if (childFilesCache.containsKey(parentDocId)) return
+          val dirs = HashMap<String, String>()
+          val files = HashMap<String, String>()
+          val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+          val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+          )
+          var cursor: Cursor? = null
+          try {
+            cursor = cr.query(childrenUri, projection, null, null, null)
+            if (cursor != null) {
+              val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+              val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+              val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+              while (cursor.moveToNext()) {
+                val id = if (idIdx >= 0 && !cursor.isNull(idIdx)) cursor.getString(idIdx) else null
+                val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx) else null
+                if (id.isNullOrEmpty() || name.isNullOrEmpty()) continue
+                val mime = if (mimeIdx >= 0 && !cursor.isNull(mimeIdx)) cursor.getString(mimeIdx) else ""
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                  dirs[name] = id
+                } else {
+                  files[name] = id
+                }
+              }
+            }
+          } catch (_: Throwable) {
+          } finally {
+            try {
+              cursor?.close()
+            } catch (_: Throwable) {
+            }
+          }
+          childDirsCache[parentDocId] = dirs
+          childFilesCache[parentDocId] = files
+        }
 
         var written = 0
         var failed = 0
@@ -439,7 +483,8 @@ class ResonanceSafBridgeModule(
               curDocId = cached
               continue
             }
-            val existing = findChildByName(cr, treeUri, curDocId, segment, true)
+            loadChildrenMap(curDocId)
+            val existing = childDirsCache[curDocId]?.get(segment)
             if (existing != null) {
               dirCache[curPath] = existing
               curDocId = existing
@@ -452,6 +497,7 @@ class ResonanceSafBridgeModule(
                 segment
               ) ?: throw IllegalStateException("Could not create folder '\$segment'")
               val createdId = DocumentsContract.getDocumentId(createdUri)
+              childDirsCache[curDocId]?.put(segment, createdId)
               dirCache[curPath] = createdId
               curDocId = createdId
             }
@@ -472,13 +518,16 @@ class ResonanceSafBridgeModule(
             val fileName = if (slashIdx >= 0) relPath.substring(slashIdx + 1) else relPath
             val parentDocId = ensureDir(parentRel)
 
-            val existingDocId = findChildByName(cr, treeUri, parentDocId, fileName, false)
+            loadChildrenMap(parentDocId)
+            val existingDocId = childFilesCache[parentDocId]?.get(fileName)
             val targetUri = if (existingDocId != null) {
               DocumentsContract.buildDocumentUriUsingTree(treeUri, existingDocId)
             } else {
               val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
-              DocumentsContract.createDocument(cr, parentUri, mimeType, fileName)
+              val createdUri = DocumentsContract.createDocument(cr, parentUri, mimeType, fileName)
                 ?: throw IllegalStateException("Could not create file '\$fileName'")
+              childFilesCache[parentDocId]?.put(fileName, DocumentsContract.getDocumentId(createdUri))
+              createdUri
             }
 
             val out = openTruncateOutputStream(cr, targetUri)
@@ -488,10 +537,12 @@ class ResonanceSafBridgeModule(
               stream.flush()
             }
             written++
+            writtenPaths.put(relPath)
           } catch (sec: SecurityException) {
             result.put("written", written)
             result.put("failed", items.length() - written)
             result.put("permissionLost", true)
+            result.put("writtenPaths", writtenPaths)
             result.put("error", sec.message ?: "Folder write permission lost")
             promise.resolve(result.toString())
             return@execute
@@ -504,16 +555,79 @@ class ResonanceSafBridgeModule(
         result.put("written", written)
         result.put("failed", failed)
         result.put("permissionLost", false)
+        result.put("writtenPaths", writtenPaths)
         if (lastError != null) result.put("error", lastError)
         promise.resolve(result.toString())
       } catch (sec: SecurityException) {
         result.put("written", 0)
         result.put("failed", 0)
         result.put("permissionLost", true)
+        result.put("writtenPaths", writtenPaths)
         result.put("error", sec.message ?: "Folder write permission lost")
         promise.resolve(result.toString())
       } catch (t: Throwable) {
         promise.reject("SAF_WRITE_ERROR", t.message ?: "Could not write files to folder", t)
+      }
+    }
+  }
+
+  /**
+   * Delete stale mirrored files by relative path inside a SAF tree URI.
+   */
+  @ReactMethod
+  fun deleteFilesFromTree(treeUriString: String, pathsJson: String, promise: Promise) {
+    writeExecutor.execute {
+      val result = JSONObject()
+      var deleted = 0
+      try {
+        val cr = reactContext.contentResolver
+        val treeUri = normalizeTreeUri(treeUriString)
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val paths = JSONArray(pathsJson)
+        val dirCache = HashMap<String, String>()
+        dirCache[""] = rootDocId
+
+        fun resolveDir(relDir: String): String? {
+          dirCache[relDir]?.let { return it }
+          val parts = relDir.split("/").filter { it.isNotEmpty() }
+          var curPath = ""
+          var curDocId = rootDocId
+          for (segment in parts) {
+            curPath = if (curPath.isEmpty()) segment else "\$curPath/\$segment"
+            val cached = dirCache[curPath]
+            if (cached != null) {
+              curDocId = cached
+              continue
+            }
+            val next = findChildByName(cr, treeUri, curDocId, segment, true) ?: return null
+            dirCache[curPath] = next
+            curDocId = next
+          }
+          return curDocId
+        }
+
+        for (i in 0 until paths.length()) {
+          val relPath = paths.getString(i).trim().trimStart('/')
+          if (relPath.isEmpty()) continue
+          try {
+            val slashIdx = relPath.lastIndexOf('/')
+            val parentRel = if (slashIdx >= 0) relPath.substring(0, slashIdx) else ""
+            val fileName = if (slashIdx >= 0) relPath.substring(slashIdx + 1) else relPath
+            val parentDocId = resolveDir(parentRel) ?: continue
+            val existingDocId = findChildByName(cr, treeUri, parentDocId, fileName, false) ?: continue
+            val targetUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingDocId)
+            if (DocumentsContract.deleteDocument(cr, targetUri)) {
+              deleted++
+            }
+          } catch (_: Throwable) {
+          }
+        }
+        result.put("deleted", deleted)
+        promise.resolve(result.toString())
+      } catch (t: Throwable) {
+        result.put("deleted", deleted)
+        result.put("error", t.message ?: "Could not delete stale files")
+        promise.resolve(result.toString())
       }
     }
   }

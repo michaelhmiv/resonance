@@ -13,32 +13,11 @@
 
 import { InteractionManager } from 'react-native';
 import { scheduleQuietWork } from '../utils/foregroundScheduler';
-import { usePersonalLibraryStore } from '../personal/personalLibraryService';
 import { create } from 'zustand';
-import {
-  BACKUP_ERROR_BADGE_THRESHOLD_MS,
-  type DriveRemoteManifest,
-  type RestoreSummary,
-} from '@resonance/core';
+import { BACKUP_ERROR_BADGE_THRESHOLD_MS } from '@resonance/core/backup-types';
+import type { DriveRemoteManifest, RestoreSummary } from '@resonance/core/backup-types';
 import { getDatabase } from '../db/database';
-import {
-  clearConfiguredEncryption,
-  loadConfiguredEncryption,
-  setupBackupEncryption,
-} from './backupCryptoStore';
-import {
-  backupToGoogleDrive,
-  restoreFromGoogleDrive,
-} from './backupService';
-import {
-  DriveProviderError,
-  googleDriveProvider,
-} from './providers/googleDriveProvider';
-import {
-  listPreRestoreSnapshots,
-  undoLastRestore,
-  type LocalSafetySnapshot,
-} from './snapshotManager';
+import type { LocalSafetySnapshot } from './snapshotManager';
 
 const KEYS = {
   autoBackupEnabled: 'backup_auto_enabled',
@@ -157,9 +136,15 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
     }
 
     const [account, encMaterial, snapshots] = await Promise.all([
-      googleDriveProvider.getConnectedAccount().catch(() => null),
-      loadConfiguredEncryption(),
-      listPreRestoreSnapshots(),
+      import('./providers/googleDriveProvider')
+        .then(({ googleDriveProvider }) => googleDriveProvider.getConnectedAccount())
+        .catch(() => null),
+      import('./backupCryptoStore').then(({ loadConfiguredEncryption }) =>
+        loadConfiguredEncryption()
+      ),
+      import('./snapshotManager').then(({ listPreRestoreSnapshots }) =>
+        listPreRestoreSnapshots()
+      ),
     ]);
 
     const parseBool = (k: string, fallback: boolean) => {
@@ -212,11 +197,13 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   },
 
   async refreshSnapshots() {
+    const { listPreRestoreSnapshots } = await import('./snapshotManager');
     const snapshots = await listPreRestoreSnapshots();
     set({ snapshots });
   },
 
   async connectGoogleDrive() {
+    const { googleDriveProvider } = await import('./providers/googleDriveProvider');
     const account = await googleDriveProvider.connect();
     persistKey(KEYS.autoBackupEnabled, 'true');
     persistKey(KEYS.dirty, 'true');
@@ -236,6 +223,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   },
 
   async disconnectGoogleDrive() {
+    const { googleDriveProvider } = await import('./providers/googleDriveProvider');
     await googleDriveProvider.disconnect();
     persistKey(KEYS.autoBackupEnabled, 'false');
     set({
@@ -270,6 +258,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   },
 
   async enableEncryption(passphrase) {
+    const { setupBackupEncryption } = await import('./backupCryptoStore');
     const { recoveryKey } = await setupBackupEncryption(passphrase);
     persistKey(KEYS.encryptionEnabled, 'true');
     set({ encryptionEnabled: true, hasConfiguredPassphrase: true });
@@ -277,6 +266,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   },
 
   async disableEncryption() {
+    const { clearConfiguredEncryption } = await import('./backupCryptoStore');
     await clearConfiguredEncryption();
     persistKey(KEYS.encryptionEnabled, 'false');
     set({ encryptionEnabled: false, hasConfiguredPassphrase: false });
@@ -296,7 +286,17 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
           void get().runAutoBackupIfDue();
         },
         0,
-        { shouldDefer: () => usePersonalLibraryStore.getState().batchImporting }
+        {
+          shouldDefer: () => {
+            try {
+              return Boolean(
+                require('../personal/personalLibraryService').usePersonalLibraryStore.getState().batchImporting
+              );
+            } catch {
+              return false;
+            }
+          },
+        }
       );
     }, AUTO_BACKUP_DEBOUNCE_MS);
   },
@@ -327,6 +327,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
     syncInFlight = true;
     set({ status: 'backing_up', progress: { stage: 'Preparing backup', current: 0, total: 1 } });
     try {
+      const { backupToGoogleDrive } = await import('./backupService');
       const res = await backupToGoogleDrive({
         includePersonalFiles: state.includePersonalFiles,
         includeDiaryMedia: state.includeDiaryMedia,
@@ -354,6 +355,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
       });
       return res.manifest;
     } catch (err) {
+      const { DriveProviderError } = await import('./providers/googleDriveProvider');
       // Q18: Zero banners/errors recorded when merely offline; stay queued
       if (err instanceof DriveProviderError && err.code === 'NETWORK') {
         set({ status: 'idle', progress: null });
@@ -395,6 +397,10 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
     syncInFlight = true;
     set({ status: 'restoring', progress: { stage: 'Downloading backup', current: 0, total: 1 } });
     try {
+      const [{ restoreFromGoogleDrive }, { listPreRestoreSnapshots }] = await Promise.all([
+        import('./backupService'),
+        import('./snapshotManager'),
+      ]);
       const summary = await restoreFromGoogleDrive({
         secret: params.secret,
         applySettings: params.applySettings,
@@ -413,6 +419,7 @@ export const useBackupStore = create<BackupStoreState>((set, get) => ({
   },
 
   async undoRestore() {
+    const { listPreRestoreSnapshots, undoLastRestore } = await import('./snapshotManager');
     const ok = await undoLastRestore();
     const snapshots = await listPreRestoreSnapshots();
     set({ snapshots });

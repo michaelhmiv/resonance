@@ -17,7 +17,7 @@ import {
   type JournalPage,
   type JournalSection,
   type JournalSegment,
-} from '@resonance/core';
+} from '@resonance/core/types';
 import { getDatabase, type DatabaseConnection } from '../database';
 import { recordTombstone } from './tombstoneQueries';
 

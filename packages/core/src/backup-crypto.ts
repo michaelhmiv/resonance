@@ -50,6 +50,23 @@ export function sha256Hex(data: Uint8Array): string {
   return bytesToHex(sha256(data));
 }
 
+/** Cooperative SHA-256 digest yielding every 512 KB so large books never stall the UI thread. */
+export async function sha256HexAsync(data: Uint8Array): Promise<string> {
+  const CHUNK = 512 * 1024;
+  if (data.byteLength <= CHUNK) {
+    return sha256Hex(data);
+  }
+  const hasher = sha256.create();
+  for (let offset = 0; offset < data.byteLength; offset += CHUNK) {
+    const end = Math.min(offset + CHUNK, data.byteLength);
+    hasher.update(data.subarray(offset, end));
+    if (end < data.byteLength) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  return bytesToHex(hasher.digest());
+}
+
 /** Generate cryptographically secure random bytes. */
 export function secureRandomBytes(length: number): Uint8Array {
   return randomBytes(length);
@@ -372,6 +389,107 @@ export function createZipArchive(entries: ZipWriteEntry[]): Uint8Array {
   for (const p of localParts) {
     out.set(p, pos);
     pos += p.length;
+  }
+  for (const p of centralParts) {
+    out.set(p, pos);
+    pos += p.length;
+  }
+  out.set(eocd, pos);
+  return out;
+}
+
+/**
+ * Cooperative async ZIP writer yielding every ~4 MB or ~16ms while computing
+ * CRC32 and assembling entry payloads so large archives keep the UI responsive.
+ */
+export async function createZipArchiveAsync(entries: ZipWriteEntry[]): Promise<Uint8Array> {
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+  let bytesSinceYield = 0;
+  let lastYieldAt = Date.now();
+  const YIELD_BYTES = 4 * 1024 * 1024;
+
+  for (const entry of entries) {
+    const nameBytes = utf8Encoder.encode(entry.name);
+    const data = entry.data;
+    const checksum = crc32(data);
+    const size = data.length;
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    localParts.push(lh, data);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centralParts.push(ch);
+
+    offset += lh.length + size;
+    bytesSinceYield += size;
+    if (bytesSinceYield >= YIELD_BYTES || Date.now() - lastYieldAt >= 16) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      bytesSinceYield = 0;
+      lastYieldAt = Date.now();
+    }
+  }
+
+  let centralSize = 0;
+  for (const part of centralParts) centralSize += part.length;
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalLen = offset + centralSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  bytesSinceYield = 0;
+  for (const p of localParts) {
+    out.set(p, pos);
+    pos += p.length;
+    bytesSinceYield += p.length;
+    if (bytesSinceYield >= YIELD_BYTES || Date.now() - lastYieldAt >= 16) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      bytesSinceYield = 0;
+      lastYieldAt = Date.now();
+    }
   }
   for (const p of centralParts) {
     out.set(p, pos);

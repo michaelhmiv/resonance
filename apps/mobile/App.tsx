@@ -34,26 +34,14 @@ import {
 } from '@expo-google-fonts/inter';
 
 import { ThemeProvider, fontFamilies, spacing, useTheme } from '@resonance/theme';
-import { resolveScheduledTheme } from '@resonance/core';
+import { resolveScheduledTheme } from '@resonance/core/editor-helpers';
 import { openDatabase } from './src/db/database';
 import { useDbStore } from './src/db/dbStore';
 import { useSettingsStore } from './src/settings/settingsStore';
-import { useOfflineEngineStore } from './src/packages/offlineEngineManager';
-import { usePersonalLibraryStore } from './src/personal/personalLibraryService';
 import { useOpenRouterStore } from './src/openrouter/openrouterStore';
-import {
-  replayUnfinishedPurchasesOnLaunch,
-  syncCreditBalanceIfNeeded,
-} from './src/openrouter/creditsService';
-import { useReembedStore } from './src/openrouter/reembedService';
-import { useDiaryMediaStore } from './src/diary/diaryMediaService';
-import { backfillUnembeddedHighlights } from './src/embedding/highlightEmbeddingService';
 import { useJournalStore } from './src/journal/journalStore';
 import { registerOnDurableDataChanged } from './src/backup/backupDirtyNotifier';
-import { useBackupStore } from './src/backup/backupStore';
-import { useMarkdownMirrorStore } from './src/export/markdownMirrorService';
 import { RootNavigator } from './src/navigation/RootNavigator';
-import { AppLockGate } from './src/components/AppLockGate';
 import { useNetworkStore } from './src/utils/networkStore';
 import { cancelAllQuietWork, scheduleQuietWork } from './src/utils/foregroundScheduler';
 import { purgeExpiredTrash } from './src/db/queries/journalQueries';
@@ -62,6 +50,18 @@ import { setPrivacyScreenNative } from './src/native/privacyScreenBridge';
 // Keep the native splash up until fonts + database are ready, then hide
 // it from the effects below (issue #53, P1-15).
 void SplashScreen.preventAutoHideAsync();
+
+let CachedAppLockGate: (() => ReactNode) | null = null;
+function LazyAppLockGate(): ReactNode {
+  const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
+  const privacyScreenEnabled = useSettingsStore((s) => s.privacyScreenEnabled);
+  if (!appLockEnabled && !privacyScreenEnabled) return null;
+  if (!CachedAppLockGate) {
+    CachedAppLockGate = require('./src/components/AppLockGate').AppLockGate;
+  }
+  const Comp = CachedAppLockGate!;
+  return <Comp />;
+}
 
 const AppContent = memo(function AppContent(): ReactNode {
   const { colors, isDark } = useTheme();
@@ -94,9 +94,8 @@ const AppContent = memo(function AppContent(): ReactNode {
     return useNetworkStore.getState().startListening();
   }, []);
 
+  // Open SQLite immediately on mount in parallel with font loading.
   useEffect(() => {
-    if (!fontsLoaded) return;
-
     let cancelled = false;
     let bootInteractionHandle: ReturnType<typeof InteractionManager.runAfterInteractions> | null = null;
     let cancelBootWork: (() => void) | null = null;
@@ -111,29 +110,59 @@ const AppContent = memo(function AppContent(): ReactNode {
         void Promise.all([
           useSettingsStore.getState().load(),
           useOpenRouterStore.getState().load(),
-          useDiaryMediaStore.getState().loadAll(),
-          useBackupStore.getState().load(),
-          useMarkdownMirrorStore.getState().load(),
         ]).finally(() => {
           if (cancelled) return;
-          void useOfflineEngineStore.getState().initialize();
-          void usePersonalLibraryStore.getState().initialize();
-          // Defer non-critical background queues until first-paint interactions settle
-          // so cold boot never contends with SQLite or stalls journal taps.
+          // Defer non-critical background queues & heavy service imports until
+          // first-paint interactions settle so cold boot never contends with SQLite.
           bootInteractionHandle = InteractionManager.runAfterInteractions(() => {
             bootInteractionHandle = null;
             if (cancelled) return;
+            void Promise.all([
+              import('./src/diary/diaryMediaService').then(({ useDiaryMediaStore }) =>
+                useDiaryMediaStore.getState().loadAll()
+              ),
+              import('./src/backup/backupStore').then(({ useBackupStore }) =>
+                useBackupStore.getState().load()
+              ),
+              import('./src/export/markdownMirrorService').then(({ useMarkdownMirrorStore }) =>
+                useMarkdownMirrorStore.getState().load()
+              ),
+              import('./src/packages/offlineEngineManager').then(({ useOfflineEngineStore }) =>
+                useOfflineEngineStore.getState().initialize()
+              ),
+              import('./src/personal/personalLibraryService').then(({ usePersonalLibraryStore }) =>
+                usePersonalLibraryStore.getState().initialize()
+              ),
+            ]).catch(() => {});
             cancelBootWork = scheduleQuietWork(
               () => {
                 if (cancelled) return;
-                void useReembedStore.getState().resumePendingReembed();
-                void useDiaryMediaStore.getState().processPendingMediaQueue();
+                void import('./src/openrouter/reembedService').then(({ useReembedStore }) =>
+                  useReembedStore.getState().resumePendingReembed()
+                );
+                void import('./src/diary/diaryMediaService').then(({ useDiaryMediaStore }) =>
+                  useDiaryMediaStore.getState().processPendingMediaQueue()
+                );
                 void purgeExpiredTrash(Date.now() - 30 * 24 * 60 * 60 * 1000).catch(() => {});
-                void replayUnfinishedPurchasesOnLaunch();
-                void syncCreditBalanceIfNeeded();
+                void import('./src/openrouter/creditsService').then(
+                  ({ replayUnfinishedPurchasesOnLaunch, syncCreditBalanceIfNeeded }) => {
+                    void replayUnfinishedPurchasesOnLaunch();
+                    void syncCreditBalanceIfNeeded();
+                  }
+                );
               },
               1500,
-              { shouldDefer: () => usePersonalLibraryStore.getState().batchImporting }
+              {
+                shouldDefer: () => {
+                  try {
+                    return Boolean(
+                      require('./src/personal/personalLibraryService').usePersonalLibraryStore.getState().batchImporting
+                    );
+                  } catch {
+                    return false;
+                  }
+                },
+              }
             );
           });
         });
@@ -152,7 +181,7 @@ const AppContent = memo(function AppContent(): ReactNode {
       bootInteractionHandle?.cancel();
       cancelBootWork?.();
     };
-  }, [fontsLoaded, setLoading, setReady, setError]);
+  }, [setLoading, setReady, setError]);
 
   // Keep downloads, catalog syncs, personal batch imports, embeddings, queued
   // diary media, auto-backup, and live Markdown folder mirror resilient across
@@ -160,6 +189,7 @@ const AppContent = memo(function AppContent(): ReactNode {
   // returning to the app stays immediately responsive.
   useEffect(() => {
     if (status !== 'ready') return;
+    let cancelledEffect = false;
     const foregroundCancels: Array<() => void> = [];
     const clearForegroundTimers = () => {
       while (foregroundCancels.length > 0) {
@@ -168,18 +198,40 @@ const AppContent = memo(function AppContent(): ReactNode {
       cancelAllQuietWork();
     };
 
-    const unsubReady = useOfflineEngineStore.getState().registerOnReady(() => {
-      void backfillUnembeddedHighlights();
+    let unsubReady: (() => void) | null = null;
+    void import('./src/packages/offlineEngineManager').then(({ useOfflineEngineStore }) => {
+      if (cancelledEffect) return;
+      unsubReady = useOfflineEngineStore.getState().registerOnReady(() => {
+        void import('./src/embedding/highlightEmbeddingService').then(
+          ({ backfillUnembeddedHighlights }) => backfillUnembeddedHighlights()
+        );
+      });
     });
     const unsubDurable = registerOnDurableDataChanged((reason) => {
-      useBackupStore.getState().markDirtyAndScheduleAutoBackup();
+      void import('./src/backup/backupStore').then(({ useBackupStore }) =>
+        useBackupStore.getState().markDirtyAndScheduleAutoBackup()
+      );
       // Live Markdown mirror reflects user-authored text/highlights/bookmarks/books/media
-      if (reason !== 'reading_progress' && reason !== 'settings') {
-        useMarkdownMirrorStore.getState().markDirtyAndScheduleMirror();
+      // (skip reading_progress, settings, and pinned_echoes which are not exported to Markdown).
+      if (reason !== 'reading_progress' && reason !== 'settings' && reason !== 'pinned_echoes') {
+        void import('./src/export/markdownMirrorService').then(({ useMarkdownMirrorStore }) =>
+          useMarkdownMirrorStore.getState().markDirtyAndScheduleMirror()
+        );
       }
     });
+    const isImportingSafe = (): boolean => {
+      try {
+        return Boolean(
+          require('./src/personal/personalLibraryService').usePersonalLibraryStore.getState().batchImporting
+        );
+      } catch {
+        return false;
+      }
+    };
     const sub = AppState.addEventListener('change', (nextState) => {
-      useOfflineEngineStore.getState().handleAppStateChange(nextState);
+      void import('./src/packages/offlineEngineManager').then(({ useOfflineEngineStore }) =>
+        useOfflineEngineStore.getState().handleAppStateChange(nextState)
+      );
       if (nextState === 'background' || nextState === 'inactive') {
         clearForegroundTimers();
         // Always flush pending debounced keystrokes immediately before backgrounding!
@@ -189,38 +241,54 @@ const AppContent = memo(function AppContent(): ReactNode {
           .catch(() => {})
           .finally(() => {
             // Avoid SQLite/SAF contention while personal books are actively importing
-            if (!usePersonalLibraryStore.getState().batchImporting) {
-              void useBackupStore.getState().runAutoBackupIfDue();
-              void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+            if (!isImportingSafe()) {
+              void import('./src/backup/backupStore').then(({ useBackupStore }) =>
+                useBackupStore.getState().runAutoBackupIfDue()
+              );
+              void import('./src/export/markdownMirrorService').then(({ useMarkdownMirrorStore }) =>
+                useMarkdownMirrorStore.getState().runAutoMirrorIfDue()
+              );
             }
           });
       } else if (nextState === 'active') {
         clearForegroundTimers();
         const interactionHandle = InteractionManager.runAfterInteractions(() => {
-          const isImporting = () => usePersonalLibraryStore.getState().batchImporting;
+          const isImporting = () => isImportingSafe();
           foregroundCancels.push(
             scheduleQuietWork(
               () => {
-                void usePersonalLibraryStore.getState().resumeBackgroundWork();
-                void useReembedStore.getState().resumePendingReembed();
+                void import('./src/personal/personalLibraryService').then(
+                  ({ usePersonalLibraryStore }) =>
+                    usePersonalLibraryStore.getState().resumeBackgroundWork()
+                );
+                void import('./src/openrouter/reembedService').then(({ useReembedStore }) =>
+                  useReembedStore.getState().resumePendingReembed()
+                );
               },
               250,
               { shouldDefer: isImporting }
             ),
             scheduleQuietWork(
               () => {
-                void useDiaryMediaStore.getState().processPendingMediaQueue();
-                void syncCreditBalanceIfNeeded();
+                void import('./src/diary/diaryMediaService').then(({ useDiaryMediaStore }) =>
+                  useDiaryMediaStore.getState().processPendingMediaQueue()
+                );
+                void import('./src/openrouter/creditsService').then(({ syncCreditBalanceIfNeeded }) =>
+                  syncCreditBalanceIfNeeded()
+                );
               },
               750,
               { shouldDefer: isImporting }
             ),
             scheduleQuietWork(
               () => {
-                void usePersonalLibraryStore
-                  .getState()
-                  .runAutoScanIfDue({ trigger: 'foreground' });
-                void backfillUnembeddedHighlights();
+                void import('./src/personal/personalLibraryService').then(
+                  ({ usePersonalLibraryStore }) =>
+                    usePersonalLibraryStore.getState().runAutoScanIfDue({ trigger: 'foreground' })
+                );
+                void import('./src/embedding/highlightEmbeddingService').then(
+                  ({ backfillUnembeddedHighlights }) => backfillUnembeddedHighlights()
+                );
               },
               1300,
               { shouldDefer: isImporting }
@@ -228,8 +296,12 @@ const AppContent = memo(function AppContent(): ReactNode {
             scheduleQuietWork(
               () => {
                 if (!isImporting()) {
-                  void useBackupStore.getState().runAutoBackupIfDue();
-                  void useMarkdownMirrorStore.getState().runAutoMirrorIfDue();
+                  void import('./src/backup/backupStore').then(({ useBackupStore }) =>
+                    useBackupStore.getState().runAutoBackupIfDue()
+                  );
+                  void import('./src/export/markdownMirrorService').then(({ useMarkdownMirrorStore }) =>
+                    useMarkdownMirrorStore.getState().runAutoMirrorIfDue()
+                  );
                 }
               },
               2000,
@@ -241,8 +313,9 @@ const AppContent = memo(function AppContent(): ReactNode {
       }
     });
     return () => {
+      cancelledEffect = true;
       clearForegroundTimers();
-      unsubReady();
+      unsubReady?.();
       unsubDurable();
       sub.remove();
     };
@@ -291,7 +364,7 @@ const AppContent = memo(function AppContent(): ReactNode {
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <RootNavigator />
-      <AppLockGate />
+      <LazyAppLockGate />
     </>
   );
 });

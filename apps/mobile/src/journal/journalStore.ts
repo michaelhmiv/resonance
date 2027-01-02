@@ -13,21 +13,23 @@
 
 import { create } from 'zustand';
 import {
-  MAIN_JOURNAL_ID,
   createSegment,
   getJournalLayoutMode,
-  extractHashtags,
   getSegmentJournalId,
   getSegmentPageId,
   insertChronologically,
   isCountableEntrySegment,
   planJournalLayoutConversion,
   reindexPositionsByJournal,
+} from '@resonance/core/segmentModel';
+import { extractHashtags } from '@resonance/core/editor-helpers';
+import {
+  MAIN_JOURNAL_ID,
   type Journal,
   type JournalLayoutMode,
   type JournalPage,
   type JournalSection,
-} from '@resonance/core';
+} from '@resonance/core/types';
 
 import type { DatabaseConnection } from '../db/database';
 import {

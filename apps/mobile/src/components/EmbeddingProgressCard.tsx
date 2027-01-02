@@ -34,7 +34,7 @@ import {
   getActiveEmbeddingModelId,
   useOpenRouterStore,
 } from '../openrouter/openrouterStore';
-import { formatShortModelName } from '../openrouter/indexStatusService';
+import { formatShortModelName } from '../openrouter/modelDisplay';
 
 interface EmbeddingProgressCardProps {
   /** Optional compact styling when pinned inside a modal header/banner. */

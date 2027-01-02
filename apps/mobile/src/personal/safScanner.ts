@@ -37,6 +37,12 @@ export interface NativeSafWriteResult {
   written: number;
   failed: number;
   permissionLost: boolean;
+  writtenPaths?: string[];
+  error?: string;
+}
+
+export interface NativeSafDeleteResult {
+  deleted: number;
   error?: string;
 }
 
@@ -50,6 +56,7 @@ interface NativeSafBridgeSpec {
     maxFiles: number
   ): Promise<string>;
   writeTextFilesToTree(treeUriString: string, filesJson: string): Promise<string>;
+  deleteFilesFromTree?(treeUriString: string, pathsJson: string): Promise<string>;
 }
 
 function getNativeBridge(): NativeSafBridgeSpec | null {
@@ -148,6 +155,26 @@ export async function writeTextFilesToSafTreeNative(
     written: Number(parsed.written) || 0,
     failed: Number(parsed.failed) || 0,
     permissionLost: Boolean(parsed.permissionLost),
+    writtenPaths: Array.isArray(parsed.writtenPaths)
+      ? parsed.writtenPaths.filter((p): p is string => typeof p === 'string')
+      : undefined,
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+  };
+}
+
+export async function deleteFilesFromSafTreeNative(
+  treeUri: string,
+  relativePaths: string[]
+): Promise<NativeSafDeleteResult | null> {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.deleteFilesFromTree !== 'function' || !treeUri.startsWith('content://')) {
+    return null;
+  }
+  if (relativePaths.length === 0) return { deleted: 0 };
+  const rawJson = await bridge.deleteFilesFromTree(treeUri, JSON.stringify(relativePaths));
+  const parsed = JSON.parse(rawJson) as NativeSafDeleteResult;
+  return {
+    deleted: Number(parsed.deleted) || 0,
     error: typeof parsed.error === 'string' ? parsed.error : undefined,
   };
 }

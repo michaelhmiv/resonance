@@ -22,7 +22,7 @@ import {
   createEncryptionEnvelope,
   decryptBackupBytes,
   encryptBackupBytes,
-  mergeDurableState,
+  mergeDurableStateAsync,
   sha256Hex,
   unlockEncryptionEnvelope,
   type BackupDurableState,
@@ -47,7 +47,7 @@ import {
   loadConfiguredEncryption,
   saveUnlockedEncryption,
 } from './backupCryptoStore';
-import { createPreRestoreSnapshot } from './snapshotManager';
+import { createPreRestoreSnapshotWithState } from './snapshotManager';
 import {
   DriveProviderError,
   googleDriveProvider,
@@ -168,18 +168,13 @@ export async function restoreFromBackupFile(params: {
   applySettings: boolean;
   lastSyncedAt?: number | null;
 }): Promise<RestoreSummary> {
-  const snapshot = await createPreRestoreSnapshot();
+  const { snapshot, localState } = await createPreRestoreSnapshotWithState();
   const extracted = await readAndExtractBackupArchiveFile({
     fileUri: params.fileUri,
     secret: params.secret,
   });
 
-  const localCollected = await collectLocalDurableState({
-    includePersonalFiles: false,
-    includeDiaryMedia: false,
-  });
-
-  const mergedRes = mergeDurableState(localCollected.state, extracted.state, {
+  const mergedRes = await mergeDurableStateAsync(localState, extracted.state, {
     applySettings: params.applySettings,
     honorTombstones: false, // Q7: manual restore is non-destructive union-merge
     lastSyncedAt: params.lastSyncedAt ?? null,
@@ -322,14 +317,24 @@ export async function backupToGoogleDrive(options: {
   options.onProgress?.({ stage: 'Uploading journal state', current: 1, total: 1 });
   const stateJsonBytes = utf8Encoder.encode(JSON.stringify(collected.state));
   const stateSha256 = sha256Hex(stateJsonBytes);
-  const statePayload = encryption
-    ? encryptBackupBytes(stateJsonBytes, encryption.dataKey, 'state.json')
-    : stateJsonBytes;
-
-  const { fileId: stateFileId } = await googleDriveProvider.uploadState(
-    statePayload,
-    existingManifest?.stateFileId ?? null
-  );
+  const encMode = encryption ? 'passphrase-v1' : 'none';
+  let stateFileId: string;
+  if (
+    existingManifest?.stateFileId &&
+    existingManifest.stateSha256 === stateSha256 &&
+    existingManifest.encryption === encMode
+  ) {
+    stateFileId = existingManifest.stateFileId;
+  } else {
+    const statePayload = encryption
+      ? encryptBackupBytes(stateJsonBytes, encryption.dataKey, 'state.json')
+      : stateJsonBytes;
+    const uploadedState = await googleDriveProvider.uploadState(
+      statePayload,
+      existingManifest?.stateFileId ?? null
+    );
+    stateFileId = uploadedState.fileId;
+  }
 
   const appVersion =
     (Constants.expoConfig?.version as string | undefined) ?? '1.0.0';
@@ -400,7 +405,7 @@ export async function restoreFromGoogleDrive(params: {
   }
 
   // 1. Pre-restore safety snapshot (Q12)
-  const snapshot = await createPreRestoreSnapshot();
+  const { snapshot, localState } = await createPreRestoreSnapshotWithState();
 
   // 2. Download & verify state
   params.onProgress?.({ stage: 'Downloading journal state', current: 0, total: 1 });
@@ -500,12 +505,7 @@ export async function restoreFromGoogleDrive(params: {
   }
 
   // 4. Merge & apply atomically
-  const localCollected = await collectLocalDurableState({
-    includePersonalFiles: false,
-    includeDiaryMedia: false,
-  });
-
-  const mergedRes = mergeDurableState(localCollected.state, remoteState, {
+  const mergedRes = await mergeDurableStateAsync(localState, remoteState, {
     applySettings: params.applySettings,
     honorTombstones: false,
     lastSyncedAt: params.lastSyncedAt ?? null,

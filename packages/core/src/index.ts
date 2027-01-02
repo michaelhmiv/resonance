@@ -51,4 +51,5 @@ export * from './online-echo-router';
 
 // ── Editor, rich-token, streak/heatmap, and Echo explain-why helpers ────────
 export * from './editor-helpers';
+export * from './text-utils';
 

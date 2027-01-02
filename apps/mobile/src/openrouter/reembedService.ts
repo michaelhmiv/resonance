@@ -40,7 +40,7 @@ import {
   releaseBackgroundTask,
   updateBackgroundTask,
 } from '../utils/backgroundKeepAlive';
-import { formatShortModelName } from './indexStatusService';
+import { formatShortModelName } from './modelDisplay';
 
 export type ReembedScopeKey =
   | 'bible'

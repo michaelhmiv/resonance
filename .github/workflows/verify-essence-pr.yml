@@ -45,6 +45,7 @@ jobs:
           node scripts/verify-quiet-binder.mjs
           npm run verify:persistence-and-portability
           npm run verify:responsiveness-guardrails
+          npm run verify:scale-efficiency
       - name: Existing OpenRouter SQLite E2E suite
         run: node scripts/test-openrouter-diary-e2e.mjs
       - name: Live OpenRouter Strict ZDR & Gemini Embedding 2 Multimodal Verification

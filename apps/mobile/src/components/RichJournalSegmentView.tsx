@@ -21,13 +21,13 @@ import {
 import { Feather } from '@expo/vector-icons';
 import {
   buildFormattedLineOffsetMap,
-  countReadingWords,
   parseRichSegmentTokens,
   resolveTapOffsetFromTextLayout,
-  type JournalSegment,
   type RichInlineToken,
   type TextLayoutLineBox,
-} from '@resonance/core';
+} from '@resonance/core/editor-helpers';
+import { countReadingWords } from '@resonance/core/text-utils';
+import type { JournalSegment } from '@resonance/core/types';
 import {
   FONT_SCALE_CAPS,
   fontFamilies,
@@ -37,7 +37,7 @@ import {
   spacing,
   type ThemeColors,
 } from '@resonance/theme';
-import { hapticMedium, hapticSelection } from '@resonance/ui';
+import { hapticMedium, hapticSelection } from '@resonance/ui/haptics';
 import {
   hitTestTextView,
   isNativeEditorMetricsAvailable,

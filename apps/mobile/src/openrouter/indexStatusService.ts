@@ -78,12 +78,8 @@ export interface IndexCoverageReport {
   checkedAt: number;
 }
 
-/** Compact model display name (strips org prefix for tight badges). */
-export function formatShortModelName(modelId: string): string {
-  if (modelId === DEFAULT_LOCAL_EMBEDDING_MODEL) return 'Voyage-4-Nano (Local)';
-  const parts = modelId.split('/');
-  return parts.length > 1 ? parts[1] : modelId;
-}
+import { formatShortModelName } from './modelDisplay';
+export { formatShortModelName };
 
 /** Synchronous snapshot of what engines/models are currently active across Resonance. */
 export function getActivePipelineSummary(): ActivePipelineSummary {

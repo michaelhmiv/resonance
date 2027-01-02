@@ -10,10 +10,10 @@
  * (design spec §3.1, §5.2 — segment types & positioning)
  */
 
-import { MAIN_JOURNAL_ID } from '@resonance/core';
+import { MAIN_JOURNAL_ID } from '@resonance/core/types';
 
+export { MAIN_JOURNAL_ID };
 export {
-  MAIN_JOURNAL_ID,
   getSegmentJournalId,
   getSegmentPageId,
   getJournalLayoutMode,
@@ -24,10 +24,12 @@ export {
   sortJournalsForSwitcher,
   planJournalLayoutConversion,
   type JournalLayoutConversionPlan,
-  type JournalLayoutMode,
-  type JournalSection,
-  type JournalPage,
-} from '@resonance/core';
+} from '@resonance/core/segmentModel';
+export type {
+  JournalLayoutMode,
+  JournalSection,
+  JournalPage,
+} from '@resonance/core/types';
 
 /** Every segment kind stored in `journal_segments.segment_type`. */
 export type SegmentType =

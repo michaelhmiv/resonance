@@ -4,6 +4,33 @@
   "private": true,
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ToastHost": "./src/ToastHost.tsx",
+    "./toastStore": "./src/toastStore.ts",
+    "./EmptyState": "./src/EmptyState.tsx",
+    "./PaperSkeleton": "./src/PaperSkeleton.tsx",
+    "./haptics": {
+      "react-native": "./src/haptics.native.ts",
+      "default": "./src/haptics.ts"
+    },
+    "./clipboard": {
+      "react-native": "./src/clipboard.native.ts",
+      "default": "./src/clipboard.ts"
+    },
+    "./keepAwake": {
+      "react-native": "./src/keepAwake.native.ts",
+      "default": "./src/keepAwake.ts"
+    },
+    "./icons": {
+      "react-native": "./src/icons.native.tsx",
+      "default": "./src/icons.tsx"
+    },
+    "./ReaderGestureLayer": {
+      "react-native": "./src/ReaderGestureLayer.native.tsx",
+      "default": "./src/ReaderGestureLayer.tsx"
+    }
+  },
   "peerDependencies": {
     "react": "*",
     "react-native": "*",

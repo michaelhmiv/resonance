@@ -145,115 +145,8 @@ for (const group of SCRIPTURE_SHELF_GROUPS) {
   }
 }
 
-const BOOK_ALIASES: Array<[RegExp, string]> = [
-  [/^(?:psalms?|psa|ps)\b/i, 'Psalms'],
-  [/^(?:song\s+of\s+solomon|song\s+of\s+songs|songs?|sng|sos)\b/i, 'Song of Solomon'],
-  [/^(?:genesis|gen|ge)\b/i, 'Genesis'],
-  [/^(?:exodus|exod|exo|ex)\b/i, 'Exodus'],
-  [/^(?:leviticus|lev|le)\b/i, 'Leviticus'],
-  [/^(?:numbers|num|nu)\b/i, 'Numbers'],
-  [/^(?:deuteronomy|deut|deu|dt)\b/i, 'Deuteronomy'],
-  [/^(?:joshua|josh|jos)\b/i, 'Joshua'],
-  [/^(?:judges|judg|jdg)\b/i, 'Judges'],
-  [/^(?:ruth|rut)\b/i, 'Ruth'],
-  [/^(?:1\s*samuel|1\s*sam|1sa)\b/i, '1 Samuel'],
-  [/^(?:2\s*samuel|2\s*sam|2sa)\b/i, '2 Samuel'],
-  [/^(?:1\s*kings|1\s*kgs|1\s*ki|1ki)\b/i, '1 Kings'],
-  [/^(?:2\s*kings|2\s*kgs|2\s*ki|2ki)\b/i, '2 Kings'],
-  [/^(?:1\s*chronicles|1\s*chr|1\s*ch|1ch)\b/i, '1 Chronicles'],
-  [/^(?:2\s*chronicles|2\s*chr|2\s*ch|2ch)\b/i, '2 Chronicles'],
-  [/^(?:ezra|ezr)\b/i, 'Ezra'],
-  [/^(?:nehemiah|neh)\b/i, 'Nehemiah'],
-  [/^(?:esther|esth|est)\b/i, 'Esther'],
-  [/^(?:job)\b/i, 'Job'],
-  [/^(?:proverbs|prov|prv|pr)\b/i, 'Proverbs'],
-  [/^(?:ecclesiastes|eccl|ecc)\b/i, 'Ecclesiastes'],
-  [/^(?:isaiah|isa)\b/i, 'Isaiah'],
-  [/^(?:jeremiah|jer)\b/i, 'Jeremiah'],
-  [/^(?:lamentations|lam)\b/i, 'Lamentations'],
-  [/^(?:ezekiel|ezek|ezk)\b/i, 'Ezekiel'],
-  [/^(?:daniel|dan)\b/i, 'Daniel'],
-  [/^(?:hosea|hos)\b/i, 'Hosea'],
-  [/^(?:joel|jol)\b/i, 'Joel'],
-  [/^(?:amos|amo)\b/i, 'Amos'],
-  [/^(?:obadiah|obad|oba)\b/i, 'Obadiah'],
-  [/^(?:jonah|jon)\b/i, 'Jonah'],
-  [/^(?:micah|mic)\b/i, 'Micah'],
-  [/^(?:nahum|nah)\b/i, 'Nahum'],
-  [/^(?:habakkuk|hab)\b/i, 'Habakkuk'],
-  [/^(?:zephaniah|zeph|zep)\b/i, 'Zephaniah'],
-  [/^(?:haggai|hag)\b/i, 'Haggai'],
-  [/^(?:zechariah|zech|zec)\b/i, 'Zechariah'],
-  [/^(?:malachi|mal)\b/i, 'Malachi'],
-  [/^(?:matthew|matt|mat|mt)\b/i, 'Matthew'],
-  [/^(?:mark|mrk|mk)\b/i, 'Mark'],
-  [/^(?:luke|luk|lk)\b/i, 'Luke'],
-  [/^(?:1\s*john|1\s*jn|1jn)\b/i, '1 John'],
-  [/^(?:2\s*john|2\s*jn|2jn)\b/i, '2 John'],
-  [/^(?:3\s*john|3\s*jn|3jn)\b/i, '3 John'],
-  [/^(?:john|joh|jhn|jn)\b/i, 'John'],
-  [/^(?:acts|act)\b/i, 'Acts'],
-  [/^(?:romans|rom)\b/i, 'Romans'],
-  [/^(?:1\s*corinthians|1\s*cor|1co)\b/i, '1 Corinthians'],
-  [/^(?:2\s*corinthians|2\s*cor|2co)\b/i, '2 Corinthians'],
-  [/^(?:galatians|gal)\b/i, 'Galatians'],
-  [/^(?:ephesians|eph)\b/i, 'Ephesians'],
-  [/^(?:philippians|phil|php)\b/i, 'Philippians'],
-  [/^(?:colossians|col)\b/i, 'Colossians'],
-  [/^(?:1\s*thessalonians|1\s*thess|1th)\b/i, '1 Thessalonians'],
-  [/^(?:2\s*thessalonians|2\s*thess|2th)\b/i, '2 Thessalonians'],
-  [/^(?:1\s*timothy|1\s*tim|1ti)\b/i, '1 Timothy'],
-  [/^(?:2\s*timothy|2\s*tim|2ti)\b/i, '2 Timothy'],
-  [/^(?:titus|tit)\b/i, 'Titus'],
-  [/^(?:philemon|phlm|phm)\b/i, 'Philemon'],
-  [/^(?:hebrews|heb)\b/i, 'Hebrews'],
-  [/^(?:james|jas|jam)\b/i, 'James'],
-  [/^(?:1\s*peter|1\s*pet|1pe)\b/i, '1 Peter'],
-  [/^(?:2\s*peter|2\s*pet|2pe)\b/i, '2 Peter'],
-  [/^(?:jude|jud)\b/i, 'Jude'],
-  [/^(?:revelation|rev)\b/i, 'Revelation'],
-];
-
-/**
- * Parse a canonical 66-book Bible name from a verse ref, chapter ref, or book_id
- * (e.g. "Matthew 6:34 (WEB)", "web_1_Peter", "Psalm 131:2", "Exod 16:4").
- */
-export function parseBibleBookName(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  let cleaned = String(raw).trim();
-  if (!cleaned) return null;
-  // Strip translation prefix like "web_", "WEB_", "kjv_"
-  cleaned = cleaned.replace(/^(?:web|kjv|esv|niv|nrsv)[_-]+/i, '');
-  // Replace underscores with spaces and strip trailing translation parenthetical
-  cleaned = cleaned.replace(/_/g, ' ').replace(/\s*\([A-Z]{2,5}\)\s*$/i, '').trim();
-
-  for (const [pattern, canonical] of BOOK_ALIASES) {
-    if (pattern.test(cleaned)) return canonical;
-  }
-  return null;
-}
-
-/**
- * Parse `{ book, chapter, verse }` from a Scripture reference string.
- */
-export function parseVerseRefParts(raw: string | null | undefined): {
-  book: string | null;
-  chapter: number | null;
-  verse: number | null;
-} {
-  const book = parseBibleBookName(raw);
-  if (!book || !raw) return { book: null, chapter: null, verse: null };
-  const cleaned = String(raw).replace(/\s*\([A-Z]{2,5}\)\s*$/i, '').trim();
-  const match = cleaned.match(/(\d+)(?::(\d+))?(?:\s*[-–]\s*\d+)?\s*$/);
-  if (!match) return { book, chapter: null, verse: null };
-  const chapter = Number(match[1]);
-  const verse = match[2] ? Number(match[2]) : null;
-  return {
-    book,
-    chapter: Number.isFinite(chapter) ? chapter : null,
-    verse: verse !== null && Number.isFinite(verse) ? verse : null,
-  };
-}
+import { parseBibleBookName, parseVerseRefParts } from './text-utils';
+export { parseBibleBookName, parseVerseRefParts };
 
 /**
  * Map a library work's package_id / era / source string to one of the uniform
@@ -398,12 +291,24 @@ function cleanExcerpt(text: unknown, max = 160): string {
   return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
 }
 
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+] as const;
+
 function formatShortDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
+  if (dateStr.length >= 10 && dateStr[4] === '-' && dateStr[7] === '-') {
+    const m = Number(dateStr.slice(5, 7));
+    const d = Number(dateStr.slice(8, 10));
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${SHORT_MONTHS[m - 1]} ${d}`;
+    }
+  }
   try {
     const d = new Date(`${dateStr.slice(0, 10)}T00:00:00Z`);
     if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
   } catch {
     return dateStr;
   }
@@ -635,6 +540,45 @@ export function summarizeCalendarDays(
   return Array.from(days.values());
 }
 
+export function buildPatternDaySummary(
+  raw: ConcordanceRawInput,
+  date: string,
+): PatternDaySummary {
+  const day: PatternDaySummary = { date, counts: emptyActivityCounts(), dotTypes: [] };
+  const addDot = (type: PatternActivityType) => {
+    day.counts[type] += 1;
+    if (!day.dotTypes.includes(type)) day.dotTypes.push(type);
+  };
+  for (const row of raw.journal) {
+    if (normalizePatternDate(row.created_at) === date) addDot('journal');
+  }
+  for (const row of raw.reading) {
+    if (normalizePatternDate(row.created_at) === date) addDot('reading');
+  }
+  for (const row of raw.highlights) {
+    if (normalizePatternDate(row.created_at) === date) addDot('highlight');
+    if (row.note_text && normalizePatternDate(row.note_updated_at ?? row.updated_at) === date) {
+      addDot('note');
+    }
+  }
+  for (const row of raw.bookmarks) {
+    if (normalizePatternDate(row.created_at) === date) addDot('bookmark');
+  }
+  for (const row of raw.events) {
+    if (
+      String(row.event_type ?? '').startsWith('resonance.') &&
+      normalizePatternDate(row.occurred_at ?? row.created_at) === date
+    ) {
+      addDot('echo');
+    }
+  }
+  for (const row of raw.edges) {
+    if (row.state === 'dismissed' || row.state === 'dormant') continue;
+    if (normalizePatternDate(row.last_seen_at ?? row.created_at) === date) addDot('echo');
+  }
+  return day;
+}
+
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'has', 'had', 'was', 'were',
   'are', 'but', 'not', 'you', 'your', 'his', 'her', 'their', 'our', 'into', 'about', 'feel',
@@ -645,12 +589,18 @@ const STOP_WORDS = new Set([
   'going', 'trying', 'after', 'before', 'every', 'other', 'around', 'myself', 'without',
 ]);
 
+const TOKEN_RE = /[a-z0-9]{4,}/g;
+
 function extractTokens(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 3 && !STOP_WORDS.has(w));
+  const lower = text.toLowerCase();
+  const out: string[] = [];
+  TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOKEN_RE.exec(lower)) !== null) {
+    const w = m[0];
+    if (!STOP_WORDS.has(w)) out.push(w);
+  }
+  return out;
 }
 
 function buildThemes(
@@ -665,7 +615,7 @@ function buildThemes(
       : Array.isArray(meta?.evidence)
         ? (meta.evidence as unknown[])
         : parseJsonSafe<unknown[]>(row.evidence, []);
-    const evidence: PatternEvidence[] = evidenceRaw.slice(0, 8).map((item: any) => ({
+    const evidence: PatternEvidence[] = evidenceRaw.slice(0, 6).map((item: any) => ({
       type: evidenceTypeFromRaw(item?.source_type),
       id: normalizeSourceItemId(item?.source_id ?? item?.source_node_id) ?? undefined,
       date: normalizePatternDate(item?.seen_at ?? item?.created_at) ?? undefined,
@@ -693,13 +643,24 @@ function buildThemes(
   }
 
   // Multi-source fallback across journal entries + highlight notes
-  const buckets = new Map<string, PatternEvidence[]>();
+  const buckets = new Map<string, { count: number; evidence: PatternEvidence[] }>();
   const addText = (text: string, ev: PatternEvidence) => {
-    const words = extractTokens(text).filter((w) => w.length > 4);
-    for (const word of new Set(words.slice(0, 60))) {
-      const list = buckets.get(word) ?? [];
-      list.push(ev);
-      buckets.set(word, list);
+    const words = extractTokens(text);
+    const seen = new Set<string>();
+    let kept = 0;
+    for (let i = 0; i < words.length && kept < 60; i++) {
+      const word = words[i];
+      if (word.length <= 4) continue;
+      kept += 1;
+      if (seen.has(word)) continue;
+      seen.add(word);
+      const entry = buckets.get(word);
+      if (entry) {
+        entry.count += 1;
+        if (entry.evidence.length < 6) entry.evidence.push(ev);
+      } else {
+        buckets.set(word, { count: 1, evidence: [ev] });
+      }
     }
   };
 
@@ -726,17 +687,17 @@ function buildThemes(
   }
 
   return Array.from(buckets.entries())
-    .filter(([, evidence]) => evidence.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .filter(([, b]) => b.count >= 2)
+    .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .slice(0, 4)
-    .map(([label, evidence], index) => ({
+    .map(([label, b], index) => ({
       id: `fallback-theme-${index}-${label}`,
       label,
       summary: `Several traces touched on ${label}.`,
-      confidence: Math.min(0.85, 0.3 + evidence.length * 0.12),
-      evidenceCount: evidence.length,
+      confidence: Math.min(0.85, 0.3 + b.count * 0.12),
+      evidenceCount: b.count,
       dateRange: { start, end },
-      evidence: evidence.slice(0, 6),
+      evidence: b.evidence,
     }));
 }
 
@@ -1276,7 +1237,9 @@ function buildBookshelf(
     primaryBookId: string;
     bookIds: Set<string>;
     author: string;
+    authorLower: string;
     spineLabel: string;
+    spineLabelLower: string;
     primaryWork: string;
     groupId: string;
     worksCount: number;
@@ -1305,7 +1268,9 @@ function buildBookshelf(
         primaryBookId: v.id,
         bookIds: new Set([v.id]),
         author: authorName,
+        authorLower: authorName.toLowerCase(),
         spineLabel,
+        spineLabelLower: authorKey,
         primaryWork: (v.title ?? authorName).trim(),
         groupId: classifyLiteratureGroup(v.packageId, v.era, v.source),
         worksCount: 1,
@@ -1320,21 +1285,28 @@ function buildBookshelf(
     }
   }
 
+  const voiceGroupsList = Array.from(voiceGroupsByAuthor.values());
+  const voiceRefMemo = new Map<string, VoiceGroupEntry | null>();
+
   const findVoiceGroup = (bookId?: string | null, ref?: string | null) => {
     if (bookId) {
       const direct = voiceGroupByBookId.get(bookId);
       if (direct) return direct;
     }
     if (ref) {
+      const cached = voiceRefMemo.get(ref);
+      if (cached !== undefined) return cached;
       const lower = ref.toLowerCase();
-      for (const g of voiceGroupsByAuthor.values()) {
-        if (
-          lower.includes(g.spineLabel.toLowerCase()) ||
-          lower.includes(g.author.toLowerCase())
-        ) {
-          return g;
+      let matched: VoiceGroupEntry | null = null;
+      for (let i = 0; i < voiceGroupsList.length; i++) {
+        const g = voiceGroupsList[i];
+        if (lower.includes(g.spineLabelLower) || lower.includes(g.authorLower)) {
+          matched = g;
+          break;
         }
       }
+      if (voiceRefMemo.size < 512) voiceRefMemo.set(ref, matched);
+      return matched;
     }
     return null;
   };
@@ -1586,11 +1558,14 @@ export function buildConcordanceSummary(input: {
   timeframeRaw: ConcordanceRawInput;
   calendarWindow: { start: string; end: string };
   timeframe: PatternTimeframe;
+  cachedCalendarDays?: PatternDaySummary[];
 }): PatternsSummary {
-  const { calendarRaw, timeframeRaw, calendarWindow, timeframe } = input;
+  const { calendarRaw, timeframeRaw, calendarWindow, timeframe, cachedCalendarDays } = input;
   const tfWindow = resolveTimeframeWindow(timeframe);
 
-  const days = summarizeCalendarDays(calendarRaw, calendarWindow.start, calendarWindow.end);
+  const days =
+    cachedCalendarDays ??
+    summarizeCalendarDays(calendarRaw, calendarWindow.start, calendarWindow.end);
   const resolvedEdges = resolveEdges(timeframeRaw);
   const { bookshelf, visitedBibleBooks, visitedVoiceIds } = buildBookshelf(
     timeframeRaw,
@@ -1602,7 +1577,10 @@ export function buildConcordanceSummary(input: {
   const returned = buildReturnedTo(timeframeRaw);
   const themes = buildThemes(timeframeRaw, tfWindow.start, tfWindow.end);
   const trails = buildTrails(findingYou, themes, returned, timeframeRaw);
-  const noteCount = timeframeRaw.highlights.filter((h) => h.note_text).length;
+  let noteCount = 0;
+  for (let i = 0; i < timeframeRaw.highlights.length; i++) {
+    if (timeframeRaw.highlights[i].note_text) noteCount += 1;
+  }
 
   return {
     window: calendarWindow,
@@ -1656,11 +1634,7 @@ export function buildConcordanceDayDetail(input: {
     (r) => normalizePatternDate(r.created_at) === date,
   );
 
-  const daySummary = summarizeCalendarDays(contextRaw, date, date)[0] ?? {
-    date,
-    counts: emptyActivityCounts(),
-    dotTypes: [],
-  };
+  const daySummary = buildPatternDaySummary(contextRaw, date);
 
   const journal: JournalDayItem[] = dayJournalRows.map((row) => ({
     id: String(row.id),
@@ -1826,22 +1800,30 @@ export function buildBookBridgesFromData(input: {
   const resolvedEdges = resolveEdges(raw);
   const items: BookBridgeItem[] = [];
 
+  const targetBibleName = kind === 'bible' ? (parseBibleBookName(id) ?? id) : null;
+  const lowerTitle = title.toLowerCase();
+  const lowerSpineTitle = shortAuthorSpineLabel(title).toLowerCase();
+  const lowerId = id.toLowerCase();
+  const lowerBookId = bookId.toLowerCase();
+
   const matchesBook = (ref?: string | null, rowBookId?: string | null): boolean => {
     if (kind === 'bible') {
-      const targetName = parseBibleBookName(id) ?? id;
       return (
-        parseBibleBookName(ref) === targetName ||
-        parseBibleBookName(rowBookId) === targetName
+        parseBibleBookName(ref) === targetBibleName ||
+        parseBibleBookName(rowBookId) === targetBibleName
       );
     }
-    const lowerTitle = title.toLowerCase();
-    const lowerId = id.toLowerCase();
-    const lowerBookId = bookId.toLowerCase();
-    if (rowBookId && (rowBookId.toLowerCase() === lowerBookId || rowBookId.toLowerCase() === lowerId)) {
-      return true;
+    if (rowBookId) {
+      const lowerRowBookId = rowBookId.toLowerCase();
+      if (lowerRowBookId === lowerBookId || lowerRowBookId === lowerId) {
+        return true;
+      }
     }
-    if (ref && (ref.toLowerCase().includes(lowerTitle) || ref.toLowerCase().includes(shortAuthorSpineLabel(title).toLowerCase()))) {
-      return true;
+    if (ref) {
+      const lowerRef = ref.toLowerCase();
+      if (lowerRef.includes(lowerTitle) || lowerRef.includes(lowerSpineTitle)) {
+        return true;
+      }
     }
     return false;
   };
@@ -1990,29 +1972,56 @@ export function buildBookBridgesFromData(input: {
       }> = [];
 
       const existingRefs = new Set(items.map((it) => it.ref.toLowerCase()));
+      const tokenToDocs = new Map<string, number[]>();
+      const docTokenSizes = new Uint16Array(userDocs.length);
+      for (let dIdx = 0; dIdx < userDocs.length; dIdx++) {
+        const toks = userDocs[dIdx].tokens;
+        docTokenSizes[dIdx] = toks.size;
+        for (const t of toks) {
+          const list = tokenToDocs.get(t);
+          if (list) list.push(dIdx);
+          else tokenToDocs.set(t, [dIdx]);
+        }
+      }
+
+      const overlapCounts = new Uint16Array(userDocs.length);
+      const touchedDocs: number[] = [];
 
       for (const p of bookPassages) {
         if (existingRefs.has(p.ref.toLowerCase())) continue;
-        const pTokens = new Set(extractTokens(p.text));
-        if (pTokens.size === 0) continue;
+        const rawToks = extractTokens(p.text);
+        if (rawToks.length === 0) continue;
+        const pTokens = new Set(rawToks);
+        const pSize = pTokens.size;
+        if (pSize === 0) continue;
+
+        touchedDocs.length = 0;
+        for (const t of pTokens) {
+          const docsForTok = tokenToDocs.get(t);
+          if (!docsForTok) continue;
+          for (let k = 0; k < docsForTok.length; k++) {
+            const dIdx = docsForTok[k];
+            if (overlapCounts[dIdx] === 0) touchedDocs.push(dIdx);
+            overlapCounts[dIdx] += 1;
+          }
+        }
+        if (touchedDocs.length === 0) continue;
 
         let bestScore = 0;
-        let bestDoc = userDocs[0];
-        for (const doc of userDocs) {
-          let overlap = 0;
-          for (const t of doc.tokens) {
-            if (pTokens.has(t)) overlap += 1;
-          }
-          if (overlap === 0) continue;
-          const score = overlap / Math.sqrt(doc.tokens.size * pTokens.size);
-          if (score > bestScore) {
+        let bestDocIdx = 0;
+        for (let k = 0; k < touchedDocs.length; k++) {
+          const dIdx = touchedDocs[k];
+          const overlap = overlapCounts[dIdx];
+          overlapCounts[dIdx] = 0;
+          const score = overlap / Math.sqrt(docTokenSizes[dIdx] * pSize);
+          if (score > bestScore || (score === bestScore && dIdx < bestDocIdx)) {
             bestScore = score;
-            bestDoc = doc;
+            bestDocIdx = dIdx;
           }
         }
 
         if (bestScore > 0.04) {
-          scored.push({ passage: p, score: bestScore, bestDoc });
+          scored.push({ passage: p, score: bestScore, bestDoc: userDocs[bestDocIdx] });
         }
       }
 

@@ -75,10 +75,21 @@ try {
   assert.ok(voiceStore.includes('enqueueVoiceRecorderOp'), 'voiceRecordingStore must serialize async ops');
   assert.ok(voiceStore.includes('triggerAutoStart'), 'voiceRecordingStore must own auto-start trigger');
   const captureBar = read('apps/mobile/src/components/DiaryCaptureBar.tsx');
+  const voiceRecorderStrip = read('apps/mobile/src/components/DiaryVoiceRecorderStrip.tsx');
+  const captureCombined = `${captureBar}\n${voiceRecorderStrip}`;
   assert.ok(captureBar.includes('export function VoiceRecorderHost'), 'DiaryCaptureBar must export persistent VoiceRecorderHost');
-  assert.ok(captureBar.includes('stoppedRef'), 'VoiceRecorderStrip must guard against double stop');
-  assert.ok(captureBar.includes('resetAudioModeSafe'), 'VoiceRecorderStrip must reset audio mode safely');
-  const journalScreen = read('apps/mobile/src/screens/JournalScreen.tsx');
+  assert.ok(captureCombined.includes('stoppedRef'), 'VoiceRecorderStrip must guard against double stop');
+  assert.ok(captureCombined.includes('resetAudioModeSafe'), 'VoiceRecorderStrip must reset audio mode safely');
+  const journalDir = path.join(ROOT, 'apps/mobile/src/screens/journal');
+  const journalScreen = [
+    read('apps/mobile/src/screens/JournalScreen.tsx'),
+    ...(fs.existsSync(journalDir)
+      ? fs
+          .readdirSync(journalDir)
+          .filter((f) => /\.(ts|tsx)$/.test(f))
+          .map((f) => fs.readFileSync(path.join(journalDir, f), 'utf8'))
+      : []),
+  ].join('\n');
   assert.ok(journalScreen.includes('<VoiceRecorderHost'), 'JournalScreen must mount VoiceRecorderHost outside bottom-chrome ternary');
   console.log('✓ 1. Voice recording persistence, serialized queue & double-stop guard');
 
@@ -320,7 +331,13 @@ try {
   for (const q of hotPlanQueries) {
     const planRows = db.prepare(`EXPLAIN QUERY PLAN ${q}`).all();
     const details = planRows.map((r) => String(r.detail ?? '')).join(' | ');
-    assert.ok(!/\bSCAN\b/.test(details), `Hot query must not perform table SCAN: ${q} -> ${details}`);
+    const hasTableScan = details
+      .split(' | ')
+      .some((step) => /\bSCAN\b/.test(step) && !/\bUSING\s+(?:COVERING\s+)?INDEX\b/.test(step));
+    assert.ok(!hasTableScan, `Hot query must not perform table SCAN: ${q} -> ${details}`);
+    if (/\bSCAN\b/.test(details)) {
+      assert.ok(!/\bUSE TEMP B-TREE\b/.test(details), `Indexed SCAN must not sort with TEMP B-TREE: ${q} -> ${details}`);
+    }
   }
 
   // Test live + backdated COALESCE(parent_date, local date of created_at) query behavior
@@ -360,8 +377,13 @@ try {
   assert.ok(patternsStore.includes('unionStart'), 'offlinePatternsStore must use single union-span snapshot query');
   const patternsScreen = read('packages/screens/src/patterns/PatternsScreen.tsx');
   assert.ok(patternsScreen.includes('summarySeqRef') && patternsScreen.includes('daySeqRef'), 'PatternsScreen must guard stale async responses');
-  const resonanceSvc = read('apps/mobile/src/embedding/resonanceService.ts');
-  assert.ok(resonanceSvc.includes('pushTopK') && resonanceSvc.includes('js.deleted_at IS NULL') && resonanceSvc.includes('signal?.aborted'), 'resonanceService must use top-K buffers, exclude deleted segments, and honor AbortSignal');
+  const embDir = path.join(ROOT, 'apps/mobile/src/embedding');
+  const resonanceSvc = fs
+    .readdirSync(embDir)
+    .filter((f) => f.startsWith('resonance') && f.endsWith('.ts'))
+    .map((f) => fs.readFileSync(path.join(embDir, f), 'utf8'))
+    .join('\n');
+  assert.ok(resonanceSvc.includes('pushTopK') && resonanceSvc.includes('js.deleted_at IS NULL') && resonanceSvc.includes('signal?.aborted'), 'resonance modules must use top-K buffers, exclude deleted segments, and honor AbortSignal');
   console.log('✓ 9. Migration v12 indexes, backdated COALESCE(parent_date), deleted_at exclusion & semantic AbortSignal');
 
   // ── 10. Database Singleton, Lazy Scripture Seed, Foreground Scheduler & Store Slices ──

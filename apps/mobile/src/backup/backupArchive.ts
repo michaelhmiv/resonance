@@ -15,7 +15,7 @@ import {
   BACKUP_FORMAT_VERSION,
   assertSupportedBackupFormat,
   buildMarkdownVaultFiles,
-  createZipArchive,
+  createZipArchiveAsync,
   decryptBackupBytes,
   encryptBackupBytes,
   openZipArchive,
@@ -88,6 +88,7 @@ export async function writeBackupArchiveFile(params: {
         entityId: blob.entityId,
       });
       totalBlobBytes += raw.byteLength;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     } catch {
       // Skip unreadable file without aborting state backup
     }
@@ -102,6 +103,7 @@ export async function writeBackupArchiveFile(params: {
       const vault = buildMarkdownVaultFiles(params.state, {
         includeMediaLinks: false,
         bookLookup: params.bookLookup,
+        skipHashes: true,
       });
       for (const mdFile of vault.files) {
         entries.push({
@@ -146,7 +148,7 @@ export async function writeBackupArchiveFile(params: {
     { name: stateEntryName, data: statePayload }
   );
 
-  const zipBytes = createZipArchive(entries);
+  const zipBytes = await createZipArchiveAsync(entries);
   const destFile = new ExpoFile(params.destPath);
   destFile.write(zipBytes);
 

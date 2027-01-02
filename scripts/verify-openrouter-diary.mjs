@@ -64,7 +64,16 @@ assert.match(diarySvc, /extractVideoKeyframeDataUris/);
 assert.match(diarySvc, /embedMultimodalMemory/);
 
 // 7. Journal, Settings, Patterns, App, and PersonalLibraryImportModal are wired
-const journal = read('apps/mobile/src/screens/JournalScreen.tsx');
+const journalDir = path.join(root, 'apps/mobile/src/screens/journal');
+const journal = [
+  read('apps/mobile/src/screens/JournalScreen.tsx'),
+  ...(fs.existsSync(journalDir)
+    ? fs
+        .readdirSync(journalDir)
+        .filter((f) => /\.(ts|tsx)$/.test(f))
+        .map((f) => fs.readFileSync(path.join(journalDir, f), 'utf8'))
+    : []),
+].join('\n');
 assert.match(journal, /<DiaryCaptureBar/);
 assert.match(journal, /<DiaryMediaCard/);
 assert.match(journal, /<MemoriesAndPeopleSheet/);

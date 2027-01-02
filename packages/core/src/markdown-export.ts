@@ -47,6 +47,8 @@ export interface MarkdownVaultOptions {
   bookLookup?: Record<string, { title: string; author?: string | null }>;
   /** Override export timestamp (epoch ms) for deterministic tests. */
   exportedAt?: number;
+  /** When true, skip per-file SHA-256 hashing (e.g. for `.resbackup` ZIP `readable/` entries). */
+  skipHashes?: boolean;
 }
 
 export interface MarkdownVaultResult {
@@ -59,6 +61,28 @@ export interface MarkdownVaultResult {
     personalBookCount: number;
     mediaCount: number;
   };
+}
+
+export interface IncrementalMarkdownVaultOptions extends MarkdownVaultOptions {
+  /** Previous unit watermark map (`relativePath -> fingerprint`) for skipping unchanged units. */
+  prevUnitWatermarks?: Record<string, string>;
+}
+
+export interface IncrementalMarkdownVaultResult {
+  changedFiles: MarkdownVaultFile[];
+  allExpectedPaths: string[];
+  nextUnitWatermarks: Record<string, string>;
+  stats: MarkdownVaultResult['stats'];
+}
+
+function fastStrHash(s: string | null | undefined): string {
+  if (!s) return '0';
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -108,12 +132,12 @@ function formatDuration(durationMs: number | null | undefined): string {
   return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
 }
 
-function makeFile(relativePath: string, content: string): MarkdownVaultFile {
+function makeFile(relativePath: string, content: string, skipHashes = false): MarkdownVaultFile {
   const normalized = content.endsWith('\n') ? content : `${content}\n`;
   return {
     relativePath,
     content: normalized,
-    sha256: sha256Hex(utf8Encoder.encode(normalized)),
+    sha256: skipHashes ? '' : sha256Hex(utf8Encoder.encode(normalized)),
   };
 }
 
@@ -184,18 +208,48 @@ function formatBlockquote(text: string): string {
 
 // ── Vault Builder ───────────────────────────────────────────────────────────
 
-/**
- * Project a complete `BackupDurableState` into an everlasting Markdown Vault.
- */
-export function buildMarkdownVaultFiles(
+function segmentWatermark(
+  seg: BackupJournalSegment,
+  peopleBySegId: Map<string, string[]>,
+  mediaBySegmentId: Map<string, BackupDiaryMedia>,
+  peopleByMediaId: Map<string, string[]>
+): string {
+  const segPeople = peopleBySegId.get(seg.id);
+  const media = seg.segment_type === 'text' ? undefined : mediaBySegmentId.get(seg.id);
+  const mediaPeople = media ? peopleByMediaId.get(media.id) : undefined;
+  return [
+    seg.id,
+    seg.updated_at ?? 0,
+    seg.created_at ?? 0,
+    seg.parent_date ?? '',
+    seg.position_index ?? 0,
+    seg.segment_type,
+    seg.page_id ?? '',
+    fastStrHash(seg.text),
+    segPeople ? segPeople.join(',') : '',
+    media ? `${media.id}:${media.updated_at ?? 0}:${media.relative_path ?? ''}:${fastStrHash(media.caption)}:${fastStrHash(media.transcript)}:${fastStrHash(media.ai_summary)}:${fastStrHash(media.ocr_text)}` : '',
+    mediaPeople ? mediaPeople.join(',') : '',
+  ].join('|');
+}
+
+function buildVaultInternal(
   state: BackupDurableState,
-  options: MarkdownVaultOptions = {}
-): MarkdownVaultResult {
+  options: IncrementalMarkdownVaultOptions = {}
+): {
+  changedFiles: MarkdownVaultFile[];
+  allExpectedPaths: string[];
+  nextUnitWatermarks: Record<string, string>;
+  stats: MarkdownVaultResult['stats'];
+} {
   const exportedAt = options.exportedAt ?? state.exportedAt ?? Date.now();
   const exportedIso = new Date(exportedAt).toISOString();
   const includeMediaLinks = options.includeMediaLinks ?? false;
+  const skipHashes = options.skipHashes ?? false;
+  const prevWatermarks = options.prevUnitWatermarks ?? null;
 
-  const files: MarkdownVaultFile[] = [];
+  const changedFiles: MarkdownVaultFile[] = [];
+  const allExpectedPaths: string[] = [];
+  const nextUnitWatermarks: Record<string, string> = {};
 
   // Index helpers
   const personById = new Map<string, BackupDiaryPerson>();
@@ -227,7 +281,7 @@ export function buildMarkdownVaultFiles(
     personalBookMap.set(pb.book_id, pb);
   }
 
-  // ── 1. Journals (grouped by Journal -> YYYY-MM.md) ────────────────────────
+  // ── 1. Journals (single-pass pre-grouping across all journals!) ────────────
   const journals: BackupJournal[] =
     state.journals && state.journals.length > 0
       ? state.journals
@@ -256,28 +310,29 @@ export function buildMarkdownVaultFiles(
     pagesByJournalId.set(p.journal_id, arr);
   }
 
+  const segmentsByJournal = new Map<string, BackupJournalSegment[]>();
+  for (const s of state.journalSegments ?? []) {
+    if (s.deleted_at != null) continue;
+    const exportable =
+      (s.segment_type === 'text' && (s.text ?? '').trim().length > 0) ||
+      s.segment_type === 'voice' ||
+      s.segment_type === 'photo' ||
+      s.segment_type === 'video';
+    if (!exportable) continue;
+    const jid = s.journal_id || MAIN_JOURNAL_ID;
+    let arr = segmentsByJournal.get(jid);
+    if (!arr) {
+      arr = [];
+      segmentsByJournal.set(jid, arr);
+    }
+    arr.push(s);
+  }
+
   let totalEntriesExported = 0;
   const usedJournalFolderNames = new Set<string>();
 
   for (const journal of journals) {
-    const jSegs = (state.journalSegments ?? [])
-      .filter((s) => (s.journal_id || MAIN_JOURNAL_ID) === journal.id)
-      .filter((s) => s.deleted_at == null)
-      .filter(
-        (s) =>
-          (s.segment_type === 'text' && (s.text ?? '').trim().length > 0) ||
-          s.segment_type === 'voice' ||
-          s.segment_type === 'photo' ||
-          s.segment_type === 'video'
-      )
-      .sort((a, b) => {
-        const da = a.parent_date ?? formatIsoDate(a.created_at) ?? '';
-        const db = b.parent_date ?? formatIsoDate(b.created_at) ?? '';
-        if (da !== db) return da.localeCompare(db);
-        if (a.position_index !== b.position_index) return a.position_index - b.position_index;
-        return a.created_at - b.created_at;
-      });
-
+    const jSegs = segmentsByJournal.get(journal.id) ?? [];
     const isBinder =
       journal.is_main !== 1 &&
       journal.id !== MAIN_JOURNAL_ID &&
@@ -285,6 +340,24 @@ export function buildMarkdownVaultFiles(
     const jPages = isBinder ? (pagesByJournalId.get(journal.id) ?? []) : [];
 
     if (jSegs.length === 0 && jPages.length === 0) continue;
+
+    // Sort once per journal using ASCII compare for dates where ISO YYYY-MM-DD
+    const segSortDate = new Map<BackupJournalSegment, string>();
+    for (const s of jSegs) {
+      segSortDate.set(
+        s,
+        s.parent_date && /^\d{4}-\d{2}-\d{2}$/.test(s.parent_date)
+          ? s.parent_date
+          : s.parent_date ?? formatIsoDate(s.created_at) ?? ''
+      );
+    }
+    jSegs.sort((a, b) => {
+      const da = segSortDate.get(a)!;
+      const db = segSortDate.get(b)!;
+      if (da !== db) return da < db ? -1 : 1;
+      if (a.position_index !== b.position_index) return a.position_index - b.position_index;
+      return a.created_at - b.created_at;
+    });
 
     const rawLabel =
       journal.is_main === 1 || journal.id === MAIN_JOURNAL_ID
@@ -345,8 +418,27 @@ export function buildMarkdownVaultFiles(
           baseRelPath = `Journals/${folderName}/${secFolder}${disambig}.md`;
         }
         usedPaths.add(baseRelPath.toLowerCase());
+        totalEntriesExported += segs.length;
 
         const sectionLabel = sectionParts.length > 0 ? sectionParts.join(' / ') : null;
+        const wmParts = [
+          'b1',
+          rawLabel,
+          title,
+          journal.archived_at != null ? '1' : '0',
+          sectionLabel ?? '',
+          includeMediaLinks ? '1' : '0',
+        ];
+        for (const seg of segs) {
+          wmParts.push(segmentWatermark(seg, peopleBySegId, mediaBySegmentId, peopleByMediaId));
+        }
+        const unitWm = fastStrHash(wmParts.join(';'));
+        allExpectedPaths.push(baseRelPath);
+        nextUnitWatermarks[baseRelPath] = unitWm;
+        if (prevWatermarks && prevWatermarks[baseRelPath] === unitWm) {
+          return;
+        }
+
         const lines: string[] = [
           '---',
           `journal: ${escapeYamlString(rawLabel)}`,
@@ -364,13 +456,11 @@ export function buildMarkdownVaultFiles(
         for (const seg of segs) {
           const segPeople = peopleBySegId.get(seg.id) ?? [];
           if (seg.segment_type === 'text') {
-            totalEntriesExported += 1;
             lines.push((seg.text ?? '').trim(), '');
             if (segPeople.length > 0) {
               lines.push(`*People: ${segPeople.join(', ')}*`, '');
             }
           } else {
-            totalEntriesExported += 1;
             const media = mediaBySegmentId.get(seg.id);
             const mediaPeople = media ? peopleByMediaId.get(media.id) ?? [] : [];
             const allPeople = Array.from(new Set([...segPeople, ...mediaPeople]));
@@ -405,7 +495,7 @@ export function buildMarkdownVaultFiles(
           }
         }
 
-        files.push(makeFile(baseRelPath, lines.join('\n')));
+        changedFiles.push(makeFile(baseRelPath, lines.join('\n'), skipHashes));
       };
 
       for (const page of jPages) {
@@ -423,10 +513,7 @@ export function buildMarkdownVaultFiles(
     // Group entries by YYYY-MM
     const byMonth = new Map<string, BackupJournalSegment[]>();
     for (const seg of jSegs) {
-      const dateStr =
-        seg.parent_date && /^\d{4}-\d{2}-\d{2}$/.test(seg.parent_date)
-          ? seg.parent_date
-          : formatIsoDate(seg.created_at);
+      const dateStr = segSortDate.get(seg)!;
       const monthKey = dateStr ? dateStr.slice(0, 7) : 'Undated';
       const arr = byMonth.get(monthKey) ?? [];
       arr.push(seg);
@@ -436,6 +523,26 @@ export function buildMarkdownVaultFiles(
     const sortedMonths = Array.from(byMonth.keys()).sort();
     for (const monthKey of sortedMonths) {
       const segs = byMonth.get(monthKey)!;
+      const relPath = `Journals/${folderName}/${monthKey}.md`;
+      totalEntriesExported += segs.length;
+
+      const wmParts = [
+        'm1',
+        rawLabel,
+        monthKey,
+        journal.archived_at != null ? '1' : '0',
+        includeMediaLinks ? '1' : '0',
+      ];
+      for (const seg of segs) {
+        wmParts.push(segmentWatermark(seg, peopleBySegId, mediaBySegmentId, peopleByMediaId));
+      }
+      const unitWm = fastStrHash(wmParts.join(';'));
+      allExpectedPaths.push(relPath);
+      nextUnitWatermarks[relPath] = unitWm;
+      if (prevWatermarks && prevWatermarks[relPath] === unitWm) {
+        continue;
+      }
+
       const lines: string[] = [
         '---',
         `journal: ${escapeYamlString(rawLabel)}`,
@@ -463,7 +570,6 @@ export function buildMarkdownVaultFiles(
         const segPeople = peopleBySegId.get(seg.id) ?? [];
 
         if (seg.segment_type === 'text') {
-          totalEntriesExported += 1;
           if (timeLabel) {
             lines.push(`*${timeLabel}*`, '');
           }
@@ -472,7 +578,6 @@ export function buildMarkdownVaultFiles(
             lines.push(`*People: ${segPeople.join(', ')}*`, '');
           }
         } else {
-          totalEntriesExported += 1;
           const media = mediaBySegmentId.get(seg.id);
           const mediaPeople = media ? peopleByMediaId.get(media.id) ?? [] : [];
           const allPeople = Array.from(new Set([...segPeople, ...mediaPeople]));
@@ -520,9 +625,7 @@ export function buildMarkdownVaultFiles(
         }
       }
 
-      files.push(
-        makeFile(`Journals/${folderName}/${monthKey}.md`, lines.join('\n'))
-      );
+      changedFiles.push(makeFile(relPath, lines.join('\n'), skipHashes));
     }
   }
 
@@ -587,6 +690,20 @@ export function buildMarkdownVaultFiles(
     }
     usedHlPaths.add(relPath.toLowerCase());
 
+    const wmParts = ['h1', group.category, group.title, group.author ?? ''];
+    for (const h of group.items) {
+      wmParts.push(`${h.id}:${h.updated_at ?? 0}:${h.note_updated_at ?? 0}:${h.created_at ?? 0}:${h.color}:${fastStrHash(h.selected_text)}:${fastStrHash(h.note_text)}:${fastStrHash(h.tags_json)}`);
+    }
+    for (const a of group.legacyNotes) {
+      wmParts.push(`a:${a.id}:${a.created_at ?? 0}:${fastStrHash(a.text)}`);
+    }
+    const unitWm = fastStrHash(wmParts.join(';'));
+    allExpectedPaths.push(relPath);
+    nextUnitWatermarks[relPath] = unitWm;
+    if (prevWatermarks && prevWatermarks[relPath] === unitWm) {
+      continue;
+    }
+
     const lines: string[] = [
       '---',
       `book: ${escapeYamlString(group.title)}`,
@@ -636,7 +753,7 @@ export function buildMarkdownVaultFiles(
       lines.push('');
     }
 
-    files.push(makeFile(relPath, lines.join('\n')));
+    changedFiles.push(makeFile(relPath, lines.join('\n'), skipHashes));
   }
 
   // ── 3. Bookmarks.md ───────────────────────────────────────────────────────
@@ -644,26 +761,34 @@ export function buildMarkdownVaultFiles(
     (a, b) => (b.created_at || 0) - (a.created_at || 0)
   );
   if (bookmarks.length > 0) {
-    const lines: string[] = [
-      '---',
-      `bookmarks: ${bookmarks.length}`,
-      'source: Resonance',
-      '---',
-      '',
-      '# Bookmarks',
-      '',
-    ];
-    for (const b of bookmarks) {
-      const dateStr = formatIsoDate(b.created_at);
-      const title = b.label?.trim() || b.verse_ref;
-      const refHint =
-        b.label?.trim() && !b.verse_ref.includes('#') && b.label.trim() !== b.verse_ref
-          ? ` (${b.verse_ref})`
-          : '';
-      lines.push(`- **${title}**${refHint}${dateStr ? ` — *${dateStr}*` : ''}`);
+    const bmPath = 'Bookmarks.md';
+    const bmWm = fastStrHash(
+      bookmarks.map((b) => `${b.id}:${b.created_at ?? 0}:${b.verse_ref}:${b.label ?? ''}`).join(';')
+    );
+    allExpectedPaths.push(bmPath);
+    nextUnitWatermarks[bmPath] = bmWm;
+    if (!prevWatermarks || prevWatermarks[bmPath] !== bmWm) {
+      const lines: string[] = [
+        '---',
+        `bookmarks: ${bookmarks.length}`,
+        'source: Resonance',
+        '---',
+        '',
+        '# Bookmarks',
+        '',
+      ];
+      for (const b of bookmarks) {
+        const dateStr = formatIsoDate(b.created_at);
+        const title = b.label?.trim() || b.verse_ref;
+        const refHint =
+          b.label?.trim() && !b.verse_ref.includes('#') && b.label.trim() !== b.verse_ref
+            ? ` (${b.verse_ref})`
+            : '';
+        lines.push(`- **${title}**${refHint}${dateStr ? ` — *${dateStr}*` : ''}`);
+      }
+      lines.push('');
+      changedFiles.push(makeFile(bmPath, lines.join('\n'), skipHashes));
     }
-    lines.push('');
-    files.push(makeFile('Bookmarks.md', lines.join('\n')));
   }
 
   // ── 4. Library-Catalog.md ─────────────────────────────────────────────────
@@ -671,70 +796,90 @@ export function buildMarkdownVaultFiles(
     (a.title || a.source_filename).localeCompare(b.title || b.source_filename)
   );
   if (personalBooks.length > 0) {
-    const lines: string[] = [
-      '---',
-      `books: ${personalBooks.length}`,
-      'source: Resonance',
-      '---',
-      '',
-      '# Personal Library Catalog',
-      '',
-    ];
-    for (const pb of personalBooks) {
-      const title = pb.title || pb.source_filename;
-      lines.push(`## ${title}`, '');
-      if (pb.author?.trim()) lines.push(`- **Author:** ${pb.author.trim()}`);
-      if (pb.collection?.trim()) lines.push(`- **Collection:** ${pb.collection.trim()}`);
-      lines.push(`- **Format:** ${pb.source_format.toUpperCase()} (${pb.source_filename})`);
-      const originLabel =
-        pb.source_origin === 'google_drive_saf'
-          ? 'Google Drive'
-          : pb.source_origin === 'folder_sync'
-            ? 'Connected folder'
-            : pb.source_origin === 'paste'
-              ? 'Pasted text'
-              : 'Local device';
-      lines.push(`- **Source:** ${originLabel}`);
-      const added = formatIsoDate(pb.imported_at);
-      if (added) lines.push(`- **Added:** ${added}`);
-      const tags = parseTagsJson(pb.tags_json);
-      if (tags.length > 0) lines.push(`- **Tags:** ${tags.map((t) => `#${t}`).join(' ')}`);
-      if (pb.notes?.trim()) {
-        lines.push('', pb.notes.trim());
+    const libPath = 'Library-Catalog.md';
+    const libWm = fastStrHash(
+      personalBooks
+        .map((pb) => `${pb.book_id}:${pb.updated_at ?? 0}:${pb.title}:${pb.author ?? ''}:${pb.collection}:${fastStrHash(pb.notes)}:${fastStrHash(pb.tags_json)}`)
+        .join(';')
+    );
+    allExpectedPaths.push(libPath);
+    nextUnitWatermarks[libPath] = libWm;
+    if (!prevWatermarks || prevWatermarks[libPath] !== libWm) {
+      const lines: string[] = [
+        '---',
+        `books: ${personalBooks.length}`,
+        'source: Resonance',
+        '---',
+        '',
+        '# Personal Library Catalog',
+        '',
+      ];
+      for (const pb of personalBooks) {
+        const title = pb.title || pb.source_filename;
+        lines.push(`## ${title}`, '');
+        if (pb.author?.trim()) lines.push(`- **Author:** ${pb.author.trim()}`);
+        if (pb.collection?.trim()) lines.push(`- **Collection:** ${pb.collection.trim()}`);
+        lines.push(`- **Format:** ${pb.source_format.toUpperCase()} (${pb.source_filename})`);
+        const originLabel =
+          pb.source_origin === 'google_drive_saf'
+            ? 'Google Drive'
+            : pb.source_origin === 'folder_sync'
+              ? 'Connected folder'
+              : pb.source_origin === 'paste'
+                ? 'Pasted text'
+                : 'Local device';
+        lines.push(`- **Source:** ${originLabel}`);
+        const added = formatIsoDate(pb.imported_at);
+        if (added) lines.push(`- **Added:** ${added}`);
+        const tags = parseTagsJson(pb.tags_json);
+        if (tags.length > 0) lines.push(`- **Tags:** ${tags.map((t) => `#${t}`).join(' ')}`);
+        if (pb.notes?.trim()) {
+          lines.push('', pb.notes.trim());
+        }
+        lines.push('');
       }
-      lines.push('');
+      changedFiles.push(makeFile(libPath, lines.join('\n'), skipHashes));
     }
-    files.push(makeFile('Library-Catalog.md', lines.join('\n')));
   }
 
   // ── 5. README.md ──────────────────────────────────────────────────────────
-  const readmeLines: string[] = [
-    '# Resonance Vault',
-    '',
-    'This folder contains your complete writing, transcripts, highlights, margin notes, bookmarks, and library catalog in standard, plain-text Markdown.',
-    '',
-    'These files belong solely to you and can be opened forever in any text editor or Markdown app (Obsidian, Logseq, Notion, iA Writer, VS Code, or Notepad)—with or without Resonance installed.',
-    '',
-    ...(options.exportedAt != null ? [`- **Exported:** ${exportedIso}`] : []),
-    `- **Journals:** ${journals.length}`,
-    `- **Journal entries & media memories:** ${totalEntriesExported}`,
-    `- **Highlights & margin notes:** ${highlights.length + legacyAnnotations.length}`,
-    `- **Bookmarks:** ${bookmarks.length}`,
-    `- **Personal library books:** ${personalBooks.length}`,
-    '',
-    '## Folder Structure',
-    '',
-    '- `Journals/` — Monthly Markdown files per journal, including text entries, voice transcripts, photo captions/OCR, and tagged people.',
-    '- `Highlights & Notes/` — Grouped into `Scripture/` and `Library/`, one file per book.',
-    '- `Bookmarks.md` — All saved reading bookmarks.',
-    '- `Library-Catalog.md` — Metadata and personal notes for your imported books.',
-    ...(includeMediaLinks ? ['- `Media/` — Your voice recordings, photos, and videos linked directly from journal entries.'] : []),
-    '',
-  ];
-  files.unshift(makeFile('README.md', readmeLines.join('\n')));
+  const readmePath = 'README.md';
+  const readmeWm = fastStrHash(
+    `r1:${options.exportedAt != null ? exportedIso : ''}:${journals.length}:${totalEntriesExported}:${highlights.length + legacyAnnotations.length}:${bookmarks.length}:${personalBooks.length}:${includeMediaLinks ? '1' : '0'}`
+  );
+  allExpectedPaths.unshift(readmePath);
+  nextUnitWatermarks[readmePath] = readmeWm;
+  if (!prevWatermarks || prevWatermarks[readmePath] !== readmeWm) {
+    const readmeLines: string[] = [
+      '# Resonance Vault',
+      '',
+      'This folder contains your complete writing, transcripts, highlights, margin notes, bookmarks, and library catalog in standard, plain-text Markdown.',
+      '',
+      'These files belong solely to you and can be opened forever in any text editor or Markdown app (Obsidian, Logseq, Notion, iA Writer, VS Code, or Notepad)—with or without Resonance installed.',
+      '',
+      ...(options.exportedAt != null ? [`- **Exported:** ${exportedIso}`] : []),
+      `- **Journals:** ${journals.length}`,
+      `- **Journal entries & media memories:** ${totalEntriesExported}`,
+      `- **Highlights & margin notes:** ${highlights.length + legacyAnnotations.length}`,
+      `- **Bookmarks:** ${bookmarks.length}`,
+      `- **Personal library books:** ${personalBooks.length}`,
+      '',
+      '## Folder Structure',
+      '',
+      '- `Journals/` — Monthly Markdown files per journal, including text entries, voice transcripts, photo captions/OCR, and tagged people.',
+      '- `Highlights & Notes/` — Grouped into `Scripture/` and `Library/`, one file per book.',
+      '- `Bookmarks.md` — All saved reading bookmarks.',
+      '- `Library-Catalog.md` — Metadata and personal notes for your imported books.',
+      ...(includeMediaLinks ? ['- `Media/` — Your voice recordings, photos, and videos linked directly from journal entries.'] : []),
+      '',
+    ];
+    changedFiles.unshift(makeFile(readmePath, readmeLines.join('\n'), skipHashes));
+  }
 
   return {
-    files,
+    changedFiles,
+    allExpectedPaths,
+    nextUnitWatermarks,
     stats: {
       journalCount: journals.length,
       entryCount: totalEntriesExported,
@@ -744,4 +889,34 @@ export function buildMarkdownVaultFiles(
       mediaCount: (state.diaryMedia ?? []).length,
     },
   };
+}
+
+/**
+ * Project a complete `BackupDurableState` into an everlasting Markdown Vault.
+ */
+export function buildMarkdownVaultFiles(
+  state: BackupDurableState,
+  options: MarkdownVaultOptions = {}
+): MarkdownVaultResult {
+  const res = buildVaultInternal(state, options);
+  return {
+    files: res.changedFiles,
+    stats: res.stats,
+  };
+}
+
+/**
+ * Incrementally build ONLY dirty Markdown Vault files whose unit watermark
+ * changed since `options.prevUnitWatermarks`, yielding cooperatively on cold
+ * builds. Every emitted file is byte-identical to `buildMarkdownVaultFiles`.
+ */
+export async function buildMarkdownVaultFilesIncrementalAsync(
+  state: BackupDurableState,
+  options: IncrementalMarkdownVaultOptions = {}
+): Promise<IncrementalMarkdownVaultResult> {
+  const res = buildVaultInternal(state, options);
+  if (res.changedFiles.length > 20) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  return res;
 }

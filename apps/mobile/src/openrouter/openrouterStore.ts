@@ -12,27 +12,31 @@ import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import {
   DEFAULT_CLOUD_QUALITY_PRESET,
+  detectQualityTier,
+  getCloudQualityPreset,
+  rawUsdToCredits,
+} from '@resonance/core/cloud-credits';
+import {
   DEFAULT_LOCAL_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_CANONICAL_RECALL_MODEL,
   DEFAULT_OPENROUTER_EMBEDDING_MODEL,
   DEFAULT_OPENROUTER_RERANKER_MODEL,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_OPENROUTER_VISION_MODEL,
-  detectQualityTier,
-  getCloudQualityPreset,
   getVectorSpaceId,
   isVoyage4SharedSpace,
-  rawUsdToCredits,
-  type CloudFundingSource,
-  type CloudPresetId,
-  type CloudQualityTier,
-  type CreditWalletMeta,
-  type OpenRouterFeatureFlags,
-  type OpenRouterKeyStatus,
-  type OpenRouterRoutingMode,
-  type OpenRouterTaskKind,
-  type OpenRouterUsageSummary,
-} from '@resonance/core';
+} from '@resonance/core/embedding';
+import type {
+  CloudFundingSource,
+  CloudPresetId,
+  CloudQualityTier,
+  CreditWalletMeta,
+  OpenRouterFeatureFlags,
+  OpenRouterKeyStatus,
+  OpenRouterRoutingMode,
+  OpenRouterTaskKind,
+  OpenRouterUsageSummary,
+} from '@resonance/core/types';
 import { getDatabase } from '../db/database';
 
 const SECURE_BYOK_KEY_NAME = 'resonance_openrouter_api_key_v1';

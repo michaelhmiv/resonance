@@ -41,8 +41,8 @@ import {
   getActiveAutocompleteToken,
   snapToCodePointBoundary,
   type AutocompleteToken,
-  type JournalSegment,
-} from '@resonance/core';
+} from '@resonance/core/editor-helpers';
+import type { JournalSegment } from '@resonance/core/types';
 import { layout, serifText, type ThemeColors } from '@resonance/theme';
 import {
   isNativeEditorMetricsAvailable,

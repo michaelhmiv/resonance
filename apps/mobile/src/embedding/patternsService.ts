@@ -11,7 +11,6 @@
  */
 
 import { getDatabase } from '../db/database';
-import { cosineSimilarity } from './embeddingService';
 import {
   generateClusterLabel,
   generateShiftNarrative,
@@ -92,6 +91,8 @@ export async function clusterEntries(
   const db = getDatabase();
   let vectorMap: Map<string, Float32Array> = new Map();
 
+  const allowedSegmentIds = new Set(clusterableSegments.map((s) => s.id));
+
   if (db) {
     const activeModel = getActiveEmbeddingModelId('search');
     const candidateSpaces: string[][] = isVoyage4SharedSpace(activeModel)
@@ -119,6 +120,7 @@ export async function clusterEntries(
         const nextMap = new Map<string, Float32Array>();
         let expectedDim: number | null = null;
         for (const row of rows) {
+          if (!allowedSegmentIds.has(row.segment_id)) continue;
           if (nextMap.has(row.segment_id)) continue;
           const vec = decodeStoredVector(row);
           if (!vec || vec.length === 0) continue;
@@ -150,42 +152,62 @@ export async function clusterEntries(
 
 // ── Vector-based clustering ─────────────────────────────────────────────────
 
+function normalizeUnit(vec: Float32Array): Float32Array {
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) sumSq += vec[i] * vec[i];
+  const norm = Math.sqrt(sumSq);
+  if (norm === 0) return vec;
+  const out = new Float32Array(vec.length);
+  const inv = 1 / norm;
+  for (let i = 0; i < vec.length; i++) out[i] = vec[i] * inv;
+  return out;
+}
+
 async function vectorCluster(
   segments: JournalSegment[],
   vectorMap: Map<string, Float32Array>,
   signal?: AbortSignal
 ): Promise<EntryCluster[]> {
-  const entries: EntryWithVector[] = segments.map((segment) => ({
-    segment,
-    vector: vectorMap.get(segment.id) ?? null,
-  }));
+  const entries: EntryWithVector[] = [];
+  for (const segment of segments) {
+    const raw = vectorMap.get(segment.id) ?? null;
+    if (raw) {
+      entries.push({ segment, vector: normalizeUnit(raw) });
+    }
+  }
 
   const clustered: EntryWithVector[][] = [];
-  const assigned = new Set<string>();
-  let comparisons = 0;
+  const assigned = new Uint8Array(entries.length);
+  let lastYieldAt = Date.now();
 
-  for (const entry of entries) {
+  for (let i = 0; i < entries.length; i++) {
     if (signal?.aborted) return [];
-    if (assigned.has(entry.segment.id)) continue;
-    if (!entry.vector) continue;
+    if (assigned[i]) continue;
+    const entry = entries[i];
+    const vecA = entry.vector!;
+    const dim = vecA.length;
 
     const cluster: EntryWithVector[] = [entry];
-    assigned.add(entry.segment.id);
+    assigned[i] = 1;
 
-    for (const other of entries) {
-      if (assigned.has(other.segment.id)) continue;
-      if (!other.vector || other.vector.length !== entry.vector.length) continue;
+    for (let j = i + 1; j < entries.length; j++) {
+      if (assigned[j]) continue;
+      const other = entries[j];
+      const vecB = other.vector!;
+      if (vecB.length !== dim) continue;
 
-      if (++comparisons % 2000 === 0) {
+      if ((j & 63) === 0 && Date.now() - lastYieldAt >= 8) {
         if (signal?.aborted) return [];
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        lastYieldAt = Date.now();
         if (signal?.aborted) return [];
       }
 
-      const sim = cosineSimilarity(entry.vector, other.vector);
+      let sim = 0;
+      for (let d = 0; d < dim; d++) sim += vecA[d] * vecB[d];
       if (sim >= CLUSTER_THRESHOLD) {
         cluster.push(other);
-        assigned.add(other.segment.id);
+        assigned[j] = 1;
       }
     }
 
@@ -233,43 +255,56 @@ async function keywordCluster(
   segments: JournalSegment[],
   signal?: AbortSignal
 ): Promise<EntryCluster[]> {
-  // Compute TF-IDF for each segment, then group by shared top keywords.
+  // Compute TF-IDF for each segment, then group via inverted keyword index.
   const docs = segments.map((s) => ({
     segment: s,
     keywords: extractTopKeywords([s.text ?? '']),
   }));
-  const kwSets = docs.map((d) => new Set(d.keywords));
+  const inverted = new Map<string, number[]>();
+  for (let i = 0; i < docs.length; i++) {
+    for (const kw of docs[i].keywords) {
+      const list = inverted.get(kw);
+      if (list) list.push(i);
+      else inverted.set(kw, [i]);
+    }
+  }
 
   const clustered: typeof docs[] = [];
-  const assigned = new Set<number>();
-  let comparisons = 0;
+  const assigned = new Uint8Array(docs.length);
+  const overlapCounts = new Uint16Array(docs.length);
+  const touched: number[] = [];
+  let lastYieldAt = Date.now();
 
   for (let i = 0; i < docs.length; i++) {
     if (signal?.aborted) return [];
-    if (assigned.has(i)) continue;
+    if (assigned[i]) continue;
+    if ((i & 31) === 0 && Date.now() - lastYieldAt >= 8) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYieldAt = Date.now();
+      if (signal?.aborted) return [];
+    }
     const cluster = [docs[i]];
-    assigned.add(i);
-    const baseKeywords = docs[i].keywords;
+    assigned[i] = 1;
+    touched.length = 0;
 
-    for (let j = i + 1; j < docs.length; j++) {
-      if (assigned.has(j)) continue;
-      if (++comparisons % 2000 === 0) {
-        if (signal?.aborted) return [];
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        if (signal?.aborted) return [];
+    for (const kw of docs[i].keywords) {
+      const posting = inverted.get(kw);
+      if (!posting) continue;
+      for (let k = 0; k < posting.length; k++) {
+        const j = posting[k];
+        if (j <= i || assigned[j]) continue;
+        if (overlapCounts[j] === 0) touched.push(j);
+        overlapCounts[j] += 1;
       }
-      const otherSet = kwSets[j];
-      let overlapCount = 0;
-      for (const k of baseKeywords) {
-        if (otherSet.has(k)) {
-          overlapCount += 1;
-          if (overlapCount >= 2) break;
-        }
-      }
-      if (overlapCount >= 2) {
+    }
+
+    for (let k = 0; k < touched.length; k++) {
+      const j = touched[k];
+      if (overlapCounts[j] >= 2) {
         cluster.push(docs[j]);
-        assigned.add(j);
+        assigned[j] = 1;
       }
+      overlapCounts[j] = 0;
     }
 
     if (cluster.length >= MIN_CLUSTER_SIZE) {
@@ -389,9 +424,15 @@ export async function generateWeeklyRoundup(
 
   // Pick a representative excerpt — the longest entry (usually the most
   // substantial reflection).
-  const longest = [...textEntries].sort(
-    (a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0)
-  )[0];
+  let longest = textEntries[0];
+  let longestLen = longest.text?.length ?? 0;
+  for (let i = 1; i < textEntries.length; i++) {
+    const len = textEntries[i].text?.length ?? 0;
+    if (len > longestLen) {
+      longest = textEntries[i];
+      longestLen = len;
+    }
+  }
 
   const excerpt = (longest.text ?? '').slice(0, 200);
 
@@ -461,18 +502,31 @@ export async function getCalendarDays(
   year: number,
   month: number // 0-indexed
 ): Promise<CalendarDay[]> {
+  const prefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+  const countsByDate = new Map<string, number>();
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    if (
+      s.parent_date &&
+      s.parent_date.startsWith(prefix) &&
+      s.segment_type === 'text' &&
+      s.text &&
+      s.text.trim().length > 0
+    ) {
+      countsByDate.set(s.parent_date, (countsByDate.get(s.parent_date) ?? 0) + 1);
+    }
+  }
+
   const days: CalendarDay[] = [];
   const daysInMonth = new Date(year, month + 1, 0).getDate();
 
   for (let day = 1; day <= daysInMonth; day++) {
-    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const entries = segments.filter(
-      (s) => s.parent_date === dateStr && s.segment_type === 'text' && s.text && s.text.trim().length > 0
-    );
+    const dateStr = `${prefix}${String(day).padStart(2, '0')}`;
+    const entryCount = countsByDate.get(dateStr) ?? 0;
     days.push({
       date: dateStr,
-      hasEntries: entries.length > 0,
-      entryCount: entries.length,
+      hasEntries: entryCount > 0,
+      entryCount,
     });
   }
 
