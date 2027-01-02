@@ -182,7 +182,39 @@ const requiredV13Indexes = [
 for (const idxName of requiredV13Indexes) {
   assert.ok(schemaSql.includes(idxName), `Missing Migration v13 index '${idxName}' in schema.ts`);
 }
-console.log('✓ 3. SQLite schema, soft-delete, and Migration v13 index integrity');
+const requiredV14Indexes = [
+  'idx_segments_live_type_parent_created',
+  'idx_segments_updated',
+  'idx_journals_updated',
+  'idx_sections_updated',
+  'idx_pages_updated',
+  'idx_highlights_created',
+  'idx_highlights_note_updated',
+  'idx_highlights_updated',
+  'idx_highlights_effective_updated',
+  'idx_annotations_created',
+  'idx_bookmarks_created',
+  'idx_diary_people_created',
+  'idx_diary_media_updated',
+  'idx_sync_tombstones_deleted',
+  'idx_resonance_events_created',
+  'idx_resonance_nodes_active_updated',
+  'idx_resonance_edges_state_seen',
+  'idx_theme_snapshots_status_created',
+  'idx_jsv_model_updated',
+  'idx_books_type',
+  'idx_personal_books_updated',
+  'idx_passage_vectors_book_model_pid',
+  'idx_passages_book_chunk',
+];
+for (const idxName of requiredV14Indexes) {
+  assert.ok(schemaSql.includes(idxName), `Missing Migration v14 index '${idxName}' in schema.ts`);
+}
+assert.ok(
+  schemaSql.includes('CREATE TABLE IF NOT EXISTS backup_file_hash_cache'),
+  'Missing Migration v14 table backup_file_hash_cache in schema.ts'
+);
+console.log('✓ 3. SQLite schema, soft-delete, and Migration v13/v14 index + hash cache integrity');
 
 // ── 4. Bounded caches, api.setState slice sync, and cooperative yields ───────
 assert.ok(resonanceSrc.includes('MAX_CACHED_VECTOR_SPACES'), 'resonance modules must bound vector caches');
@@ -240,11 +272,31 @@ const deletedV1Files = [
 for (const rel of deletedV1Files) {
   assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `Dead legacy file reappeared: ${rel}`);
 }
+const journalBytes = fs.statSync(path.join(ROOT, 'apps/mobile/src/screens/JournalScreen.tsx')).size;
 assert.ok(
-  journalLines.length < 5000,
-  `JournalScreen.tsx exceeded 5000-line ceiling (${journalLines.length} lines)`
+  journalLines.length < 1200,
+  `JournalScreen.tsx exceeded 1200-line ceiling (${journalLines.length} lines)`
 );
-console.log(`✓ 5. Dead-code lock (9 legacy files absent) & JournalScreen ceiling (${journalLines.length}/5000 lines)`);
+assert.ok(
+  journalBytes < 48 * 1024,
+  `JournalScreen.tsx exceeded 48 KB ceiling (${(journalBytes / 1024).toFixed(1)} KB)`
+);
+const resServicePath = path.join(ROOT, 'apps/mobile/src/embedding/resonanceService.ts');
+const resServiceLines = fs.readFileSync(resServicePath, 'utf8').split('\n').length;
+const resServiceBytes = fs.statSync(resServicePath).size;
+assert.ok(
+  resServiceLines < 500,
+  `resonanceService.ts exceeded 500-line ceiling (${resServiceLines} lines)`
+);
+assert.ok(
+  resServiceBytes < 22 * 1024,
+  `resonanceService.ts exceeded 22 KB ceiling (${(resServiceBytes / 1024).toFixed(1)} KB)`
+);
+console.log(
+  `✓ 5. Dead-code lock (9 legacy files absent) & monolith ceilings ` +
+  `(JournalScreen ${journalLines.length}/1200 lines, ${(journalBytes / 1024).toFixed(1)}/48 KB; ` +
+  `resonanceService ${resServiceLines}/500 lines, ${(resServiceBytes / 1024).toFixed(1)}/22 KB)`
+);
 
 // ── 6. Lifecycle listener cleanup lock ───────────────────────────────────────
 const listenerPattern = /\b(AppState\.addEventListener|Keyboard\.addListener|BackHandler\.addEventListener|Linking\.addEventListener)\b/;
@@ -281,4 +333,227 @@ for (const rel of requiredFlows) {
 }
 console.log('✓ 7. Maestro flow coverage lock (5/5 flows verified)');
 
-console.log('\n✅ ALL 7 RESPONSIVENESS & CODE-HEALTH GUARDRAILS PASSED!');
+// ── 8. Cold-start boot graph & eager modal-import lock ───────────────────────
+const { createRequire } = await import('node:module');
+const ts = createRequire(import.meta.url)(path.join(ROOT, 'node_modules/typescript'));
+
+const RESOLVE_EXTS = [
+  '.native.tsx', '.native.ts', '.tsx', '.ts', '.native.js', '.js', '.mjs', '.cjs',
+  '/index.native.tsx', '/index.native.ts', '/index.tsx', '/index.ts', '/index.js',
+];
+
+function resolveWorkspaceSpec(spec, fromFile) {
+  const wsMatch = spec.match(/^@resonance\/(core|theme|ui|screens)(?:\/(.*))?$/);
+  if (wsMatch) {
+    const pkgDir = path.join(ROOT, 'packages', wsMatch[1]);
+    const sub = wsMatch[2] || '';
+    let pkgJson = null;
+    try { pkgJson = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8')); } catch {}
+    if (!sub) {
+      const abs = path.join(pkgDir, pkgJson?.main || 'src/index.ts');
+      if (fs.existsSync(abs)) return abs;
+    } else if (pkgJson?.exports) {
+      const pick = (e) => (!e ? null : typeof e === 'string' ? e : e['react-native'] || e.import || e.default || e.require || null);
+      const exact = pick(pkgJson.exports[`./${sub}`]);
+      if (exact && fs.existsSync(path.join(pkgDir, exact))) return path.join(pkgDir, exact);
+      const wild = pick(pkgJson.exports['./*']);
+      if (wild) {
+        const cand = path.join(pkgDir, wild.replace('*', sub));
+        if (fs.existsSync(cand)) return cand;
+      }
+    }
+    const base = path.join(pkgDir, 'src', sub);
+    for (const ext of RESOLVE_EXTS) {
+      const cand = base + ext;
+      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
+    }
+    return null;
+  }
+  if (!spec.startsWith('.') && !spec.startsWith('/')) return null;
+  const base = path.resolve(path.dirname(fromFile), spec);
+  if (fs.existsSync(base) && fs.statSync(base).isFile()) return base;
+  for (const ext of RESOLVE_EXTS) {
+    const cand = base + ext;
+    if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
+  }
+  return null;
+}
+
+function extractStaticValueImports(absFile) {
+  const src = fs.readFileSync(absFile, 'utf8');
+  const sf = ts.createSourceFile(
+    absFile, src, ts.ScriptTarget.Latest, true,
+    absFile.endsWith('.tsx') || absFile.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  );
+  const specs = [];
+  sf.forEachChild((node) => {
+    if (ts.isImportDeclaration(node)) {
+      if (node.importClause?.isTypeOnly) return;
+      if (node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)) {
+        const hasValue = Boolean(node.importClause.name) || node.importClause.namedBindings.elements.some((e) => !e.isTypeOnly);
+        if (!hasValue) return;
+      }
+      if (ts.isStringLiteral(node.moduleSpecifier)) specs.push(node.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(node)) {
+      if (node.isTypeOnly) return;
+      if (node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.every((e) => e.isTypeOnly)) return;
+      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) specs.push(node.moduleSpecifier.text);
+    } else if (ts.isVariableStatement(node)) {
+      for (const decl of node.declarationList.declarations) {
+        if (
+          decl.initializer &&
+          ts.isCallExpression(decl.initializer) &&
+          ts.isIdentifier(decl.initializer.expression) &&
+          decl.initializer.expression.text === 'require' &&
+          decl.initializer.arguments.length === 1 &&
+          ts.isStringLiteral(decl.initializer.arguments[0])
+        ) {
+          specs.push(decl.initializer.arguments[0].text);
+        }
+      }
+    }
+  });
+  return specs;
+}
+
+const bootEntry = path.join(ROOT, 'apps/mobile/index.js');
+const bootVisited = new Set();
+const bootAdj = new Map();
+const bootQueue = [bootEntry];
+while (bootQueue.length > 0) {
+  const cur = bootQueue.shift();
+  if (bootVisited.has(cur)) continue;
+  bootVisited.add(cur);
+  const deps = [];
+  for (const sp of extractStaticValueImports(cur)) {
+    const target = resolveWorkspaceSpec(sp, cur);
+    if (target) {
+      deps.push(target);
+      if (!bootVisited.has(target)) bootQueue.push(target);
+    }
+  }
+  bootAdj.set(cur, deps);
+}
+let bootBytes = 0;
+const bootRelFiles = [];
+for (const f of bootVisited) {
+  bootBytes += fs.statSync(f).size;
+  bootRelFiles.push(path.relative(ROOT, f));
+}
+const bootKb = bootBytes / 1024;
+assert.ok(bootVisited.size <= 85, `Cold-start boot graph exceeded 85 files (${bootVisited.size})`);
+assert.ok(bootKb <= 1100, `Cold-start boot graph exceeded 1100 KB (${bootKb.toFixed(1)} KB)`);
+
+const forbiddenBootModules = [
+  'SettingsScreen.tsx',
+  'PersonalLibraryImportModal.tsx',
+  'OpenRouterSettingsSection.tsx',
+  'BackupSettingsSection.tsx',
+  'backupSerializer.ts',
+  'personalLibraryService.ts',
+  'offlinePatternsStore.ts',
+];
+const leakedBootModules = bootRelFiles.filter((rel) =>
+  forbiddenBootModules.some((name) => rel.endsWith(`/${name}`) || rel === name)
+);
+assert.equal(
+  leakedBootModules.length,
+  0,
+  `Forbidden deferred module(s) reachable from apps/mobile/index.js:\n${leakedBootModules.join('\n')}`
+);
+
+const journalEagerImports = extractStaticValueImports(
+  path.join(ROOT, 'apps/mobile/src/screens/JournalScreen.tsx')
+);
+const forbiddenJournalEager = [
+  'PersonalLibraryImportModal',
+  'OpenRouterSettingsSection',
+  'BackupSettingsSection',
+  'SettingsScreen',
+  'JournalEchoesModal',
+  'ConnectedJournalCalendarModal',
+  'PhotoGalleryLightbox',
+  'MemoriesAndPeopleSheet',
+  'EntryExportSheet',
+  'TrashRecoverySheet',
+  'JournalTemplatesSheet',
+  'MoveToJournalSheet',
+  'JournalSwitcherSheet',
+  'ScripturePreviewPopover',
+  'SegmentActionSheet',
+];
+const eagerHits = journalEagerImports.filter((sp) =>
+  forbiddenJournalEager.some((name) => sp.includes(name))
+);
+assert.equal(
+  eagerHits.length,
+  0,
+  `JournalScreen.tsx must not eagerly import heavy deferred modals:\n${eagerHits.join('\n')}`
+);
+console.log(`✓ 8. Cold-start boot graph (${bootVisited.size}/85 files, ${bootKb.toFixed(1)}/1100 KB, 0 forbidden eager imports)`);
+
+// ── 9. Tarjan SCC 0-cycle check (embedding/, screens/journal/, boot graph) ───
+function findCycles(absFiles, adjMap) {
+  let idx = 0;
+  const stack = [];
+  const onStack = new Set();
+  const indices = new Map();
+  const lowlink = new Map();
+  const found = [];
+  function strongConnect(v) {
+    indices.set(v, idx);
+    lowlink.set(v, idx);
+    idx++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adjMap.get(v) || []) {
+      if (!adjMap.has(w)) continue;
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
+      }
+    }
+    if (lowlink.get(v) === indices.get(v)) {
+      const scc = [];
+      let w;
+      do {
+        w = stack.pop();
+        onStack.delete(w);
+        scc.push(w);
+      } while (w !== v);
+      if (scc.length > 1) found.push(scc.map((f) => path.relative(ROOT, f)));
+    }
+  }
+  for (const f of absFiles) {
+    if (!indices.has(f)) strongConnect(f);
+  }
+  return found;
+}
+
+const sccTargetFiles = [
+  ...new Set([
+    ...walkFiles('apps/mobile/src/embedding').map((r) => path.join(ROOT, r)),
+    ...walkFiles('apps/mobile/src/screens/journal').map((r) => path.join(ROOT, r)),
+    ...bootVisited,
+  ]),
+];
+const sccAdj = new Map();
+for (const f of sccTargetFiles) {
+  if (bootAdj.has(f)) {
+    sccAdj.set(f, bootAdj.get(f));
+  } else {
+    sccAdj.set(
+      f,
+      extractStaticValueImports(f)
+        .map((sp) => resolveWorkspaceSpec(sp, f))
+        .filter(Boolean)
+    );
+  }
+}
+const cycles = findCycles(sccTargetFiles, sccAdj);
+assert.equal(cycles.length, 0, `Static import cycles detected:\n${JSON.stringify(cycles, null, 2)}`);
+console.log(`✓ 9. Tarjan SCC zero-cycle lock (${sccTargetFiles.length} files across embedding/, screens/journal/ & boot graph)`);
+
+console.log('\n✅ ALL 9 RESPONSIVENESS & CODE-HEALTH GUARDRAILS PASSED!');
